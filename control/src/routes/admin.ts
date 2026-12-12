@@ -3,9 +3,10 @@ import type { Ctx } from '../app.js';
 import { requireAdmin } from './auth.js';
 import { newToken } from '../tokens.js';
 import { dashboardPage } from '../views/pages.js';
+import { qrSvg } from '../qr.js';
 
 const UUID = /^[0-9a-f-]{36}$/;
-const cleanName = (v: unknown): string | null => {
+export const cleanName = (v: unknown): string | null => {
   if (typeof v !== 'string') return null;
   const s = v.normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').trim();
   return s.length >= 1 && s.length <= 48 ? s : null;
@@ -27,7 +28,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const name = cleanName((req.body as any)?.name);
     if (!name) return reply.code(400).send({ error: 'name must be 1–48 characters' });
     const { token, hash } = newToken();
-    const p = ctx.db.createPlayer(name, hash);
+    const p = ctx.db.createPlayer(name, hash, ctx.box.seal(token));
     return reply.code(201).headers(noStore).send({ player: p, link: `${ctx.cfg.publicOrigin}/p/#${token}` });
   });
 
@@ -37,8 +38,18 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!p) return reply.code(404).send({ error: 'not found' });
     const { token, hash } = newToken();
     ctx.db.rotatePlayerToken(p.id, hash);
+    ctx.db.setPlayerTokenEnc(p.id, ctx.box.seal(token)); // the admin board and ISEC can show the new link
     await ctx.onRevoke(p.stream);   // kick the session that used the old token
     return reply.headers(noStore).send({ link: `${ctx.cfg.publicOrigin}/p/#${token}` });
+  });
+
+  // The player's current link and QR code (token stored sealed with DATA_KEY, like PD tokens).
+  app.get<{ Params: { id: string } }>('/api/players/:id/link', { preHandler: api }, async (req, reply) => {
+    const enc = UUID.test(req.params.id) ? ctx.db.playerTokenEnc(req.params.id) : undefined;
+    const token = enc ? ctx.box.open(enc) : null;
+    if (!token) return reply.code(404).send({ error: 'not found' });
+    const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
+    return reply.headers(noStore).send({ link, qr: qrSvg(link) });
   });
 
   app.post<{ Params: { id: string } }>('/api/players/:id/revoke', { preHandler: api }, async (req, reply) => {

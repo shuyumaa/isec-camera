@@ -30,7 +30,7 @@ services:
       - ./certs:/certs:ro            # only read when TLS_FILE=tls.own.caddy
     tmpfs: [/tmp]
     depends_on: [control, mediamtx]
-    networks: { edge: { ipv4_address: 172.30.0.10, ipv6_address: "fd30:ca3e::10" } }
+    networks: { edge: { ipv4_address: 172.30.0.10 } }
     mem_limit: 512m
     pids_limit: 256
 
@@ -47,7 +47,7 @@ services:
     volumes:
       - ./deploy/mediamtx.yml:/mediamtx.yml:ro
     depends_on: [control]
-    networks: { edge: { ipv4_address: 172.30.0.11, ipv6_address: "fd30:ca3e::11" } }
+    networks: { edge: { ipv4_address: 172.30.0.11 } }
     mem_limit: 2g
     pids_limit: 512
 
@@ -60,6 +60,7 @@ services:
       HOOK_SECRET: ${HOOK_SECRET:?run deploy/init.sh}
       READ_PASS: ${READ_PASS:?run deploy/init.sh}
       DATA_KEY: ${DATA_KEY:?run deploy/init.sh}
+      ISEC_SECRET: ${ISEC_SECRET:-}      # optional: enables the signed ISEC lineup API
       TRUST_PROXY: "172.30.0.10,fd30:ca3e::10"
       DB_PATH: /data/isec-camera.db
       KEYS_DIR: /keys                 # tmpfs: HLS keys never touch disk or backups
@@ -69,7 +70,7 @@ services:
       - control_data:/data
       - hls:/hls
     tmpfs: [/tmp, "/keys:uid=1000,gid=1000,mode=0700,size=16m"]
-    networks: { edge: { ipv4_address: 172.30.0.12, ipv6_address: "fd30:ca3e::12" } }
+    networks: { edge: { ipv4_address: 172.30.0.12 } }
     mem_limit: 2g
     cpus: "3"                       # libx264 fallback can never starve MediaMTX/Caddy
     pids_limit: 512
@@ -84,8 +85,7 @@ volumes:
 
 networks:
   edge:
-    # IPv6 on the bridge so Caddy sees real IPv6 client addresses. Without it Docker's userland proxy turns every
-    # IPv6 visitor into 172.30.0.1 and all per-IP limits collapse into one shared bucket.
-    enable_ipv6: true
+    # IPv4 only by default: publish no AAAA record. With IPv6, add docker-compose.ipv6.yml (see README), or
+    # Docker's userland proxy would turn every IPv6 visitor into 172.30.0.1 and merge all per-IP limits.
     ipam:
-      config: [{ subnet: 172.30.0.0/24 }, { subnet: "fd30:ca3e::/64" }]
+      config: [{ subnet: 172.30.0.0/24 }]

@@ -10,5 +10,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     keysDir: env.KEYS_DIR ?? '/data/keys', hlsDir: env.HLS_DIR ?? '/hls',
     mtxApi: env.MTX_API ?? 'http://mediamtx:9997', mtxRtsp: env.MTX_RTSP ?? 'rtsp://mediamtx:8554',
     secureCookies: true,
+    // optional: enables the signed ISEC provisioning API
+    ...(env.ISEC_SECRET ? { isecSecret: need('ISEC_SECRET') } : {}),
   };
 }

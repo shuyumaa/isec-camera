@@ -8,6 +8,7 @@ import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerPublic } from './routes/public.js';
+import { isecRoutes } from './routes/isec.js';
 
 export interface Config {
   publicOrigin: string;      // e.g. https://cam.isec.net.cn
@@ -17,6 +18,7 @@ export interface Config {
   keysDir: string; hlsDir: string;
   mtxApi: string; mtxRtsp: string;
   secureCookies: boolean;
+  isecSecret?: string;       // HMAC key shared with isec.net.cn for the provisioning API
 }
 
 export interface Ctx {
@@ -65,7 +67,8 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');
     reply.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), interest-cohort=()');
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !req.url.startsWith('/api/isec/')) {
       // Cross-site request defence: Origin must match exactly.
       if (req.headers.origin !== ctx.cfg.publicOrigin) return reply.code(403).send({ error: 'bad origin' });
     }
@@ -80,6 +83,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
   registerAuth(app, ctx);
   registerAdmin(app, ctx);
   registerPublic(app, ctx);
+  await app.register(isecRoutes(ctx));
   return app as unknown as FastifyInstance & { ctx: Ctx };
 }
 

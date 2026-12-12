@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { newStreamId } from './tokens.js';
 
-export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number }
+export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
@@ -11,12 +11,14 @@ CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, str
   token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER);
 CREATE TABLE IF NOT EXISTS viewers (id TEXT PRIMARY KEY, name TEXT NOT NULL, stream TEXT,
   token_hash TEXT UNIQUE NOT NULL, token_enc TEXT, expires_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER);
+CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, stream TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
 type Row = Record<string, any>;
-const toPlayer = (r: Row): Player => ({ id: r.id, name: r.name, stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0 });
+const toPlayer = (r: Row): Player => ({ id: r.id, name: r.name, stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -28,18 +30,19 @@ export function openDb(path: string) {
   // additive migrations for databases created by earlier versions
   const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).map(c => c.name));
   if (!cols('players').has('rotated_at')) db.exec('ALTER TABLE players ADD COLUMN rotated_at INTEGER');
+  for (const c of ['seat', 'ref', 'team', 'token_enc']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} TEXT`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   const q = (sql: string) => db.prepare(sql);
 
   return {
     raw: db,
-    createPlayer(name: string, tokenHash: string): Player {
+    createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null): Player {
       const p = { id: randomUUID(), name, stream: newStreamId(), created_at: Date.now() };
-      q('INSERT INTO players (id,name,stream,token_hash,created_at) VALUES (?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at);
-      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0 };
+      q('INSERT INTO players (id,name,stream,token_hash,created_at,token_enc) VALUES (?,?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at, tokenEnc);
+      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: null, team: null };
     },
     listPlayers(): Player[] {
-      return (q('SELECT * FROM players WHERE revoked_at IS NULL ORDER BY created_at').all() as Row[]).map(toPlayer);
+      return (q('SELECT * FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at').all() as Row[]).map(toPlayer);
     },
     playerById(id: string): Player | undefined {
       const r = q('SELECT * FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
@@ -54,7 +57,8 @@ export function openDb(path: string) {
     },
     revokePlayer(id: string): Player | undefined {
       const p = this.playerById(id);
-      if (p) q('UPDATE players SET revoked_at=? WHERE id=?').run(Date.now(), id);
+      // free the stream id so a seat's stable stream can be given to the next player
+      if (p) q("UPDATE players SET revoked_at=?, stream=stream || '~' || substr(id,1,8), token_enc=NULL WHERE id=?").run(Date.now(), id);
       return p;
     },
     createViewer(name: string, tokenHash: string, stream: string | null, expiresAt: number | null, tokenEnc: string | null = null): Viewer {
@@ -81,6 +85,32 @@ export function openDb(path: string) {
     },
     playerStreamActive(stream: string): boolean {
       return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL').get(stream);
+    },
+    seatStream(seat: string): string {
+      const r = q('SELECT stream FROM seats WHERE name=?').get(seat) as Row | undefined;
+      if (r) return r.stream;
+      const stream = newStreamId();
+      q('INSERT INTO seats (name, stream) VALUES (?,?)').run(seat, stream);
+      return stream;
+    },
+    createSeatPlayer(o: { seat: string; name: string; ref: string; team: string; tokenHash: string; tokenEnc: string }): Player {
+      const id = randomUUID(), now = Date.now(), stream = this.seatStream(o.seat);
+      q('INSERT INTO players (id,name,stream,token_hash,created_at,seat,ref,team,token_enc) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(id, o.name, stream, o.tokenHash, now, o.seat, o.ref, o.team, o.tokenEnc);
+      return { id, name: o.name, stream, createdAt: now, revokedAt: null, rotatedAt: 0, seat: o.seat, ref: o.ref, team: o.team };
+    },
+    seatPlayers(prefix: string): Player[] {
+      return (q("SELECT * FROM players WHERE revoked_at IS NULL AND seat LIKE ? ESCAPE '\\' ORDER BY seat").all(prefix.replace(/[\\%_]/g, '\\$&') + '%') as Row[]).map(toPlayer);
+    },
+    playerTokenEnc(id: string): string | undefined {
+      const r = q('SELECT token_enc FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
+      return r?.token_enc ?? undefined;
+    },
+    setPlayerTokenEnc(id: string, enc: string | null) { q('UPDATE players SET token_enc=? WHERE id=?').run(enc, id); },
+    /** Records a nonce; false if it was already used inside its lifetime (replay). */
+    useNonce(nonce: string, expiresAt: number): boolean {
+      q('DELETE FROM nonces WHERE expires_at<=?').run(Date.now());
+      return Number(q('INSERT OR IGNORE INTO nonces (nonce, expires_at) VALUES (?,?)').run(nonce, expiresAt).changes) === 1;
     },
     playerByStream(stream: string): Player | undefined {
       const r = q('SELECT * FROM players WHERE stream=? AND revoked_at IS NULL').get(stream) as Row | undefined;

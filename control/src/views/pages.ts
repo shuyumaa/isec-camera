@@ -65,7 +65,7 @@ export function playerPage(): Safe {
 <div class="p-controls">
 <div class="seg" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" class="seg-l" data-t="camera">Camera</span>
 <button type="button" class="btn ghost" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" class="btn ghost" data-facing="back" aria-pressed="false" data-t="back">Back</button></div>
-<label class="field"><span data-t="camera">Camera</span><select id="camera" disabled></select></label>
+<label class="field" id="camera-f"><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
 <label class="field"><span data-t="quality">Quality</span><select id="quality"><option value="hd" data-t="q-hd">1080p · 30 fps (recommended)</option><option value="uhd" data-t="q-uhd">4K · 30 fps (needs a fast upload)</option></select></label>
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>
 </div>

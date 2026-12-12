@@ -1,0 +1,12 @@
+# Opt-in IPv6 (only if the server has IPv6 and you publish an AAAA record):
+#   echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env
+# Gives the bridge IPv6 so Caddy sees real IPv6 client addresses (per-/64 rate limits keep working).
+services:
+  caddy: { networks: { edge: { ipv6_address: "fd30:ca3e::10" } } }
+  mediamtx: { networks: { edge: { ipv6_address: "fd30:ca3e::11" } } }
+  control: { networks: { edge: { ipv6_address: "fd30:ca3e::12" } } }
+networks:
+  edge:
+    enable_ipv6: true
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }, { subnet: "fd30:ca3e::/64" }]

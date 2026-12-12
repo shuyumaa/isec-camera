@@ -2,7 +2,7 @@
 export const STRINGS = {
   en: {
     idle: 'Not live', live: 'LIVE', connecting: 'Connecting', reconnecting: 'Reconnecting', unavailable: 'Unavailable', revokedBadge: 'Link revoked',
-    checking: 'Checking your link…', camera: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',
+    checking: 'Checking your link…', camera: 'Camera', lens: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',
     'q-hd': '1080p · 30 fps (recommended)', 'q-uhd': '4K · 30 fps (needs a fast upload)',
     go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Bitrate', codec: 'Codec',
     allow: 'Allow camera access when your browser asks.',
@@ -19,11 +19,10 @@ export const STRINGS = {
     slow: 'Your connection looks too slow for this quality. Pick 1080p or use a faster network.',
     portrait: 'Turn your phone sideways for a full-width picture.',
     pre: (r, kbps) => `Will send ${r} at 30 fps, about ${(kbps / 1000).toFixed(1)} Mbps.`,
-    preview: r => `${r} preview`,
   },
   'zh-CN': {
     idle: '未直播', live: '直播中', connecting: '正在连接', reconnecting: '正在重连', unavailable: '不可用', revokedBadge: '链接已停用',
-    checking: '正在验证你的链接…', camera: '摄像头', front: '前置', back: '后置', quality: '画质',
+    checking: '正在验证你的链接…', camera: '摄像头', lens: '镜头', front: '前置', back: '后置', quality: '画质',
     'q-hd': '1080p · 30 帧（推荐）', 'q-uhd': '4K · 30 帧（需要高速上行）',
     go: '开始直播', stop: '停止', res: '分辨率', fps: '帧率', br: '码率', codec: '编码',
     allow: '浏览器询问时，请允许使用摄像头。',
@@ -40,7 +39,6 @@ export const STRINGS = {
     slow: '当前网络对该画质来说太慢。请改用 1080p 或更快的网络。',
     portrait: '请将手机横过来，以获得全宽画面。',
     pre: (r, kbps) => `将以 ${r}、30 帧发送，约 ${(kbps / 1000).toFixed(1)} Mbps。`,
-    preview: r => `${r} 预览`,
   },
 };
 

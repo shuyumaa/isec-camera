@@ -168,7 +168,7 @@
   .stage .hint[hidden] { display: none; }
   .p-controls { display: grid; gap: var(--sp-04); grid-template-columns: 1fr; align-items: end; }
   @container (min-width: 36rem) { .p-controls { grid-template-columns: 1fr auto; } }
-  .p-controls .btn { min-inline-size: 10rem; }
+  .p-controls > .btn { min-inline-size: 10rem; }
   .btn.stop { background: transparent; color: var(--text); border-color: var(--border-strong); }
   .btn.stop:hover:not(:disabled) { background: var(--layer-hover); border-color: var(--text); }
   .stats { display: grid; grid-template-columns: repeat(2, 1fr); background: var(--surface); }
@@ -194,7 +194,15 @@
 @layer components {
   .p-title .lang { margin-inline-start: auto; }
   .seg { display: flex; align-items: end; gap: 0; }
-  .seg-l { font-size: var(--type-label); color: var(--text-3); margin-inline-end: var(--sp-03); align-self: center; }
-  .seg .btn[aria-pressed="true"] { background: var(--text-1); color: var(--bg); }
-  .pre { color: var(--text-2); font-size: var(--type-body-sm, .875rem); }
+  .seg-l { font-size: var(--type-label); color: var(--text-3); margin-inline-end: var(--sp-03); align-self: center; white-space: nowrap; }
+  .field[hidden] { display: none; }
+  .seg .btn.ghost { flex: 1; }
+  .seg .btn.ghost[aria-pressed="true"] { background: var(--text); color: var(--background); border-color: var(--text); }
+  .seg .btn.ghost { min-inline-size: 0; }
+  .p-title { flex-wrap: wrap; }
+  .pre { color: var(--text-2); font-size: var(--type-body-sm); }
+}
+@layer components {
+  .secret .qr { inline-size: 10rem; block-size: 10rem; background: #fff; justify-self: start; }
+  .card-foot { flex-wrap: wrap; }
 }

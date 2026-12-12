@@ -30,3 +30,12 @@ OBS/vMix browser sources cannot send headers, so viewer (PD) access uses a per-v
 
 ## Left to the builder
 Exact ports, ffmpeg HLS flags (fMP4 vs TS segments with AES-128; TS likely for key-info compat), token formats, visual direction details.
+
+## Revision 2 (consolidated brief)
+
+- Quality: default 1080p30 at ~6 Mbps; 720p at ~2.5 Mbps fallback; 4K30 only when the player opts in.
+- Phones: web only (iOS Safari 16.4+, Android Chrome). Front/back via `facingMode`; switching uses `replaceTrack` on the live connection; Wake Lock; landscape hint. Player page in English and Simplified Chinese.
+- Scale: 3 concurrent matches (~36 players). Server sizing is in the README.
+- ISEC: a signed, server-to-server lineup API (`PUT /api/isec/v1/stations/{n}`, HMAC + timestamp + single-use nonce). Seats `M{n}-{A|B}{1-6}` have stable streams, so PD URLs survive substitutions. Links and QR codes are returned to ISEC and shown on the admin board. The ISEC-side kit is in `integration/isec/`.
+- TLS: Let's Encrypt by default, or an operator-supplied certificate (`TLS_FILE=tls.own.caddy`).
+- Design: stays on the ISEC design system (Carbon/Plex), as picked for this project. Meta's design system was not adopted (see the PR rulings).

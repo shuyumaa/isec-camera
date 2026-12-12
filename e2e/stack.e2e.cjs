@@ -57,7 +57,7 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   const status = await until(async () => { const s = await (await page.request.get(BASE + '/api/status')).json(); const p = s.players.find(x => x.stream === a.player.stream); return p?.live?.packaging && p.live.width ? p : null; }, 30000, 'admin sees live + packaging');
   console.log(`  live: ${status.live.codec} ${status.live.width}x${status.live.height}@${status.live.fps} ${status.live.bitrateKbps}kbps`);
   assert.equal(status.live.codec, 'H264');
-  assert.ok(status.live.height >= 1080, 'sends at least 1080p from fake 4K-capable cam');
+  assert.equal(Math.min(status.live.width, status.live.height), 1080, 'default quality is 1080p even on a 4K-capable camera');
   ok('admin status shows live H.264 stream being packaged');
 
   const req = ctx.request;
@@ -95,6 +95,22 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'error', 30000, 'player told link revoked');
   assert.equal(await st(base + 'index.m3u8'), 403);
   ok('revoking the player kicks the live session and blocks its HLS');
+
+  // ISEC provisioning: a signed lineup creates seat players with links + QR codes
+  const isecSecret = process.env.ISEC_SECRET || 'e2e_isec_secret_ddddddddddddddddddddddddddddddddddd';
+  const lineup = JSON.stringify({ match: 'e2e', teams: { A: { slug: 'a', name: 'Alpha' }, B: { slug: 'b', name: 'Beta' } },
+    players: [1, 2, 3, 4, 5].flatMap(o => [{ ref: `a${o}`, name: `A${o}`, side: 'A', order: o }, { ref: `b${o}`, name: `B${o}`, side: 'B', order: o }]) });
+  const signedPut = async (path, body) => {
+    const ts = String(Math.floor(Date.now() / 1000)), nonce = crypto.randomBytes(16).toString('base64url');
+    const sig = crypto.createHmac('sha256', isecSecret).update(['PUT', path, ts, nonce, crypto.createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex');
+    return req.put(BASE + path, { data: body, headers: { 'content-type': 'application/json', 'x-isec-timestamp': ts, 'x-isec-nonce': nonce, 'x-isec-signature': sig } });
+  };
+  const prov = await signedPut('/api/isec/v1/stations/1', lineup);
+  assert.equal(prov.status(), 200, await prov.text());
+  const seats = (await prov.json()).seats;
+  assert.equal(seats.length, 10); assert.equal(seats[0].seat, 'M1-A1'); assert.match(seats[0].qr, /^<svg/);
+  assert.equal((await req.put(BASE + '/api/isec/v1/stations/1', { data: lineup, headers: { 'content-type': 'application/json' } })).status(), 401);
+  ok('ISEC signed lineup provisions 10 seats with links + QR; unsigned is refused');
 
   await browser.close();
   console.log(`\nall ${step} e2e checks passed`);

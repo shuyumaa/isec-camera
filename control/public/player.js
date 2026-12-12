@@ -58,6 +58,7 @@ async function listCameras() {
   const current = stream?.getVideoTracks()[0]?.getSettings().deviceId;
   ui.cam.replaceChildren(...devs.map((d, i) => { const o = new Option(d.label || `${t('camera')} ${i + 1}`, d.deviceId); o.selected = d.deviceId === current; return o; }));
   ui.cam.disabled = devs.length < 2;
+  $('camera-f').hidden = devs.length < 2;   // phones with one lens per side: Front/Back is enough
 }
 
 // Open (or switch to) a camera. While live, the new track replaces the old one on the same connection, so the
@@ -91,7 +92,7 @@ function target() {
 function showPreflight() {
   const { w, h, kbps } = target();
   ui.pre.textContent = t('pre', `${w}×${h}`, kbps) + (mobile && h > w ? ` ${t('portrait')}` : '');
-  if (!live) ui.res.textContent = t('preview', `${w}×${h}`);
+  if (!live) ui.res.textContent = `${w}×${h}`;
   const down = navigator.connection?.uplink ?? navigator.connection?.downlink; // Chrome only; a hint before going live
   if (!live && connectionWarning(down ? down * 1000 : undefined, kbps)) say('slow', 'warn');
 }

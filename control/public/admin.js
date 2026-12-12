@@ -60,6 +60,14 @@ const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : 
 const fmtDur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60; return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`; };
 const tier = (w, h) => { const s = Math.min(w, h); return s >= 2160 ? '4K' : s >= 1440 ? '1440p' : s >= 1080 ? '1080p' : s >= 720 ? '720p' : `${s}p`; };
 
+// Link + QR code a player can scan from this screen with their phone camera.
+function linkBlock(r, note) {
+  const img = h('img', { class: 'qr', alt: 'QR code for the camera link', width: 160, height: 160, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.qr) });
+  const box = secretBlock(r.link, note, 'Camera link');
+  box.prepend(img);
+  return box;
+}
+
 function makeCard(p) {
   const el = {
     name: h('h3', {}), badge: h('span', { class: 'badge' }),
@@ -69,9 +77,16 @@ function makeCard(p) {
   const copyBtn = el.copyBtn = h('button', { class: 'btn ghost sm grow', type: 'button', onclick: () => copyHls(p.id) }, icon('copy'), 'Copy HLS URL');
   const rotBtn = h('button', { class: 'btn ghost sm', type: 'button', title: 'Issue a new camera link and disconnect the old one' }, icon('rotate'), 'New link');
   const delBtn = h('button', { class: 'btn danger sm', type: 'button' }, icon('remove'), 'Remove');
+  const qrBtn = h('button', { class: 'btn ghost sm', type: 'button', 'aria-expanded': 'false', title: 'Show the camera link and QR code' }, 'Link & QR');
+  qrBtn.addEventListener('click', async () => {
+    if (qrBtn.getAttribute('aria-expanded') === 'true') { el.extra.replaceChildren(); qrBtn.setAttribute('aria-expanded', 'false'); return; }
+    try { const r = await api('GET', `/api/players/${p.id}/link`); el.extra.replaceChildren(linkBlock(r, `Scan with the phone camera, or send the link privately to ${el.name.textContent}.`)); qrBtn.setAttribute('aria-expanded', 'true'); }
+    catch { toast('Couldn’t load the link. Use New link to issue one.'); }
+  });
   armed(rotBtn, 'New link', 'Confirm new link', async () => {
-    const r = await api('POST', `/api/players/${p.id}/rotate`);
-    el.extra.replaceChildren(secretBlock(r.link, `New link for ${el.name.textContent}. The old one stopped working. Shown only once.`, 'Camera link'));
+    await api('POST', `/api/players/${p.id}/rotate`);
+    const q = await api('GET', `/api/players/${p.id}/link`);
+    el.extra.replaceChildren(linkBlock(q, `New link for ${el.name.textContent}. The old one stopped working.`)); qrBtn.setAttribute('aria-expanded', 'true');
   });
   armed(delBtn, 'Remove', 'Confirm remove', async () => { await api('POST', `/api/players/${p.id}/revoke`); await refresh(); toast('Player removed'); });
   el.root = h('article', { class: 'card', 'aria-labelledby': `n-${p.id}` },
@@ -79,7 +94,7 @@ function makeCard(p) {
     h('div', { class: 'card-body' }, el.readout,
       h('dl', { class: 'facts' }, h('div', {}, h('dt', {}, 'Frame rate'), el.fps), h('div', {}, h('dt', {}, 'Bitrate'), el.rate), h('div', {}, h('dt', {}, 'Live for'), el.up)),
       el.note, el.extra),
-    h('div', { class: 'card-foot' }, copyBtn, rotBtn, delBtn));
+    h('div', { class: 'card-foot' }, copyBtn, qrBtn, rotBtn, delBtn));
   return el;
 }
 
@@ -167,7 +182,8 @@ $('add-player').addEventListener('submit', async e => {
   err.hidden = true; btn.setAttribute('aria-busy', 'true'); btn.disabled = true;
   try {
     const r = await api('POST', '/api/players', { name: f.elements.namedItem('name').value });
-    $('new-link').replaceChildren(secretBlock(r.link, `Send this link to ${r.player.name} privately. It’s shown only once; use New link on their card if it’s lost.`, 'Camera link'));
+    const q = await api('GET', `/api/players/${r.player.id}/link`).catch(() => null);
+    $('new-link').replaceChildren(q ? linkBlock(q, `${r.player.name} can scan this or open the link. Link & QR on their card shows it again.`) : secretBlock(r.link, `Send this link to ${r.player.name} privately.`, 'Camera link'));
     f.reset(); await refresh();
   } catch (x) { err.textContent = x.message; err.hidden = false; }
   finally { btn.removeAttribute('aria-busy'); btn.disabled = false; }
