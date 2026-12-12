@@ -81,8 +81,12 @@ async function publish() {
   await iceGathered(pc, 2500);
   const r = await fetch(session.whip, { method: 'POST', credentials: 'omit',
     headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: pc.localDescription.sdp });
-  if (r.status === 401 || r.status === 403 || r.status === 404) { const e = new Error('revoked'); e.revoked = true; throw e; }
-  if (r.status !== 201) throw new Error(`server said ${r.status}`);
+  if (r.status !== 201) {
+    // MediaMTX reports auth failures as 400/401; ask the control API whether the link itself is still valid.
+    const chk = await api('/api/player/session', { token }).catch(() => null);
+    if (chk?.status === 404) { const e = new Error('revoked'); e.revoked = true; throw e; }
+    throw new Error(`server said ${r.status}`);
+  }
   whipUrl = new URL(r.headers.get('location') ?? '', location.href).href;
   await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
   const p = tr.sender.getParameters();
@@ -119,7 +123,7 @@ async function reconnect(now = false) {
   retryTimer = setTimeout(async () => {
     try { await publish(); }
     catch (e) {
-      if (e.revoked) { stop(); say('This camera link was turned off by the admin. Ask for a new link.', 'error'); setState('error', 'Link revoked'); ui.go.disabled = true; return; }
+      if (e.revoked) { await stop(); say('This camera link was turned off by the admin. Ask for a new link.', 'error'); setState('error', 'Link revoked'); ui.go.disabled = true; return; }
       reconnect();
     }
   }, delay);

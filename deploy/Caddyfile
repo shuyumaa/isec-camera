@@ -1,0 +1,61 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+	servers {
+		protocols h1 h2 h3
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+{$DOMAIN} {
+	import /etc/caddy/tls.caddy
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+	request_body {
+		max_size 64KB
+	}
+
+	# HLS key: /hls/<viewer-token>/<stream>/key/<id> → control (checks the viewer token, serves 16 bytes)
+	@hlskey path_regexp hk ^/hls/([A-Za-z0-9_-]{43})/([a-z0-9]{12})/key/([a-f0-9]{32})$
+	handle @hlskey {
+		rewrite * /internal/hlskey/{re.hk.1}/{re.hk.2}/{re.hk.3}
+		reverse_proxy control:3001
+	}
+
+	# HLS playlist/segments: every request is authorised by control, then served from tmpfs.
+	@hls path_regexp hf ^/hls/([A-Za-z0-9_-]{43})/([a-z0-9]{12})/(index\.m3u8|seg_[0-9]{1,10}\.ts)$
+	handle @hls {
+		forward_auth control:3001 {
+			uri /internal/hls-auth/{re.hf.1}/{re.hf.2}
+		}
+		rewrite * /{re.hf.2}/{re.hf.3}
+		root * /srv/hls
+		header Cache-Control "private, no-cache"
+		file_server
+	}
+	handle /hls/* {
+		respond 404
+	}
+
+	# WHIP signalling (POST offer, PATCH/DELETE session) → MediaMTX
+	@whip path_regexp ^/live/[a-z0-9]{12}/whip(/[A-Za-z0-9-]{1,64})?$
+	handle @whip {
+		reverse_proxy mediamtx:8889
+	}
+
+	handle /internal/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy control:3000
+	}
+}

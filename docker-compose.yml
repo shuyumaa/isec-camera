@@ -1,0 +1,84 @@
+name: isec-camera
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  caddy:
+    <<: *hardening
+    image: caddy:2.11-alpine
+    cap_add: [NET_BIND_SERVICE]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/${TLS_FILE:-tls.caddy}:/etc/caddy/tls.caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - hls:/srv/hls:ro
+    tmpfs: [/tmp]
+    depends_on: [control, mediamtx]
+    networks: { edge: { ipv4_address: 172.30.0.10 } }
+    mem_limit: 512m
+    pids_limit: 256
+
+  mediamtx:
+    <<: *hardening
+    image: bluenviron/mediamtx:1.15.5
+    user: "65534:65534"
+    ports:
+      - "8189:8189/udp"
+      - "8189:8189/tcp"
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST (server public IP or hostname)}
+      MTX_WEBRTCALLOWORIGINS: https://${DOMAIN}
+    volumes:
+      - ./deploy/mediamtx.yml:/mediamtx.yml:ro
+    depends_on: [control]
+    networks: { edge: { ipv4_address: 172.30.0.11 } }
+    mem_limit: 2g
+    pids_limit: 512
+
+  control:
+    <<: *hardening
+    build: ./control
+    image: isec-camera-control:local
+    environment:
+      PUBLIC_ORIGIN: https://${DOMAIN}
+      HOOK_SECRET: ${HOOK_SECRET:?run deploy/init.sh}
+      READ_PASS: ${READ_PASS:?run deploy/init.sh}
+      TRUST_PROXY: 172.30.0.10
+      DB_PATH: /data/isec-camera.db
+      KEYS_DIR: /data/keys
+      HLS_DIR: /hls
+    volumes:
+      - control_data:/data
+      - hls:/hls
+    tmpfs: [/tmp]
+    networks: { edge: { ipv4_address: 172.30.0.12 } }
+    mem_limit: 2g
+    pids_limit: 512
+
+volumes:
+  caddy_data:
+  caddy_config:
+  control_data:
+  hls:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=2g,uid=1000,gid=1000,mode=0755" }
+
+networks:
+  edge:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]

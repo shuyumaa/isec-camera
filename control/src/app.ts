@@ -42,7 +42,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
   const ctx = opts.ctx ?? makeCtx(opts.db, opts.cfg);
   const app = Fastify({
     bodyLimit: 16 * 1024, trustProxy: process.env.TRUST_PROXY ?? false, logger: false,
-    maxParamLength: 128, requestTimeout: 15_000, return503OnClosing: true,
+    routerOptions: { maxParamLength: 128 }, requestTimeout: 15_000, return503OnClosing: true,
   });
   app.decorate('ctx', ctx);
 
@@ -53,7 +53,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Content-Security-Policy', CSP);
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Referrer-Policy', 'same-origin');
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');

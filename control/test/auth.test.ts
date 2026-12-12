@@ -60,6 +60,10 @@ describe('admin login', () => {
     const dash = await app.inject({ url: '/', headers: { cookie } });
     expect(dash.statusCode).toBe(200);
   });
+  it('Referrer-Policy keeps same-origin Origin headers (no-referrer makes Chrome send Origin: null on form POST)', async () => {
+    const { app } = await setup();
+    expect((await app.inject({ url: '/login' })).headers['referrer-policy']).toBe('same-origin');
+  });
   it('dashboard without session redirects to /login; API returns 401', async () => {
     const { app } = await setup();
     expect((await app.inject({ url: '/' })).statusCode).toBe(303);
