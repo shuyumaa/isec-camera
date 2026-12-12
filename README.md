@@ -28,8 +28,8 @@ Sized for 3 concurrent matches: 30 players, 36 with subs.
 
 | | Recommended | Why |
 |---|---|---|
-| CPU | 4–8 vCPU (x86-64) | H.264 is only repackaged. CPU matters for TLS, WebRTC and the rare VP8/VP9 conversion |
-| RAM | 8–16 GB | 2 GB of HLS tmpfs, plus MediaMTX buffers |
+| CPU | 2 vCPU minimum, 4 comfortable (x86-64, AES-NI) | H.264 is only repackaged. CPU matters for TLS, WebRTC and the rare VP8/VP9 conversion. Set `CONTROL_CPUS` in `.env` (default 1.5) to at most the core count |
+| RAM | 4 GB minimum, 8 comfortable | HLS tmpfs (`HLS_TMPFS`, default 1g; ~350 MB used at 30 feeds), MediaMTX buffers, login hashing (128 MB each) |
 | Network | 500 Mbps–1 Gbps **symmetric**, unmetered or ≥ 10 TB/month | 36 × 6 Mbps ≈ 220 Mbps in, plus PD pulls out (each feed ≈ 6 Mbps per viewer) |
 | Disk | 40 GB SSD | Nothing is recorded |
 | Other | Public IPv4, UDP allowed inbound (8189), Ubuntu 22.04/24.04 | WebRTC media. TCP 8189 is the fallback |
