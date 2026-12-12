@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { newStreamId } from './tokens.js';
 
-export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null }
+export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT
 `;
 
 type Row = Record<string, any>;
-const toPlayer = (r: Row): Player => ({ id: r.id, name: r.name, stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at });
+const toPlayer = (r: Row): Player => ({ id: r.id, name: r.name, stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0 });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -25,6 +25,10 @@ export function openDb(path: string) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   db.exec(SCHEMA);
+  // additive migrations for databases created by earlier versions
+  const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).map(c => c.name));
+  if (!cols('players').has('rotated_at')) db.exec('ALTER TABLE players ADD COLUMN rotated_at INTEGER');
+  if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   const q = (sql: string) => db.prepare(sql);
 
   return {
@@ -32,7 +36,7 @@ export function openDb(path: string) {
     createPlayer(name: string, tokenHash: string): Player {
       const p = { id: randomUUID(), name, stream: newStreamId(), created_at: Date.now() };
       q('INSERT INTO players (id,name,stream,token_hash,created_at) VALUES (?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at);
-      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null };
+      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0 };
     },
     listPlayers(): Player[] {
       return (q('SELECT * FROM players WHERE revoked_at IS NULL ORDER BY created_at').all() as Row[]).map(toPlayer);
@@ -46,7 +50,7 @@ export function openDb(path: string) {
       return r && toPlayer(r);
     },
     rotatePlayerToken(id: string, tokenHash: string): boolean {
-      return Number(q('UPDATE players SET token_hash=? WHERE id=? AND revoked_at IS NULL').run(tokenHash, id).changes) === 1;
+      return Number(q('UPDATE players SET token_hash=?, rotated_at=? WHERE id=? AND revoked_at IS NULL').run(tokenHash, Date.now(), id).changes) === 1;
     },
     revokePlayer(id: string): Player | undefined {
       const p = this.playerById(id);
@@ -78,7 +82,16 @@ export function openDb(path: string) {
     playerStreamActive(stream: string): boolean {
       return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL').get(stream);
     },
+    playerByStream(stream: string): Player | undefined {
+      const r = q('SELECT * FROM players WHERE stream=? AND revoked_at IS NULL').get(stream) as Row | undefined;
+      return r && toPlayer(r);
+    },
     // admins & sessions
+    totpStep(adminId: string): number | undefined {
+      const r = q('SELECT totp_step FROM admins WHERE id=?').get(adminId) as Row | undefined;
+      return r?.totp_step ?? undefined;
+    },
+    setTotpStep(adminId: string, step: number) { q('UPDATE admins SET totp_step=? WHERE id=?').run(step, adminId); },
     createAdmin(username: string, pwHash: string, totpSecret: string): Admin {
       const id = randomUUID();
       q('INSERT INTO admins (id,username,pw_hash,totp_secret) VALUES (?,?,?,?)').run(id, username, pwHash, totpSecret);

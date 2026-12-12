@@ -13,13 +13,12 @@ export async function buildInternal(ctx: Ctx) {
 
   app.post('/internal/mtx-auth', async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const ip = typeof b.ip === 'string' ? b.ip.slice(0, 64) : '?';
-    const deny = () => { ctx.limit.hookFail.hit(ip); return reply.code(401).send(); };
+    const deny = () => reply.code(401).send();
     const path = typeof b.path === 'string' ? b.path : '';
     switch (b.action) {
       case 'publish': {
-        // an IP that keeps failing is blocked for the rest of the window, even with a valid token
-        if (ctx.limit.hookFail.blocked(ip)) return reply.code(401).send();
+        // A token that verifies is always accepted: blocking by IP would let anyone sharing the venue's NAT
+        // address lock every player out. Tokens are 256-bit, so guessing is not a threat.
         const m = PATH_RE.exec(path);
         if (!m || b.protocol !== 'webrtc' || !isToken(b.token)) return deny();
         const p = ctx.db.playerByTokenHash(hashToken(b.token));

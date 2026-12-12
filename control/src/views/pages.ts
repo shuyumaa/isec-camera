@@ -57,14 +57,20 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 }
 
 export function playerPage(): Safe {
+  // Text is filled in by player.js in English or Simplified Chinese; data-t keys name the strings.
   return layout('Camera', html`<div class="player-wrap"><main class="player" id="player">
-<div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle">Not live</span></div>
-<div class="stage"><video id="preview" autoplay muted playsinline></video><p id="hint" class="hint">Checking your link…</p></div>
+<div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span>
+<button id="lang" class="btn ghost sm lang" type="button" lang="zh-CN">中文</button></div>
+<div class="stage"><video id="preview" autoplay muted playsinline></video><p id="hint" class="hint" data-t="checking">Checking your link…</p></div>
 <div class="p-controls">
-<label class="field">Camera<select id="camera" disabled></select></label>
-<button id="go" class="btn lg" disabled>Go live</button>
+<div class="seg" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" class="seg-l" data-t="camera">Camera</span>
+<button type="button" class="btn ghost" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" class="btn ghost" data-facing="back" aria-pressed="false" data-t="back">Back</button></div>
+<label class="field"><span data-t="camera">Camera</span><select id="camera" disabled></select></label>
+<label class="field"><span data-t="quality">Quality</span><select id="quality"><option value="hd" data-t="q-hd">1080p · 30 fps (recommended)</option><option value="uhd" data-t="q-uhd">4K · 30 fps (needs a fast upload)</option></select></label>
+<button id="go" class="btn lg" disabled data-t="go">Go live</button>
 </div>
+<p id="pre" class="pre" aria-live="polite"></p>
 <p id="msg" class="msg" role="status" aria-live="polite"></p>
-<dl class="stats" id="stats"><div><dt>Resolution</dt><dd id="s-res">–</dd></div><div><dt>Frame rate</dt><dd id="s-fps">–</dd></div><div><dt>Bitrate</dt><dd id="s-br">–</dd></div><div><dt>Codec</dt><dd id="s-codec">–</dd></div></dl>
+<dl class="stats" id="stats"><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
 </main></div>`, { scripts: ['/static/player.js'] });
 }

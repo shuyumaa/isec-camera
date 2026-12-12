@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { ipKey } from '../ratelimit.js';
 import type { Ctx } from '../app.js';
 import { verifyPassword, verifyTotp, newSessionId, hashSessionId } from '../auth.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -42,16 +43,24 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
   app.post('/login', async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const username = typeof b.username === 'string' ? b.username.slice(0, 64) : '';
-    if (!ctx.limit.login.hit(req.ip) || !ctx.limit.loginUser.hit('u:' + username))
-      return reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);
+    const tooMany = () => reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);
+    const ipk = ipKey(req.ip), userKey = 'u:' + username;
+    if (!ctx.limit.login.hit(ipk)) return tooMany();
     const admin = ctx.db.adminByUsername(username);
-    const pwOk = await verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash);
+    let pwOk: boolean;
+    try { pwOk = await ctx.login.run(() => verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash)); }
+    catch { return reply.code(503).header('Retry-After', '5').type('text/html').send(loginPage({ error: 'The server is busy. Try again in a few seconds.' }).v); }
     const totpOk = !!admin && pwOk && verifyTotp(admin.totpSecret, b.totp, Date.now(), ctx.totpUsed, admin.id);
-    if (!admin || !pwOk || !totpOk)
+    // The per-account lock counts failures only and never blocks the right password + code: an attacker who
+    // knows the username must not be able to keep the admin out (TOTP already makes guessing infeasible).
+    if (!admin || !pwOk || !totpOk) {
+      if (!ctx.limit.loginUser.hit(userKey)) return tooMany();
       return reply.code(401).type('text/html').send(loginPage({ error: 'Those details don’t match. Check the password and the 6-digit code.' }).v);
+    }
+    ctx.limit.loginUser.reset(userKey);
     const { id, hash } = newSessionId();
     ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS);
-    ctx.limit.login.reset(req.ip);
+    ctx.limit.login.reset(ipk);
     reply.header('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${SESSION_MS / 1000}`);
     return reply.code(303).header('Location', '/').send();
   });

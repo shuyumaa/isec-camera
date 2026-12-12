@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Config } from './app.js';
 import type { Keyring } from './keys.js';
@@ -21,11 +21,14 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
     const src = `${u.protocol}//${encodeURIComponent(o.cfg.readUser)}:${encodeURIComponent(o.cfg.readPass)}@${u.host}/live/${stream}`;
     const dir = join(hlsRoot, stream);
     const video = codec === 'H264' ? ['-c:v', 'copy']
-      : ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '60', '-sc_threshold', '0', '-b:v', '12M'];
+      // fallback for non-H.264 browsers: never transcode above 1080p30 (CPU is shared by every stream)
+      : ['-vf', "scale=-2:'min(1080,ih)',fps=30", '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '60', '-sc_threshold', '0', '-b:v', '6M', '-maxrate', '8M', '-bufsize', '12M'];
     return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-rtsp_transport', 'tcp', '-timeout', '5000000', '-i', src,
       '-map', '0:v:0', ...video, '-an',
       '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6', '-hls_allow_cache', '0',
-      '-hls_flags', 'delete_segments+periodic_rekey+independent_segments+temp_file',
+      // epoch numbering + discontinuity: a restarted packager continues the sequence, so OBS/vMix keep playing
+      '-hls_start_number_source', 'epoch',
+      '-hls_flags', 'delete_segments+periodic_rekey+independent_segments+temp_file+discont_start',
       '-hls_key_info_file', o.keyring.keyInfoPath(stream),
       '-hls_segment_filename', join(dir, 'seg_%d.ts'), join(dir, 'index.m3u8')];
   }
@@ -35,9 +38,10 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
     job.proc = p;
     let err = '';
     p.stderr?.on('data', d => { err = (err + d).slice(-500); });
+    const began = Date.now();
     p.on('exit', code => {
       if (job.stopping || jobs.get(stream) !== job) return;
-      job.restarts++;
+      job.restarts = Date.now() - began > 60_000 ? 1 : job.restarts + 1;   // a stable run resets the backoff
       log(stream, `packager exited (${code}) ${err.trim().split('\n').pop() ?? ''}`);
       job.restartTimer = setTimeout(() => { if (!job.stopping) launch(stream, job); }, Math.min(500 * 2 ** Math.min(job.restarts, 5), 10_000));
     });
@@ -46,11 +50,17 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
   return {
     args,
     running: (s: string) => jobs.has(s),
+    /** Bytes currently on disk for a stream's HLS output (a publisher that never sends keyframes grows one segment forever). */
+    dirBytes(s: string): number {
+      if (!isStreamId(s)) return 0;
+      try { return readdirSync(join(hlsRoot, s)).reduce((n, f) => { try { return n + statSync(join(hlsRoot, s, f)).size; } catch { return n; } }, 0); }
+      catch { return 0; }
+    },
     start(stream: string, codec: string) {
       if (jobs.has(stream) || !isStreamId(stream)) return;
       mkdirSync(join(hlsRoot, stream), { recursive: true, mode: 0o755 });
       o.keyring.rotate(stream);
-      const job: Job = { codec, stopping: false, restarts: 0, rotate: setInterval(() => o.keyring.rotate(stream), ROTATE_MS) };
+      const job: Job = { codec, stopping: false, restarts: 0, rotate: setInterval(() => { try { o.keyring.rotate(stream); } catch (e) { log(stream, `key rotation failed: ${(e as Error).message}`); } }, ROTATE_MS) };
       jobs.set(stream, job);
       launch(stream, job);
     },

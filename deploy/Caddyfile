@@ -1,6 +1,10 @@
 {
 	email {$ACME_EMAIL}
 	admin off
+	# Handler errors would log full request URIs, and HLS URIs carry viewer tokens. Keep TLS/ACME logs only.
+	log default {
+		exclude http.log.error
+	}
 	servers {
 		protocols h1 h2 h3
 		timeouts {

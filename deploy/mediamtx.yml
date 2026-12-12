@@ -30,7 +30,7 @@ webrtc: yes
 webrtcAddress: :8889          # WHIP signalling, reached only through Caddy (TLS)
 webrtcEncryption: no
 webrtcAllowOrigins: []        # set via MTX_WEBRTCALLOWORIGINS
-webrtcTrustedProxies: [172.30.0.0/24]
+webrtcTrustedProxies: [172.30.0.0/24, "fd30:ca3e::/64"]
 webrtcLocalUDPAddress: :8189
 webrtcLocalTCPAddress: :8189  # TCP fallback for networks that block UDP
 webrtcIPsFromInterfaces: no

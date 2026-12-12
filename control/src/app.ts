@@ -1,6 +1,8 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
 import type { Db } from './db.js';
-import { createLimiter } from './ratelimit.js';
+import { createLimiter, createGate } from './ratelimit.js';
+import type { TotpStore } from './auth.js';
+type Limiter = ReturnType<typeof createLimiter>;
 import { createKeyring, type Keyring } from './keys.js';
 import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
@@ -19,11 +21,13 @@ export interface Config {
 
 export interface Ctx {
   db: Db; cfg: Config; keyring: Keyring; box: ReturnType<typeof createBox>;
-  totpUsed: Map<string, number>;
-  limit: { login: ReturnType<typeof createLimiter>; loginUser: ReturnType<typeof createLimiter>; player: ReturnType<typeof createLimiter>; hookFail: ReturnType<typeof createLimiter> };
+  totpUsed: TotpStore;
+  limit: Record<'login' | 'loginUser' | 'player' | 'stats', Limiter>;
+  login: { run<T>(fn: () => Promise<T>): Promise<T> };
   live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
   reported: Map<string, { at: number; width: number; height: number; fps: number }>; // player-reported send stats
-  onRevoke: (stream: string) => Promise<void>;
+  /** Kick the live session and stop packaging. Resolves false if MediaMTX could not be told (the poller retries). */
+  onRevoke: (stream: string) => Promise<boolean>;
 }
 export interface LiveInfo { since: number; bytesReceived: number; bitrateKbps: number; codec: string; width?: number; height?: number; fps?: number; packaging: boolean }
 
@@ -31,12 +35,13 @@ export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   return {
-    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: new Map(), live: new Map(), reported: new Map(),
+    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, live: new Map(), reported: new Map(),
     limit: {
       login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
-      player: createLimiter(30, 60_000), hookFail: createLimiter(20, 60_000),
+      player: createLimiter(30, 60_000), stats: createLimiter(30, 60_000),
     },
-    onRevoke: async () => {},
+    login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
+    onRevoke: async () => true,
   };
 }
 

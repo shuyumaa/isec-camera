@@ -15,7 +15,7 @@ const db = openDb(dbPath);
 const ctx = makeCtx(db, cfg);
 const mtx = createMtx(cfg.mtxApi, cfg.hookSecret);
 const pk = createPackager({ cfg, keyring: ctx.keyring, onEvent: (s, m) => console.warn(`[packager ${s}] ${m}`) });
-ctx.onRevoke = async (stream) => { await mtx.kick(stream).catch(() => false); await pk.stop(stream); ctx.live.delete(stream); };
+ctx.onRevoke = async (stream) => { const ok = await mtx.kick(stream).catch(() => false); await pk.stop(stream); ctx.live.delete(stream); return ok; };
 
 const app = await buildApp({ db, cfg, ctx });
 const internal = await buildInternal(ctx);

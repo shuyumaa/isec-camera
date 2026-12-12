@@ -52,11 +52,6 @@ describe('MediaMTX auth hook', () => {
     for (const action of ['playback', 'metrics', 'pprof', 'other'])
       expect((await auth({ action, path: '', user: 'control', password: cfg.hookSecret })).statusCode).toBe(401);
   });
-  it('rate-limits repeated failures from one IP', async () => {
-    const { auth, t, p } = await mk();
-    for (let i = 0; i < 20; i++) await auth({ action: 'publish', path: `live/${p.stream}`, token: 'bad', ip: '9.9.9.9' });
-    expect((await auth({ action: 'publish', path: `live/${p.stream}`, token: t.token, ip: '9.9.9.9' })).statusCode).toBe(401);
-  });
   it('rejects malformed JSON bodies', async () => {
     const { app } = await mk();
     const r = await app.inject({ method: 'POST', url: '/internal/mtx-auth', headers: { 'content-type': 'application/json' }, payload: '{bad' });
