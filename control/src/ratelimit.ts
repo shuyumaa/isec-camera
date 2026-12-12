@@ -11,6 +11,8 @@ export function createLimiter(max: number, windowMs: number, maxKeys = 50_000) {
       }
       return ++e.n <= max;
     },
+    /** True if the key has used up its window (does not count as a hit). */
+    blocked(key: string, now = Date.now()): boolean { const e = m.get(key); return !!e && e.reset > now && e.n >= max; },
     reset(key: string) { m.delete(key); },
   };
 }
