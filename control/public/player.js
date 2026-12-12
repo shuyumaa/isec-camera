@@ -103,7 +103,7 @@ function iceGathered(pc, ms) {
 function onPcState() {
   if (!live || !pc) return;
   const s = pc.connectionState;
-  if (s === 'connected') { retry = 0; setState('live', 'Live'); say(''); }
+  if (s === 'connected') { retry = 0; setState('live', 'LIVE'); say(''); }
   else if (s === 'failed' || s === 'closed') reconnect();
   else if (s === 'disconnected') { setState('warn', 'Reconnecting'); clearTimeout(retryTimer); retryTimer = setTimeout(() => pc?.connectionState === 'disconnected' && reconnect(), 4000); }
 }

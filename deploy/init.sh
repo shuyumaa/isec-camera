@@ -13,5 +13,6 @@ ACME_EMAIL=${ACME_EMAIL}
 PUBLIC_HOST=${PUBLIC_HOST}
 HOOK_SECRET=$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48)
 READ_PASS=$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48)
+DATA_KEY=$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48)
 ENV
 echo "Wrote .env (mode 600)."

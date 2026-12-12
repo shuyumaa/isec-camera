@@ -10,7 +10,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, stream TEXT UNIQUE NOT NULL,
   token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER);
 CREATE TABLE IF NOT EXISTS viewers (id TEXT PRIMARY KEY, name TEXT NOT NULL, stream TEXT,
-  token_hash TEXT UNIQUE NOT NULL, expires_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER);
+  token_hash TEXT UNIQUE NOT NULL, token_enc TEXT, expires_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER);
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
@@ -53,13 +53,17 @@ export function openDb(path: string) {
       if (p) q('UPDATE players SET revoked_at=? WHERE id=?').run(Date.now(), id);
       return p;
     },
-    createViewer(name: string, tokenHash: string, stream: string | null, expiresAt: number | null): Viewer {
+    createViewer(name: string, tokenHash: string, stream: string | null, expiresAt: number | null, tokenEnc: string | null = null): Viewer {
       const v = { id: randomUUID(), created_at: Date.now() };
-      q('INSERT INTO viewers (id,name,stream,token_hash,expires_at,created_at) VALUES (?,?,?,?,?,?)').run(v.id, name, stream, tokenHash, expiresAt, v.created_at);
+      q('INSERT INTO viewers (id,name,stream,token_hash,token_enc,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').run(v.id, name, stream, tokenHash, tokenEnc, expiresAt, v.created_at);
       return { id: v.id, name, stream, expiresAt, createdAt: v.created_at };
     },
     listViewers(): Viewer[] {
       return (q('SELECT * FROM viewers WHERE revoked_at IS NULL ORDER BY created_at').all() as Row[]).map(toViewer);
+    },
+    viewerTokenEnc(id: string): string | undefined {
+      const r = q('SELECT token_enc FROM viewers WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
+      return r?.token_enc ?? undefined;
     },
     revokeViewer(id: string): boolean {
       return Number(q('UPDATE viewers SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(), id).changes) === 1;
@@ -82,6 +86,10 @@ export function openDb(path: string) {
     },
     adminByUsername(username: string): Admin | undefined {
       const r = q('SELECT * FROM admins WHERE username=?').get(username) as Row | undefined;
+      return r && { id: r.id, username: r.username, pwHash: r.pw_hash, totpSecret: r.totp_secret };
+    },
+    adminById(id: string): Admin | undefined {
+      const r = q('SELECT * FROM admins WHERE id=?').get(id) as Row | undefined;
       return r && { id: r.id, username: r.username, pwHash: r.pw_hash, totpSecret: r.totp_secret };
     },
     createSession(idHash: string, adminId: string, csrf: string, expiresAt: number) {

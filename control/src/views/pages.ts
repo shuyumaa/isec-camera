@@ -1,36 +1,70 @@
-import { html, type Safe } from '../html.js';
+import { html, raw, type Safe } from '../html.js';
 
-export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; bodyClass?: string } = {}): Safe {
+const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-copy" viewBox="0 0 16 16"><path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
+<symbol id="i-rotate" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.5 1.5v3h-3"/></symbol>
+<symbol id="i-remove" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.8 9h6.4l.8-9"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"/></symbol>
+</defs></svg>`);
+
+export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; user?: string } = {}): Safe {
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><title>${title} · ISEC Camera</title>
-${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}<link rel="stylesheet" href="/static/style.css">
+<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} · ISEC Camera</title>
+${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
+<link rel="preload" href="/static/plex-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/plex-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css">
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
-<body class="${opts.bodyClass ?? ''}">${body}</body></html>`;
+<body>${SPRITE}<header class="bar"><span class="brand">ISEC <span>Camera</span></span>
+${opts.user ? html`<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost sm" type="submit">Sign out</button></form>` : ''}</header>
+${body}</body></html>`;
 }
 
 export function loginPage(o: { error?: string }): Safe {
-  return layout('Sign in', html`<main class="login"><form method="post" action="/login" class="card">
-<h1>ISEC Camera</h1>
+  return layout('Sign in', html`<main class="login"><form method="post" action="/login" class="panel">
+<div class="panel-head"><h1 class="h2">Sign in to ISEC Camera</h1></div>
+<div class="panel-body">
 ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
-<label>Username<input name="username" autocomplete="username" required maxlength="64"></label>
-<label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-<label>Authenticator code<input name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
-<button type="submit">Sign in</button></form></main>`);
+<label class="field">Username<input name="username" autocomplete="username" required maxlength="64" autofocus></label>
+<label class="field">Password<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+<label class="field">Authenticator code<input name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+<button class="btn lg" type="submit">Sign in</button></div></form></main>`);
 }
 
-export function dashboardPage(o: { csrf: string }): Safe {
-  return layout('Players', html`<main id="app"></main>`, { csrf: o.csrf, scripts: ['/static/admin.js'] });
+export function dashboardPage(o: { csrf: string; user: string }): Safe {
+  return layout('Players', html`<div class="page"><div class="shell">
+<div class="board-head"><h1>Players</h1><p class="count" id="count" aria-live="polite">Loading…</p></div>
+<main>
+<p class="stale" id="stale" role="alert" hidden>Lost contact with the server. Showing the last known state; retrying.</p>
+<div class="board" id="board"></div>
+</main>
+<aside class="rail" aria-label="Manage">
+<section class="panel"><div class="panel-head"><h2>Add player</h2></div>
+<form class="panel-body" id="add-player"><div class="row"><label class="field">Player name<input name="name" required maxlength="48" autocomplete="off" placeholder="In-game name"></label>
+<button class="btn" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Add</button></div>
+<p class="err" id="add-err" hidden></p><div id="new-link"></div></form></section>
+<section class="panel"><div class="panel-head"><h2>PD access</h2><p>For OBS / vMix</p></div>
+<div class="panel-body">
+<label class="field pd-pick">Copy HLS URLs with<select id="pd-select"></select></label>
+<ul class="list" id="pd-list"></ul>
+<form id="add-pd" class="row"><label class="field">Name<input name="name" required maxlength="48" autocomplete="off" placeholder="e.g. PD main"></label>
+<label class="field">Covers<select name="stream" id="pd-scope"><option value="">All players</option></select></label>
+<label class="field">Expires<select name="hours"><option value="0">Never</option><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option></select></label>
+<button class="btn ghost" type="submit"><svg class="icon"><use href="#i-plus"/></svg>New access</button></form>
+<p class="err" id="pd-err" hidden></p></div></section>
+</aside></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>`, { csrf: o.csrf, user: o.user, scripts: ['/static/admin.js'] });
 }
 
 export function playerPage(): Safe {
-  return layout('Camera', html`<main class="player" id="player">
-<header class="p-head"><span class="brand">ISEC</span><h1 id="who">Camera</h1><span id="state" class="pill" data-state="idle">Not live</span></header>
+  return layout('Camera', html`<div class="player-wrap"><main class="player" id="player">
+<div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle">Not live</span></div>
 <div class="stage"><video id="preview" autoplay muted playsinline></video><p id="hint" class="hint">Checking your link…</p></div>
-<section class="controls">
+<div class="p-controls">
 <label class="field">Camera<select id="camera" disabled></select></label>
-<button id="go" class="primary" disabled>Go live</button>
-</section>
-<dl class="stats" id="stats"><div><dt>Resolution</dt><dd id="s-res">–</dd></div><div><dt>Frame rate</dt><dd id="s-fps">–</dd></div><div><dt>Bitrate</dt><dd id="s-br">–</dd></div><div><dt>Codec</dt><dd id="s-codec">–</dd></div></dl>
+<button id="go" class="btn lg" disabled>Go live</button>
+</div>
 <p id="msg" class="msg" role="status" aria-live="polite"></p>
-</main>`, { scripts: ['/static/player.js'], bodyClass: 'player-body' });
+<dl class="stats" id="stats"><div><dt>Resolution</dt><dd id="s-res">–</dd></div><div><dt>Frame rate</dt><dd id="s-fps">–</dd></div><div><dt>Bitrate</dt><dd id="s-br">–</dd></div><div><dt>Codec</dt><dd id="s-codec">–</dd></div></dl>
+</main></div>`, { scripts: ['/static/player.js'] });
 }

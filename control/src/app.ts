@@ -2,13 +2,15 @@ import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply }
 import type { Db } from './db.js';
 import { createLimiter } from './ratelimit.js';
 import { createKeyring, type Keyring } from './keys.js';
+import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerPublic } from './routes/public.js';
 
 export interface Config {
   publicOrigin: string;      // e.g. https://cam.isec.net.cn
-  hookSecret: string;        // shared with MediaMTX for API access
+  hookSecret: string;        // control's credential for the MediaMTX API
+  dataKey: string;           // encrypts PD tokens at rest
   readUser: string; readPass: string; // packager RTSP read creds
   keysDir: string; hlsDir: string;
   mtxApi: string; mtxRtsp: string;
@@ -16,7 +18,7 @@ export interface Config {
 }
 
 export interface Ctx {
-  db: Db; cfg: Config; keyring: Keyring;
+  db: Db; cfg: Config; keyring: Keyring; box: ReturnType<typeof createBox>;
   totpUsed: Map<string, number>;
   limit: { login: ReturnType<typeof createLimiter>; loginUser: ReturnType<typeof createLimiter>; player: ReturnType<typeof createLimiter>; hookFail: ReturnType<typeof createLimiter> };
   live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
@@ -29,7 +31,7 @@ export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   return {
-    db, cfg, keyring: createKeyring(cfg.keysDir), totpUsed: new Map(), live: new Map(), reported: new Map(),
+    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: new Map(), live: new Map(), reported: new Map(),
     limit: {
       login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
       player: createLimiter(30, 60_000), hookFail: createLimiter(20, 60_000),

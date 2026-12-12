@@ -10,7 +10,7 @@ export const ORIGIN = 'https://cam.example.test';
 export function testConfig(over: Partial<Config> = {}): Config {
   const dir = mkdtempSync(join(tmpdir(), 'isec-'));
   return {
-    publicOrigin: ORIGIN, hookSecret: 'h'.repeat(40), readUser: 'packager', readPass: 'p'.repeat(40),
+    publicOrigin: ORIGIN, hookSecret: 'h'.repeat(40), dataKey: 'd'.repeat(40), readUser: 'packager', readPass: 'p'.repeat(40),
     keysDir: join(dir, 'keys'), hlsDir: join(dir, 'hls'), mtxApi: 'http://127.0.0.1:1', mtxRtsp: 'rtsp://127.0.0.1:1',
     secureCookies: true, ...over,
   };

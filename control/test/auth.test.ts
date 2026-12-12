@@ -95,3 +95,19 @@ describe('admin login', () => {
     expect(codes[5]).toBe(429);
   });
 });
+
+describe('PD access token retrieval', () => {
+  it('admin can fetch a PD token later (stored encrypted at rest, never in plaintext)', async () => {
+    const { app, secret, db } = await setup();
+    const { cookie, csrf } = await login(app, secret);
+    const h = { cookie, origin: ORIGIN, 'content-type': 'application/json', 'x-csrf': csrf };
+    const made = (await app.inject({ method: 'POST', url: '/api/viewers', headers: h, payload: { name: 'PD' } })).json();
+    const raw = JSON.stringify(db.raw.prepare('SELECT * FROM viewers').all());
+    expect(raw).not.toContain(made.token);
+    const got = await app.inject({ url: `/api/viewers/${made.viewer.id}/token`, headers: { cookie } });
+    expect(got.statusCode).toBe(200);
+    expect(got.json()).toEqual({ token: made.token, base: made.base });
+    expect(got.headers['cache-control']).toBe('no-store');
+    expect((await app.inject({ url: `/api/viewers/${made.viewer.id}/token` })).statusCode).toBe(401);
+  });
+});

@@ -24,6 +24,10 @@
 		max_size 64KB
 	}
 
+	# Compress only static assets (no secrets in them; avoids BREACH on pages carrying CSRF tokens)
+	@static path /static/*
+	encode @static zstd gzip
+
 	# HLS key: /hls/<viewer-token>/<stream>/key/<id> → control (checks the viewer token, serves 16 bytes)
 	@hlskey path_regexp hk ^/hls/([A-Za-z0-9_-]{43})/([a-z0-9]{12})/key/([a-f0-9]{32})$
 	handle @hlskey {

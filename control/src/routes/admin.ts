@@ -16,7 +16,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   const noStore = { 'Cache-Control': 'no-store' };
 
   app.get('/', { preHandler: page }, async (req, reply) =>
-    reply.headers(noStore).type('text/html').send(dashboardPage({ csrf: (req as any).session.csrf }).v));
+    reply.headers(noStore).type('text/html').send(dashboardPage({ csrf: (req as any).session.csrf, user: ctx.db.adminById((req as any).session.adminId)?.username ?? '' }).v));
 
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const players = ctx.db.listPlayers().map(p => ({ ...p, live: ctx.live.get(p.stream) ?? null }));
@@ -58,8 +58,15 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const hours = Number(b.hours ?? 0);
     if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 30) return reply.code(400).send({ error: 'hours must be 0–720' });
     const { token, hash } = newToken();
-    const v = ctx.db.createViewer(name, hash, stream, hours ? Date.now() + hours * 3600_000 : null);
+    const v = ctx.db.createViewer(name, hash, stream, hours ? Date.now() + hours * 3600_000 : null, ctx.box.seal(token));
     return reply.code(201).headers(noStore).send({ viewer: v, token, base: `${ctx.cfg.publicOrigin}/hls/${token}/` });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/viewers/:id/token', { preHandler: api }, async (req, reply) => {
+    const enc = UUID.test(req.params.id) ? ctx.db.viewerTokenEnc(req.params.id) : undefined;
+    const token = enc ? ctx.box.open(enc) : null;
+    if (!token) return reply.code(404).send({ error: 'not found' });
+    return reply.headers(noStore).send({ token, base: `${ctx.cfg.publicOrigin}/hls/${token}/` });
   });
 
   app.post<{ Params: { id: string } }>('/api/viewers/:id/revoke', { preHandler: api }, async (req, reply) => {

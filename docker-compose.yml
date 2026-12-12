@@ -58,6 +58,7 @@ services:
       PUBLIC_ORIGIN: https://${DOMAIN}
       HOOK_SECRET: ${HOOK_SECRET:?run deploy/init.sh}
       READ_PASS: ${READ_PASS:?run deploy/init.sh}
+      DATA_KEY: ${DATA_KEY:?run deploy/init.sh}
       TRUST_PROXY: 172.30.0.10
       DB_PATH: /data/isec-camera.db
       KEYS_DIR: /data/keys
