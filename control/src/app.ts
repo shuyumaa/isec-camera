@@ -1,0 +1,77 @@
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
+import type { Db } from './db.js';
+import { createLimiter } from './ratelimit.js';
+import { registerAuth } from './routes/auth.js';
+import { registerAdmin } from './routes/admin.js';
+import { registerPublic } from './routes/public.js';
+
+export interface Config {
+  publicOrigin: string;      // e.g. https://cam.isec.net.cn
+  hookSecret: string;        // shared with MediaMTX for API access
+  readUser: string; readPass: string; // packager RTSP read creds
+  keysDir: string; hlsDir: string;
+  mtxApi: string; mtxRtsp: string;
+  secureCookies: boolean;
+}
+
+export interface Ctx {
+  db: Db; cfg: Config;
+  totpUsed: Map<string, number>;
+  limit: { login: ReturnType<typeof createLimiter>; loginUser: ReturnType<typeof createLimiter>; player: ReturnType<typeof createLimiter>; hookFail: ReturnType<typeof createLimiter> };
+  live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
+  onRevoke: (stream: string) => Promise<void>;
+}
+export interface LiveInfo { since: number; bytesReceived: number; bitrateKbps: number; codec: string; width?: number; height?: number; fps?: number; packaging: boolean }
+
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob: mediastream:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+export function makeCtx(db: Db, cfg: Config): Ctx {
+  return {
+    db, cfg, totpUsed: new Map(), live: new Map(),
+    limit: {
+      login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
+      player: createLimiter(30, 60_000), hookFail: createLimiter(20, 60_000),
+    },
+    onRevoke: async () => {},
+  };
+}
+
+export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBackground?: boolean }): Promise<FastifyInstance & { ctx: Ctx }> {
+  const ctx = opts.ctx ?? makeCtx(opts.db, opts.cfg);
+  const app = Fastify({
+    bodyLimit: 16 * 1024, trustProxy: process.env.TRUST_PROXY ?? false, logger: false,
+    maxParamLength: 128, requestTimeout: 15_000, return503OnClosing: true,
+  });
+  app.decorate('ctx', ctx);
+
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
+    try { done(null, Object.fromEntries(new URLSearchParams(body as string))); } catch (e) { done(e as Error); }
+  });
+
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('Content-Security-Policy', CSP);
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Cross-Origin-Opener-Policy', 'same-origin');
+    reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+    reply.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), interest-cohort=()');
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      // Cross-site request defence: Origin must match exactly.
+      if (req.headers.origin !== ctx.cfg.publicOrigin) return reply.code(403).send({ error: 'bad origin' });
+    }
+  });
+
+  app.setErrorHandler((err: any, _req, reply) => {
+    const code = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+    reply.code(code).send({ error: code === 500 ? 'internal error' : err.code === 'FST_ERR_CTP_BODY_TOO_LARGE' ? 'too large' : 'bad request' });
+  });
+  app.setNotFoundHandler((_req, reply) => reply.code(404).type('text/plain').send('Not found'));
+
+  registerAuth(app, ctx);
+  registerAdmin(app, ctx);
+  registerPublic(app, ctx);
+  return app as unknown as FastifyInstance & { ctx: Ctx };
+}
+
+export type Req = FastifyRequest; export type Rep = FastifyReply;

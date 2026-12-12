@@ -1,0 +1,64 @@
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { Ctx } from '../app.js';
+import { verifyPassword, verifyTotp, newSessionId, hashSessionId } from '../auth.js';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { loginPage } from '../views/pages.js';
+
+export const COOKIE = '__Host-isec';
+const SESSION_MS = 12 * 3600_000;
+
+function readCookie(req: FastifyRequest, name: string): string | undefined {
+  const h = req.headers.cookie; if (!h || h.length > 4096) return;
+  for (const part of h.split(';')) { const i = part.indexOf('='); if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim(); }
+}
+
+export function session(ctx: Ctx, req: FastifyRequest) {
+  const id = readCookie(req, COOKIE);
+  if (!id || !/^[A-Za-z0-9_-]{43}$/.test(id)) return;
+  const s = ctx.db.sessionByIdHash(hashSessionId(id));
+  return s && { ...s, idHash: hashSessionId(id) };
+}
+
+/** preHandler for admin pages (redirect) and APIs (401); enforces CSRF on unsafe methods. */
+export function requireAdmin(ctx: Ctx, kind: 'page' | 'api') {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const s = session(ctx, req);
+    if (!s) return kind === 'page' ? reply.code(303).header('Location', '/login').send() : reply.code(401).send({ error: 'unauthorized' });
+    (req as any).session = s;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const sent = (req.headers['x-csrf'] as string | undefined) ?? (req.body as any)?.csrf;
+      if (typeof sent !== 'string' || sent.length !== s.csrf.length || !timingEq(sent, s.csrf)) return reply.code(403).send({ error: 'csrf' });
+    }
+  };
+}
+function timingEq(a: string, b: string) { return timingSafeEqual(Buffer.from(a), Buffer.from(b)); }
+
+export function registerAuth(app: FastifyInstance, ctx: Ctx) {
+  app.get('/login', async (req, reply) => {
+    if (session(ctx, req)) return reply.code(303).header('Location', '/').send();
+    reply.header('Cache-Control', 'no-store').type('text/html').send(loginPage({}).v);
+  });
+
+  app.post('/login', async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const username = typeof b.username === 'string' ? b.username.slice(0, 64) : '';
+    if (!ctx.limit.login.hit(req.ip) || !ctx.limit.loginUser.hit('u:' + username))
+      return reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);
+    const admin = ctx.db.adminByUsername(username);
+    const pwOk = await verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash);
+    const totpOk = !!admin && pwOk && verifyTotp(admin.totpSecret, b.totp, Date.now(), ctx.totpUsed, admin.id);
+    if (!admin || !pwOk || !totpOk)
+      return reply.code(401).type('text/html').send(loginPage({ error: 'Those details don’t match. Check the password and the 6-digit code.' }).v);
+    const { id, hash } = newSessionId();
+    ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS);
+    ctx.limit.login.reset(req.ip);
+    reply.header('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${SESSION_MS / 1000}`);
+    return reply.code(303).header('Location', '/').send();
+  });
+
+  app.post('/logout', { preHandler: requireAdmin(ctx, 'api') }, async (req, reply) => {
+    ctx.db.deleteSession((req as any).session.idHash);
+    reply.header('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=0`);
+    return reply.code(303).header('Location', '/login').send();
+  });
+}
