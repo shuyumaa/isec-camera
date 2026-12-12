@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import type { Ctx } from './app.js';
-import { hashToken, isToken } from './tokens.js';
+import { hashToken, isToken, isStreamId } from './tokens.js';
 
 const PATH_RE = /^live\/([a-z0-9]{12})$/;
 const eq = (a: unknown, b: string) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -35,6 +35,18 @@ export async function buildInternal(ctx: Ctx) {
       default:
         return deny();
     }
+  });
+  // Caddy forward_auth for every playlist/segment request: /hls/<viewer>/<stream>/...
+  const viewerOk = (vt: string, stream: string) => isToken(vt) && isStreamId(stream) && ctx.db.viewerAllows(hashToken(vt), stream);
+  app.get<{ Params: { vt: string; stream: string } }>('/internal/hls-auth/:vt/:stream', async (req, reply) =>
+    reply.code(viewerOk(req.params.vt, req.params.stream) ? 200 : 403).send());
+
+  app.get<{ Params: { vt: string; stream: string; id: string } }>('/internal/hlskey/:vt/:stream/:id', async (req, reply) => {
+    const { vt, stream, id } = req.params;
+    if (!viewerOk(vt, stream)) return reply.code(403).send();
+    const key = ctx.keyring.get(stream, id);
+    if (!key) return reply.code(404).send();
+    return reply.header('Cache-Control', 'private, no-store').type('application/octet-stream').send(key);
   });
   return app;
 }

@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
 import type { Db } from './db.js';
 import { createLimiter } from './ratelimit.js';
+import { createKeyring, type Keyring } from './keys.js';
 import { registerAuth } from './routes/auth.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerPublic } from './routes/public.js';
@@ -15,10 +16,11 @@ export interface Config {
 }
 
 export interface Ctx {
-  db: Db; cfg: Config;
+  db: Db; cfg: Config; keyring: Keyring;
   totpUsed: Map<string, number>;
   limit: { login: ReturnType<typeof createLimiter>; loginUser: ReturnType<typeof createLimiter>; player: ReturnType<typeof createLimiter>; hookFail: ReturnType<typeof createLimiter> };
   live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
+  reported: Map<string, { at: number; width: number; height: number; fps: number }>; // player-reported send stats
   onRevoke: (stream: string) => Promise<void>;
 }
 export interface LiveInfo { since: number; bytesReceived: number; bitrateKbps: number; codec: string; width?: number; height?: number; fps?: number; packaging: boolean }
@@ -27,7 +29,7 @@ export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   return {
-    db, cfg, totpUsed: new Map(), live: new Map(),
+    db, cfg, keyring: createKeyring(cfg.keysDir), totpUsed: new Map(), live: new Map(), reported: new Map(),
     limit: {
       login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
       player: createLimiter(30, 60_000), hookFail: createLimiter(20, 60_000),
