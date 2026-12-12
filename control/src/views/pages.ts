@@ -21,3 +21,16 @@ ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
 export function dashboardPage(o: { csrf: string }): Safe {
   return layout('Players', html`<main id="app"></main>`, { csrf: o.csrf, scripts: ['/static/admin.js'] });
 }
+
+export function playerPage(): Safe {
+  return layout('Camera', html`<main class="player" id="player">
+<header class="p-head"><span class="brand">ISEC</span><h1 id="who">Camera</h1><span id="state" class="pill" data-state="idle">Not live</span></header>
+<div class="stage"><video id="preview" autoplay muted playsinline></video><p id="hint" class="hint">Checking your link…</p></div>
+<section class="controls">
+<label class="field">Camera<select id="camera" disabled></select></label>
+<button id="go" class="primary" disabled>Go live</button>
+</section>
+<dl class="stats" id="stats"><div><dt>Resolution</dt><dd id="s-res">–</dd></div><div><dt>Frame rate</dt><dd id="s-fps">–</dd></div><div><dt>Bitrate</dt><dd id="s-br">–</dd></div><div><dt>Codec</dt><dd id="s-codec">–</dd></div></dl>
+<p id="msg" class="msg" role="status" aria-live="polite"></p>
+</main>`, { scripts: ['/static/player.js'], bodyClass: 'player-body' });
+}

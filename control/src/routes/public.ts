@@ -1,8 +1,28 @@
 import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
+import { registerStatic } from '../static.js';
+import { playerPage } from '../views/pages.js';
+
+const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null;
 
 export function registerPublic(app: FastifyInstance, ctx: Ctx) {
+  registerStatic(app);
+  app.get('/p/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(playerPage().v));
+  app.get('/p', async (_req, reply) => reply.code(301).header('Location', '/p/').send());
+
+  // Player-reported send stats (resolution/fps actually encoded), shown in admin.
+  app.post('/api/player/stats', async (req, reply) => {
+    if (!ctx.limit.player.hit(req.ip)) return reply.code(429).send();
+    const b = (req.body ?? {}) as any;
+    const width = int(b.width, 1, 8192), height = int(b.height, 1, 8192), fps = int(b.fps, 0, 240);
+    if (width === null || height === null || fps === null) return reply.code(400).send();
+    const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
+    if (!p) return reply.code(404).send();
+    ctx.reported.set(p.stream, { at: Date.now(), width, height, fps });
+    return reply.code(204).send();
+  });
+
   // Player exchanges the token (from the URL fragment) for its WHIP endpoint. Token never appears in a URL.
   app.post('/api/player/session', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
