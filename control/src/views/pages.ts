@@ -11,8 +11,8 @@ export function layout(title: string, body: Safe, opts: { csrf?: string; scripts
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} · ISEC Camera</title>
 ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
-<link rel="preload" href="/static/plex-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/plex-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/noto-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/noto-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
 <body>${SPRITE}<header class="bar"><span class="brand">ISEC <span>Camera</span></span>

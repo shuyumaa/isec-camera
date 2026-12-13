@@ -27,7 +27,7 @@ Match-day production: OBS/vMix on the PD machine, players spread across homes or
 
 ## Brand Commitments
 Follow ISEC's design system (`shuyumaa/isec` DESIGN.md), as confirmed by the user:
-- Carbon/IBM Plex, square corners, slate cards on a darker page, 1px dividers and 2px heading rules.
+- Meta-style visual language (see DESIGN.md): Noto Sans, Meta blue #0064E0 on ink #1C2B33, pill buttons, rounded flat cards on a cool grey page.
 - Colour means something: red is reserved for LIVE, green for success, red-70 for errors, and blue for interaction. Colour is never the only cue.
 - No eyebrow labels. Contrast is at least 4.5:1, with light and dark themes following the OS.
 - The ISEC logo is protected artwork and is not copied here. Use a text wordmark.

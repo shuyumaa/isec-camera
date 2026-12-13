@@ -1,20 +1,31 @@
 # ISEC Camera design
 
-This product inherits the **ISEC design system** (`shuyumaa/isec` → `DESIGN.md`): Carbon structure, IBM Plex Sans, square corners, slate cards on a darker page, 1px dividers and 2px heading rules, and game-semantic colour checked at ≥4.5:1 in both themes. Tokens are ported in `control/public/style.css` (`@layer tokens`, using `light-dark()`).
+Sean asked for **Meta's design style**. Meta doesn't publish a usable design system:
+- **Meta's official web toolkit** ([Wearables web apps](https://wearables.developer.meta.com/docs/develop/webapps/design/getting-started/semantic-tokens/)) publishes token *names* only. It gives no colour, size or radius values, and it names **Noto Sans** as its only text face.
+- **Meta's brand page** ([company brand](https://www.meta.com/brand/resources/meta/company-brand/)) gives no colours or fonts.
+
+So this design adopts Meta's *visual language* as it appears on meta.com and in Meta's products, not an official token set. It is not Meta branding: no Meta logo, name or proprietary font (Optimistic) is used.
+
+| Token | Value | Source |
+|---|---|---|
+| Font | Noto Sans 400/500/700, self-hosted latin woff2 (≈40 KB, OFL) | Meta Wearables web toolkit (official) |
+| Accent | Meta blue `#0064E0`, hover `#0143B5` | meta.com; third-party token sets ([1](https://www.designmd.co/d/meta), [2](https://open-design.ai/plugins/design-system-meta/)) |
+| Ink | `#1C2B33`; secondary `#465A69`; tertiary `#5D6C7B` | meta.com text colours |
+| Page | `#F1F4F7` light, `#0D1418` dark; cards white or `#1C2B33` | meta.com surfaces |
+| Live/negative | `#E41E3F` | Meta family products |
+| Radius | 12 px fields, 16 px secondary surfaces, 24 px cards, pill buttons and tags | meta.com |
+
+All tokens live in `control/public/style.css` (`@layer tokens`, `light-dark()`). Text is checked at ≥4.5:1 in both themes.
 
 ## Surface decisions
 
-- **Admin = live board** (Operate): a grid of player cards with a right rail for *Add player* and *PD access*. Each card is readable from across the desk.
-  - The resolution readout is the loudest element on a card (2rem, 600). Frame rate, bitrate and uptime sit in a ruled label/value row.
-  - A live card's heading rule turns **red** and carries the **LIVE** tag. The word is always present, so colour is never the only cue.
-  - Only live players get a solid blue *Copy HLS URL*. On offline cards it is ghost, so blue stays a strong signal.
-  - Destructive actions (*New link*, *Remove*, *Revoke*) arm on the first click and act on the second. There are no modals.
-  - Secrets (camera links) appear once, in a bordered copy box. PD URLs are fetched on demand.
-- **Player page** (Operate, phone or laptop):
-  - Layout: name and state tag, then a 16:9 black stage, the camera picker beside a large *Go live*/*Stop* button, and the actual-sent stats.
-  - Messages explain quality limits in plain words.
-- **Login**: one panel, three fields.
-- **Fonts**: Plex Sans 400/600 latin woff2, self-hosted and preloaded (≈47 KB, cached). Chinese names fall back to PingFang SC or Microsoft YaHei.
-- **Icons**: one authored SVG sprite (1.5 stroke, square caps). No emoji or glyph icons.
-- **Motion**: the LIVE dot pulses, the toast slides in, and there are 110–240 ms colour transitions. All of it is disabled under `prefers-reduced-motion`.
+- **Admin = live board** (Operate): a grid of rounded white cards on a cool grey page, with a right rail for *Add player* and *PD access*.
+  - The resolution readout is the loudest element on a card (2rem, 700). Frame rate, bitrate and uptime are soft grey tiles.
+  - A live card gets a 2 px red ring and the **LIVE** pill. The word is always present, so colour is never the only cue.
+  - Buttons are pills. Primary actions are filled Meta blue; secondary actions use a soft grey fill. *Remove* and *Revoke* use red text and arm on the first click, turning solid red before they act. There are no modals.
+  - *Link & QR* shows the player's link and QR code in a soft panel.
+- **Player page**: name and state pill, a rounded 16:9 stage, a Front/Back segmented control (a pill track with a raised white thumb), quality, a large *Go live* pill, then stat tiles. English and 简体中文.
+- **Login**: one rounded panel, three filled fields.
+- **Icons**: one authored SVG sprite (1.6 stroke, round caps and joins). No emoji.
+- **Motion**: the LIVE dot pulses, the toast slides in, and presses scale buttons to 98%. Colour transitions run 120–240 ms. All of it is off under `prefers-reduced-motion`.
 - **Logo**: the ISEC logo is protected artwork and is not used. The top bar shows a text wordmark, "ISEC Camera".

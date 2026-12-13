@@ -38,4 +38,4 @@ Exact ports, ffmpeg HLS flags (fMP4 vs TS segments with AES-128; TS likely for k
 - Scale: 3 concurrent matches (~36 players). Server sizing is in the README.
 - ISEC: a signed, server-to-server lineup API (`PUT /api/isec/v1/stations/{n}`, HMAC + timestamp + single-use nonce). Seats `M{n}-{A|B}{1-6}` have stable streams, so PD URLs survive substitutions. Links and QR codes are returned to ISEC and shown on the admin board. The ISEC-side kit is in `integration/isec/`.
 - TLS: Let's Encrypt by default, or an operator-supplied certificate (`TLS_FILE=tls.own.caddy`).
-- Design: stays on the ISEC design system (Carbon/Plex), as picked for this project. Meta's design system was not adopted (see the PR rulings).
+- Design: switched to Meta's visual language at Sean's request (DESIGN.md lists each token and its source).
