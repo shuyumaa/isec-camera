@@ -71,8 +71,8 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   assert.equal(key.length, 16);
   const d = crypto.createDecipheriv('aes-128-cbc', key, iv); const plain = Buffer.concat([d.update(enc), d.final()]);
   assert.equal(plain[0], 0x47); assert.notEqual(enc[0] === 0x47 && enc[188] === 0x47, true);
-  require('node:fs').writeFileSync('/tmp/claude-0/s/552213890433/scratchpad/e2e-seg.ts', plain);
-  const probe = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'csv=p=0', '/tmp/claude-0/s/552213890433/scratchpad/e2e-seg.ts']).toString().trim();
+  // Probe inside the control container (it ships ffprobe), so the host needs no ffmpeg or temp file.
+  const probe = execFileSync('docker', [...P, 'exec', '-T', 'control', 'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: plain }).toString().trim();
   console.log('  decrypted segment:', probe);
   assert.match(probe, /^h264,/);
   ok('PD URL: encrypted playlist + key + segment decrypt to valid H.264 TS');
