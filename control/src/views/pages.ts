@@ -43,7 +43,8 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 <button class="btn" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Add</button></div>
 <p class="err" id="add-err" hidden></p><div id="new-link"></div></form></section>
 <section class="sec"><header><h2>PD access</h2><p>Keys that let OBS or vMix pull the HLS feeds.</p></header>
-<label class="field">Copy HLS URLs with<select id="pd-select"></select></label>
+<div class="row"><label class="field">Copy HLS URLs with<select id="pd-select"></select></label>
+<button class="btn ghost" type="button" id="copy-all"><svg class="icon"><use href="#i-copy"/></svg>Copy all HLS URLs</button></div>
 <ul class="list" id="pd-list"></ul>
 <form id="add-pd" class="row"><label class="field">Name<input name="name" required maxlength="48" autocomplete="off" placeholder="e.g. PD main"></label>
 <label class="field">Covers<select name="stream" id="pd-scope"><option value="">All players</option></select></label>

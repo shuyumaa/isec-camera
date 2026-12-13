@@ -141,7 +141,7 @@ function renderPd() {
   const prev = pdSelect.value;
   pdSelect.replaceChildren(...(state.viewers.length ? state.viewers.map(v => h('option', { value: v.id }, `${v.name} (${scopeName(v)})`)) : [h('option', { value: '' }, 'Create PD access first')]));
   if ([...pdSelect.options].some(o => o.value === prev)) pdSelect.value = prev;
-  pdSelect.disabled = !state.viewers.length;
+  pdSelect.disabled = $('copy-all').disabled = !state.viewers.length;
   pdList.replaceChildren(...state.viewers.map(v => {
     const rev = h('button', { class: 'btn danger sm', type: 'button' }, icon('remove'), 'Revoke');
     armed(rev, 'Revoke', 'Confirm revoke', async () => { await api('POST', `/api/viewers/${v.id}/revoke`); tokenCache.delete(v.id); await refresh(); toast('PD access revoked'); });
@@ -167,6 +167,17 @@ async function copyHls(playerId) {
   try { const { base } = await viewerToken(sel.id); await copy(`${base}${p.stream}/index.m3u8`, `HLS URL for ${p.name}`); }
   catch (e) { toast(e.message); }
 }
+
+/** Every player the selected PD access covers, one "name<TAB>url" line each, in board order. */
+async function copyAllHls() {
+  const sel = state.viewers.find(v => v.id === pdSelect.value);
+  if (!sel) return toast('Create PD access first.');
+  const ps = state.players.filter(p => !sel.stream || sel.stream === p.stream);
+  if (!ps.length) return toast('No players to copy.');
+  try { const { base } = await viewerToken(sel.id); await copy(ps.map(p => `${p.name}\t${base}${p.stream}/index.m3u8`).join('\n'), `${ps.length} HLS URL${ps.length > 1 ? 's' : ''}`); }
+  catch (e) { toast(e.message); }
+}
+$('copy-all').addEventListener('click', copyAllHls);
 
 let failures = 0;
 async function refresh() {
