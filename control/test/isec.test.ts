@@ -31,7 +31,7 @@ describe('ISEC provisioning API', () => {
     expect(seats[0].qr).toMatch(/^<svg[^>]*>/);
     expect(seats[0].hls).toMatch(/^[a-z0-9]{12}\/index\.m3u8$/);
     const token = seats[0].link.split('#')[1];
-    expect(db.playerByTokenHash(hashToken(token))?.name).toBe('M1-A1 · A1');
+    expect(db.playerByTokenHash(hashToken(token))?.name).toBe('M1-A1 A1');
   });
 
   it('re-sending the same lineup changes nothing; a substitute takes over the seat and its feed URL', async () => {

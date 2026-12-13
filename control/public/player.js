@@ -43,8 +43,8 @@ async function init() {
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
   if (!r?.ok) return fatal(r?.status === 404 ? 'badLink' : 'offline');
   session = r.body;
-  ui.who.textContent = session.label ? `${session.label} · ${session.name}` : session.name;
-  document.title = `${session.name} · ISEC Camera`;
+  ui.who.textContent = session.label ? `${session.label} ${session.name}` : session.name;
+  document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   await openCamera();

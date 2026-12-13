@@ -58,7 +58,7 @@ export function isecRoutes(ctx: Ctx) {
       const enc = ctx.db.playerTokenEnc(p.id), token = enc ? ctx.box.open(enc) : null;
       const link = token ? `${ctx.cfg.publicOrigin}/p/#${token}` : null;
       const qr = link ? qrSvg(link) : null;
-      return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d · /, ''), team: p.team, link, qr, hls: `${p.stream}/index.m3u8` };
+      return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d(?: · | )/, ''), team: p.team, link, qr, hls: `${p.stream}/index.m3u8` };
     };
     const current = (station: number) => ({ station, hlsBase: `${ctx.cfg.publicOrigin}/hls/<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).map(view) });
 
@@ -95,7 +95,7 @@ export function isecRoutes(ctx: Ctx) {
       for (const s of want) {
         if (have.has(s.seat)) continue;
         const { token, hash } = newToken();
-        ctx.db.createSeatPlayer({ seat: s.seat, name: `${s.seat} · ${s.name}`, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
+        ctx.db.createSeatPlayer({ seat: s.seat, name: `${s.seat} ${s.name}`, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
       }
       return reply.header('Cache-Control', 'no-store').send(current(g));
     });
