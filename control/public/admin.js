@@ -70,7 +70,7 @@ function linkBlock(r, note) {
 
 function makeCard(p) {
   const el = {
-    name: h('h3', {}), badge: h('span', { class: 'badge' }),
+    name: h('h2', {}), badge: h('span', { class: 'badge' }),
     readout: h('p', { class: 'readout' }), fps: h('dd', {}), rate: h('dd', {}), up: h('dd', {}),
     note: h('p', { class: 'note' }), extra: h('div', {}),
   };
@@ -103,7 +103,7 @@ function updateCard(el, p) {
   el.name.textContent = p.name;
   el.root.toggleAttribute('data-live', !!L);
   el.copyBtn.className = L ? 'btn sm grow' : 'btn ghost sm grow';
-  el.badge.className = L ? 'badge live' : 'badge'; el.badge.textContent = L ? 'LIVE' : 'Offline';
+  el.badge.className = L ? 'badge live' : 'badge'; el.badge.textContent = L ? 'Live' : 'Offline';
   if (L && L.width) { el.readout.replaceChildren(`${L.width}×${L.height}`, h('small', {}, tier(L.width, L.height))); }
   else el.readout.textContent = L ? 'Connecting…' : 'Not sending';
   el.fps.textContent = L?.fps ? `${L.fps} fps` : '–';
@@ -131,7 +131,7 @@ function render() {
   const order = state.players.map(p => cards.get(p.id).root);
   if (!order.length) {
     board.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, 'No players yet'),
-      h('p', { class: 'muted' }, 'Add a player on the right. You’ll get a camera link to send them; they open it in their browser and press Go live.')));
+      h('p', { class: 'muted' }, 'Add a player. They open the camera link in their browser and press Go live.')));
   } else if (order.some((n, i) => board.children[i] !== n) || board.children.length !== order.length) board.replaceChildren(...order);
   renderPd();
 }

@@ -8,24 +8,30 @@ So this design adopts Meta's *visual language* as it appears on meta.com and in 
 
 | Token | Value | Source |
 |---|---|---|
-| Font | Noto Sans 400/500/700, self-hosted latin woff2 (≈40 KB, OFL) | Meta Wearables web toolkit (official) |
-| Accent | Meta blue `#0064E0`, hover `#0143B5` | meta.com; third-party token sets ([1](https://www.designmd.co/d/meta), [2](https://open-design.ai/plugins/design-system-meta/)) |
-| Ink | `#1C2B33`; secondary `#465A69`; tertiary `#5D6C7B` | meta.com text colours |
-| Page | `#F1F4F7` light, `#0D1418` dark; cards white or `#1C2B33` | meta.com surfaces |
-| Live/negative | `#E41E3F` | Meta family products |
-| Radius | 12 px fields, 16 px secondary surfaces, 24 px cards, pill buttons and tags | meta.com |
+| Font | Noto Sans 400/500/700, self-hosted latin woff2 (≈40 KB, OFL). Sizes: 14 / 16 / 18 px, page title 28 px | Meta Wearables web toolkit (official) |
+| Action | Meta blue `#0064E0`, hover `#0143B5`. The only accent colour; used for primary buttons and links | meta.com |
+| Live | `#E41E3F`. Used only for the Live status and an armed Remove/Revoke | Meta family products |
+| Text | `#1C2B33`, secondary `#5D6C7B` (dark: `#F1F4F7`, `#A3B1BC`) | meta.com text colours |
+| Surfaces | page white / `#0D1418`; one tint `#F1F4F7` / `#1C2B33`; hairlines `#DEE3E9` / `#2C3E49` | meta.com |
+| Radius | 12 px fields, 16 px cards and the link box, pill buttons and status | meta.com |
 
-All tokens live in `control/public/style.css` (`@layer tokens`, `light-dark()`). Text is checked at ≥4.5:1 in both themes.
+All tokens live in `control/public/style.css` (`@layer tokens`, `light-dark()`); the page follows the system light or dark setting. Text is checked at ≥4.5:1 in both themes. Error (`#C1112F`) and warning (`#8A5A00`) colours appear only on text, always with words.
+
+## Rules (cleanup pass, Dec 2026)
+
+- No decoration: no gradients, glows, pulsing dots, coloured rings, tinted tag variants, press-scale effects or tiles nested inside cards.
+- Hierarchy comes from type and space. Each page has one `h1`, and every section or card under it is an `h2`. Lines and spacing separate content; a card is used only for a repeated item (one player).
+- One primary button per context (blue fill). Everything else is an outlined pill.
 
 ## Surface decisions
 
-- **Admin = live board** (Operate): a grid of rounded white cards on a cool grey page, with a right rail for *Add player* and *PD access*.
-  - The resolution readout is the loudest element on a card (2rem, 700). Frame rate, bitrate and uptime are soft grey tiles.
-  - A live card gets a 2 px red ring and the **LIVE** pill. The word is always present, so colour is never the only cue.
-  - Buttons are pills. Primary actions are filled Meta blue; secondary actions use a soft grey fill. *Remove* and *Revoke* use red text and arm on the first click, turning solid red before they act. There are no modals.
-  - *Link & QR* shows the player's link and QR code in a soft panel.
-- **Player page**: name and state pill, a rounded 16:9 stage, a Front/Back segmented control (a pill track with a raised white thumb), quality, a large *Go live* pill, then stat tiles. English and 简体中文.
-- **Login**: one rounded panel, three filled fields.
+- **Admin = live board** (Operate): a grid of bordered player cards, and a side column for *Add player* and *PD access*. The side column is plain sections divided by a hairline, not boxes.
+  - The resolution readout is the loudest element on a live card. Frame rate, bitrate and uptime are a plain label/value row.
+  - A live card shows the red **Live** status. The word is always present, so colour is never the only cue. When live, *Copy HLS URL* becomes the card's primary (blue) button.
+  - *Remove* and *Revoke* use red text and arm on the first click, turning solid red before they act. There are no modals.
+  - *Link & QR* shows the player's link and QR code in the one tinted box.
+- **Player page**: name, then status and language; a rounded 16:9 stage; a Front/Back segmented control (the selected side is filled with the text colour); quality; a large *Go live* button; then a plain stats row under a hairline. English and 简体中文.
+- **Login**: a heading, three outlined fields and one button. No panel.
 - **Icons**: one authored SVG sprite (1.6 stroke, round caps and joins). No emoji.
-- **Motion**: the LIVE dot pulses, the toast slides in, and presses scale buttons to 98%. Colour transitions run 120–240 ms. All of it is off under `prefers-reduced-motion`.
+- **Motion**: only the toast fades in, plus 120 ms colour changes on hover. Both are off under `prefers-reduced-motion`.
 - **Logo**: the ISEC logo is protected artwork and is not used. The top bar shows a text wordmark, "ISEC Camera".
