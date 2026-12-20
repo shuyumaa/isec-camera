@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 
 const BASE = 'https://localhost';
-const P = ['compose', '-p', 'isec-e2e'];
+const P = ['compose', '--env-file', 'e2e/.env.test', '-p', 'isec-e2e'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function totp(secret) {
   const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0, val = 0; const key = [];
@@ -27,7 +27,7 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   const secret = /secret: ([A-Z2-7]+)/.exec(out)[1];
   ok('admin created via CLI');
 
-  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   await page.goto(BASE + '/login');
@@ -76,6 +76,26 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   console.log('  decrypted segment:', probe);
   assert.match(probe, /^h264,/);
   ok('PD URL: encrypted playlist + key + segment decrypt to valid H.264 TS');
+
+  const playlist = await req.get(`${BASE}/lineup/${vB.token}/index.m3u`);
+  assert.equal(playlist.status(), 200);
+  const channels = await playlist.text();
+  assert.ok(channels.includes(b.player.stream) && !channels.includes(a.player.stream));
+  const second = await ctx.newPage();
+  await second.goto(b.link);
+  await second.selectOption('#quality', 'sd');
+  await second.click('#go');
+  const gridAccess = await api('/api/viewers', { name: 'Grid access' });
+  const grid = await ctx.newPage();
+  await grid.goto(`${BASE}/grid/#${gridAccess.token}`);
+  await until(() => grid.evaluate(() => [...document.querySelectorAll('video')].filter(video => video.currentTime > 0).length === 2), 35000, 'grid playing');
+  assert.equal(new URL(grid.url()).hash, '');
+  await api(`/api/viewers/${gridAccess.viewer.id}/revoke`, {});
+  await until(async () => (await grid.locator('video').count()) === 0, 10000, 'grid stops on revoke');
+  assert.equal((await req.get(`${BASE}/lineup/${gridAccess.token}/index.m3u`)).status(), 403);
+  await grid.close();
+  await second.close();
+  ok('PD lineup playlist respects scope, live grid plays encrypted HLS and closes on revocation');
 
   const st = async (u) => (await req.get(u)).status();
   assert.equal(await st(`${BASE}/hls/${'A'.repeat(43)}/${a.player.stream}/index.m3u8`), 403);

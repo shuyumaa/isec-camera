@@ -6,6 +6,7 @@ type Limiter = ReturnType<typeof createLimiter>;
 import { createKeyring, type Keyring } from './keys.js';
 import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
+import { registerLineup } from './routes/lineup.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerPublic } from './routes/public.js';
 import { isecRoutes } from './routes/isec.js';
@@ -26,6 +27,8 @@ export interface Ctx {
   totpUsed: TotpStore;
   limit: Record<'login' | 'loginUser' | 'player' | 'stats', Limiter>;
   login: { run<T>(fn: () => Promise<T>): Promise<T> };
+  lastPoll: number | null;
+  strikes: Map<string, number>;
   live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
   reported: Map<string, { at: number; width: number; height: number; fps: number }>; // player-reported send stats
   /** Kick the live session and stop packaging. Resolves false if MediaMTX could not be told (the poller retries). */
@@ -37,7 +40,7 @@ export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   return {
-    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, live: new Map(), reported: new Map(),
+    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, lastPoll: null, strikes: new Map(), live: new Map(), reported: new Map(),
     limit: {
       login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
       player: createLimiter(30, 60_000), stats: createLimiter(30, 60_000),
@@ -66,7 +69,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-    reply.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), interest-cohort=()');
+    reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=(), geolocation=(), display-capture=()`);
     // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.
     if (req.method !== 'GET' && req.method !== 'HEAD' && !req.url.startsWith('/api/isec/')) {
       // Cross-site request defence: Origin must match exactly.
@@ -82,6 +85,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
 
   registerAuth(app, ctx);
   registerAdmin(app, ctx);
+  registerLineup(app, ctx);
   registerPublic(app, ctx);
   await app.register(isecRoutes(ctx));
   return app as unknown as FastifyInstance & { ctx: Ctx };

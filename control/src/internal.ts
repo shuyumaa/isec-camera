@@ -4,7 +4,7 @@ import type { Ctx } from './app.js';
 import { hashToken, isToken, isStreamId } from './tokens.js';
 
 const PATH_RE = /^live\/([a-z0-9]{12})$/;
-const eq = (a: unknown, b: string) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const eq = (a: unknown, b: string) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Internal-only listener: MediaMTX auth hook, Caddy forward_auth for HLS, key server. Never routed publicly. */
 export async function buildInternal(ctx: Ctx) {

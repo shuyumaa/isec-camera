@@ -53,7 +53,10 @@ describe.skipIf(!MTX)('packager (ffmpeg -c copy → AES-128 HLS) against a real 
     const plain = Buffer.concat([d.update(enc), d.final()]);
     expect(plain[0]).toBe(0x47); expect(plain[188]).toBe(0x47);
 
-    await pk.stop(stream);
+    const stopped = pk.stop(stream);
+    expect(pk.stop(stream)).toBe(stopped);
+    pk.start(stream, 'H264');
+    await stopped;
     expect(pk.running(stream)).toBe(false);
     expect(existsSync(join(cfg.hlsDir, stream))).toBe(false);
     expect(existsSync(join(cfg.keysDir, stream))).toBe(false);

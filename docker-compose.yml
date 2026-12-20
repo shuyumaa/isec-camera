@@ -19,6 +19,9 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
+      # Keep internal service traffic, including credentials, on the Compose network.
+      NO_PROXY: "control,mediamtx,localhost,127.0.0.1,${NO_PROXY:-}"
+      no_proxy: "control,mediamtx,localhost,127.0.0.1,${no_proxy:-}"
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
     volumes:
@@ -42,6 +45,8 @@ services:
       - "8189:8189/udp"
       - "8189:8189/tcp"
     environment:
+      NO_PROXY: "control,mediamtx,localhost,127.0.0.1,${NO_PROXY:-}"
+      no_proxy: "control,mediamtx,localhost,127.0.0.1,${no_proxy:-}"
       MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST (server public IP or hostname)}
       MTX_WEBRTCALLOWORIGINS: https://${DOMAIN}
     volumes:

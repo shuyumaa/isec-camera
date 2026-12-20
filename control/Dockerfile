@@ -20,7 +20,7 @@ COPY --from=build --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
 COPY --chown=root:root package.json ./
 COPY --chown=root:root public ./public
-RUN mkdir -p /data /hls && chown node:node /data /hls && chmod 700 /data
+RUN chmod -R a+rX public && chmod a+r package.json && mkdir -p /data /hls && chown node:node /data /hls && chmod 700 /data
 USER node
 EXPOSE 3000 3001
 ENTRYPOINT ["/sbin/tini", "--"]

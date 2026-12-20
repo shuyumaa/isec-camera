@@ -50,6 +50,7 @@ function parseLineup(station: number, raw: string): Seat[] | null {
 }
 
 export function isecRoutes(ctx: Ctx) {
+  const updating = new Set<number>();
   return async (app: FastifyInstance) => {
     // Keep the exact bytes: the signature covers the body as sent.
     app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => done(null, body));
@@ -58,7 +59,7 @@ export function isecRoutes(ctx: Ctx) {
       const enc = ctx.db.playerTokenEnc(p.id), token = enc ? ctx.box.open(enc) : null;
       const link = token ? `${ctx.cfg.publicOrigin}/p/#${token}` : null;
       const qr = link ? qrSvg(link) : null;
-      return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d(?: · | )/, ''), team: p.team, link, qr, hls: `${p.stream}/index.m3u8` };
+      return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d /, ''), team: p.team, link, qr, hls: `${p.stream}/index.m3u8` };
     };
     const current = (station: number) => ({ station, hlsBase: `${ctx.cfg.publicOrigin}/hls/<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).map(view) });
 
@@ -82,22 +83,33 @@ export function isecRoutes(ctx: Ctx) {
       const want = parseLineup(g, raw);
       if (!want) return reply.code(400).send({ error: 'bad lineup' });
 
-      const have = new Map(ctx.db.seatPlayers(`M${g}-`).map(p => [p.seat!, p]));
-      const wanted = new Map(want.map(s => [s.seat, s]));
-      // Vacate seats that are gone or now belong to someone else; their links stop working at once.
-      for (const [seat, p] of have) {
-        const w = wanted.get(seat);
-        if (w && w.ref === p.ref) continue;
-        ctx.db.revokePlayer(p.id);
-        await ctx.onRevoke(p.stream);
-        have.delete(seat);
-      }
-      for (const s of want) {
-        if (have.has(s.seat)) continue;
-        const { token, hash } = newToken();
-        ctx.db.createSeatPlayer({ seat: s.seat, name: `${s.seat} ${s.name}`, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
-      }
-      return reply.header('Cache-Control', 'no-store').send(current(g));
+      // Don't let overlapping requests assign a seat while its old publisher is being kicked.
+      if (updating.has(g)) return reply.code(409).send({ error: 'Station update in progress' });
+      updating.add(g);
+      try {
+        const have = new Map(ctx.db.seatPlayers(`M${g}-`).map(p => [p.seat!, p]));
+        const wanted = new Map(want.map(s => [s.seat, s]));
+        const kicks: Promise<boolean>[] = [];
+        for (const [seat, p] of have) {
+          if (wanted.get(seat)?.ref === p.ref) continue;
+          ctx.db.revokePlayer(p.id);
+          ctx.reported.delete(p.stream);
+          kicks.push(ctx.onRevoke(p.stream));
+          have.delete(seat);
+        }
+        await Promise.all(kicks);
+        for (const s of want) {
+          const name = `${s.seat} ${s.name}`;
+          const existing = have.get(s.seat);
+          if (existing && ctx.db.playerById(existing.id)) {
+            if (existing.name !== name || existing.team !== s.team) ctx.db.updateSeatLabel(existing.id, name, s.team);
+            continue;
+          }
+          const { token, hash } = newToken();
+          ctx.db.createSeatPlayer({ seat: s.seat, name, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
+        }
+        return reply.header('Cache-Control', 'no-store').send(current(g));
+      } finally { updating.delete(g); }
     });
   };
 }

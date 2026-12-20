@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT
 `;
 
 type Row = Record<string, any>;
-const toPlayer = (r: Row): Player => ({ id: r.id, name: r.name, stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null });
+// Normalize the seat separator on older installations without rewriting credentials.
+const playerName = (r: Row): string => r.seat ? r.name.replace(/^(M[1-9]-[AB][1-6]) · /, '$1 ') : r.name;
+const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -34,6 +36,12 @@ export function openDb(path: string) {
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   const q = (sql: string) => db.prepare(sql);
 
+  // Reuse statements on the playlist, segment and key request paths.
+  // Scope is NULL (all), a 12-character stream, or a station code such as M2.
+  const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
+  const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
+  const lineup = q(`SELECT stream,name,seat FROM players WHERE revoked_at IS NULL
+    AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
   return {
     raw: db,
     createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null): Player {
@@ -42,7 +50,7 @@ export function openDb(path: string) {
       return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: null, team: null };
     },
     listPlayers(): Player[] {
-      return (q('SELECT * FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at').all() as Row[]).map(toPlayer);
+      return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at').all() as Row[]).map(toPlayer);
     },
     playerById(id: string): Player | undefined {
       const r = q('SELECT * FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
@@ -52,8 +60,8 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM players WHERE token_hash=? AND revoked_at IS NULL').get(hash) as Row | undefined;
       return r && toPlayer(r);
     },
-    rotatePlayerToken(id: string, tokenHash: string): boolean {
-      return Number(q('UPDATE players SET token_hash=?, rotated_at=? WHERE id=? AND revoked_at IS NULL').run(tokenHash, Date.now(), id).changes) === 1;
+    rotatePlayerToken(id: string, tokenHash: string, tokenEnc: string | null = null): boolean {
+      return Number(q('UPDATE players SET token_hash=?, token_enc=?, rotated_at=? WHERE id=? AND revoked_at IS NULL').run(tokenHash, tokenEnc, Date.now(), id).changes) === 1;
     },
     revokePlayer(id: string): Player | undefined {
       const p = this.playerById(id);
@@ -67,21 +75,26 @@ export function openDb(path: string) {
       return { id: v.id, name, stream, expiresAt, createdAt: v.created_at };
     },
     listViewers(): Viewer[] {
-      return (q('SELECT * FROM viewers WHERE revoked_at IS NULL ORDER BY created_at').all() as Row[]).map(toViewer);
+      return (q('SELECT id,name,stream,expires_at,created_at FROM viewers WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at').all(Date.now()) as Row[]).map(toViewer);
     },
     viewerTokenEnc(id: string): string | undefined {
-      const r = q('SELECT token_enc FROM viewers WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
+      const r = q('SELECT token_enc FROM viewers WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()) as Row | undefined;
       return r?.token_enc ?? undefined;
     },
     revokeViewer(id: string): boolean {
-      return Number(q('UPDATE viewers SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(Date.now(), id).changes) === 1;
+      return Number(q('UPDATE viewers SET revoked_at=?, token_enc=NULL WHERE id=? AND revoked_at IS NULL').run(Date.now(), id).changes) === 1;
+    },
+    viewerScope(tokenHash: string): string | null | undefined {
+      return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
+    },
+    lineup(allowed: string | null) {
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ stream: String(r.stream), name: playerName(r) }));
     },
     viewerAllows(tokenHash: string, stream: string): boolean {
-      const r = q('SELECT stream, expires_at FROM viewers WHERE token_hash=? AND revoked_at IS NULL').get(tokenHash) as Row | undefined;
-      if (!r) return false;
-      if (r.expires_at !== null && r.expires_at <= Date.now()) return false;
-      if (r.stream !== null && r.stream !== stream) return false;
-      return this.playerStreamActive(stream);
+      const allowed = this.viewerScope(tokenHash);
+      if (allowed === undefined) return false;
+      const player = active.get(stream) as Row | undefined;
+      return !!player && (allowed === null || allowed === stream || player.seat?.split('-')[0] === allowed);
     },
     playerStreamActive(stream: string): boolean {
       return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL').get(stream);
@@ -99,6 +112,9 @@ export function openDb(path: string) {
         .run(id, o.name, stream, o.tokenHash, now, o.seat, o.ref, o.team, o.tokenEnc);
       return { id, name: o.name, stream, createdAt: now, revokedAt: null, rotatedAt: 0, seat: o.seat, ref: o.ref, team: o.team };
     },
+    updateSeatLabel(id: string, name: string, team: string) {
+      q('UPDATE players SET name=?, team=? WHERE id=? AND revoked_at IS NULL').run(name, team, id);
+    },
     seatPlayers(prefix: string): Player[] {
       return (q("SELECT * FROM players WHERE revoked_at IS NULL AND seat LIKE ? ESCAPE '\\' ORDER BY seat").all(prefix.replace(/[\\%_]/g, '\\$&') + '%') as Row[]).map(toPlayer);
     },
@@ -106,7 +122,6 @@ export function openDb(path: string) {
       const r = q('SELECT token_enc FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
       return r?.token_enc ?? undefined;
     },
-    setPlayerTokenEnc(id: string, enc: string | null) { q('UPDATE players SET token_enc=? WHERE id=?').run(enc, id); },
     /** Records a nonce; false if it was already used inside its lifetime (replay). */
     useNonce(nonce: string, expiresAt: number): boolean {
       q('DELETE FROM nonces WHERE expires_at<=?').run(Date.now());

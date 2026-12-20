@@ -5,6 +5,10 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 <symbol id="i-rotate" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M12.5 1.5v3h-3"/></symbol>
 <symbol id="i-remove" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.8 9h6.4l.8-9"/></symbol>
 <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.8"/><path d="M10.5 10.5l3.5 3.5"/></symbol>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></symbol>
+<symbol id="i-qr" viewBox="0 0 16 16"><path d="M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h1v1h-1zM14 10v2M10 14h4"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M7 2.8a1.1 1.1 0 0 1 2 0l5.4 9.5a1 1 0 0 1-.9 1.5h-11a1 1 0 0 1-.9-1.5zM8 6v3m0 2.3v.1"/></symbol>
 </defs></svg>`);
 
 export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; user?: string } = {}): Safe {
@@ -15,8 +19,8 @@ ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 <link rel="preload" href="/static/noto-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
-<body>${SPRITE}<header class="bar"><span class="brand">ISEC Camera</span>
-${opts.user ? html`<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost sm" type="submit">Sign out</button></form>` : ''}</header>
+<body>${SPRITE}<header class="bar"><span class="brand"><b>ISEC</b> Camera</span>
+${opts.user ? html`<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn quiet sm" type="submit">Sign out</button></form>` : ''}</header>
 ${body}</body></html>`;
 }
 
@@ -30,29 +34,63 @@ ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
 <button class="btn lg" type="submit">Sign in</button></form></main>`);
 }
 
+const closeButton = raw(`<button class="btn quiet close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`);
+
 export function dashboardPage(o: { csrf: string; user: string }): Safe {
-  return layout('Players', html`<div class="page"><div class="shell">
-<main>
-<div class="board-head"><h1>Players</h1><p class="count" id="count"></p></div>
-<p class="stale" id="stale" role="alert" hidden>Lost contact with the server. Showing the last known state; retrying.</p>
-<div class="board" id="board"></div>
+  return layout('Players', html`<main class="shell">
+<div class="board-head"><h1>Players</h1>
+<button id="access" class="btn ghost">PD access</button>
+<button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add player</button></div>
+<p id="stale" role="alert" hidden></p>
+<div id="tools" hidden>
+<div class="filters" role="group" aria-label="Feed status">
+<button data-filter="all" aria-pressed="true">All <span></span></button>
+<button data-filter="attention" aria-pressed="false">Needs attention <span></span></button>
+<button data-filter="offline" aria-pressed="false">Offline <span></span></button>
+<button data-filter="live" aria-pressed="false">Live <span></span></button>
+</div>
+<div class="toolbar">
+<label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Find a player" aria-label="Search players, teams or seats" autocomplete="off"></label>
+<select id="station" aria-label="Station" hidden></select>
+<p class="muted" id="access-help" hidden>Create PD access for the grid, playlist and HLS links.</p>
+<div class="copy-tools" id="copy-tools">
+<select id="pd-select" aria-label="PD access for HLS links"></select>
+<button id="copy-all" class="btn ghost"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy all HLS URLs</button>
+</div></div>
+<div class="outputs" id="outputs" hidden>
+<span id="coverage"></span><button class="btn quiet sm" id="grid-link">Copy live grid</button>
+<button class="btn quiet sm" id="playlist-link">Copy playlist</button></div></div>
+<table id="lineup" aria-label="Player feeds" hidden>
+<thead><tr><th scope="col">Player</th><th scope="col">Status</th><th scope="col">Resolution</th><th scope="col">Frame rate</th><th scope="col">Bitrate</th><th scope="col">Live for</th><th scope="col">Links</th></tr></thead>
+<tbody id="board"></tbody></table>
+<div class="empty" id="empty"><h2 id="empty-title">Loading players…</h2><p id="empty-help"></p>
+<button id="clear" class="btn ghost" hidden>Clear filters</button></div>
 </main>
-<aside class="rail" aria-label="Manage">
-<section class="sec"><header><h2>Add player</h2><p>You get a camera link and QR code to send them.</p></header>
-<form class="sec" id="add-player"><div class="row"><label class="field">Player name<input name="name" required maxlength="48" autocomplete="off" placeholder="In-game name"></label>
-<button class="btn" type="submit"><svg class="icon"><use href="#i-plus"/></svg>Add</button></div>
-<p class="err" id="add-err" hidden></p><div id="new-link"></div></form></section>
-<section class="sec"><header><h2>PD access</h2><p>Keys that let OBS or vMix pull the HLS feeds.</p></header>
-<div class="row"><label class="field">Copy HLS URLs with<select id="pd-select"></select></label>
-<button class="btn ghost" type="button" id="copy-all"><svg class="icon"><use href="#i-copy"/></svg>Copy all HLS URLs</button></div>
+<dialog id="create" aria-labelledby="create-title">
+<header><h2 id="create-title">Add player</h2>${closeButton}</header>
+<form id="add-player"><label class="field">Player name<input name="name" required maxlength="48" autocomplete="off" autofocus></label>
+<p class="err" role="alert"></p><button class="btn" type="submit">Create camera link</button></form>
+</dialog>
+<dialog id="player-link" aria-labelledby="link-title">
+<header><h2 id="link-title"></h2>${closeButton}</header>
+<div id="secret"></div>
+<div class="manage"><button class="btn quiet" id="rotate">New link</button><button class="btn danger" id="remove">Remove player</button></div>
+</dialog>
+<dialog id="pd" aria-labelledby="pd-title">
+<header><h2 id="pd-title">PD access</h2>${closeButton}</header>
+<p class="muted">Give OBS or vMix access to the feeds you choose.</p>
 <ul class="list" id="pd-list"></ul>
-<form id="add-pd" class="row"><label class="field">Name<input name="name" required maxlength="48" autocomplete="off" placeholder="e.g. PD main"></label>
-<label class="field">Covers<select name="stream" id="pd-scope"><option value="">All players</option></select></label>
-<label class="field">Expires<select name="hours"><option value="0">Never</option><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option></select></label>
-<button class="btn ghost" type="submit"><svg class="icon"><use href="#i-plus"/></svg>New access</button></form>
-<p class="err" id="pd-err" hidden></p></section>
-</aside></div></div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>`, { csrf: o.csrf, user: o.user, scripts: ['/static/admin.js'] });
+<form id="add-pd"><label class="field">Access name<input name="name" required maxlength="48" autocomplete="off"></label>
+<label class="field">Feeds<select name="stream" id="pd-scope"><option value="">All players</option></select></label>
+<label class="field">Expires<select name="hours"><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option><option value="0">Never</option></select></label>
+<p class="err" role="alert"></p><button class="btn" type="submit">Create access</button></form>
+</dialog>
+<dialog id="manual" aria-labelledby="manual-title">
+<header><h2 id="manual-title">Copy manually</h2>${closeButton}</header>
+<p class="muted">Your browser blocked copying. Select and copy the text below.</p>
+<textarea readonly aria-label="Links" rows="5"></textarea>
+</dialog>
+<div class="toast" id="toast" role="status"></div>`, { csrf: o.csrf, user: o.user, scripts: ['/static/admin.js'] });
 }
 
 export function playerPage(): Safe {
@@ -60,16 +98,18 @@ export function playerPage(): Safe {
   return layout('Camera', html`<div class="player-wrap"><main class="player" id="player">
 <div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span>
 <button id="lang" class="btn ghost sm lang" type="button" lang="zh-CN">中文</button></div>
-<div class="stage"><video id="preview" autoplay muted playsinline></video><p id="hint" class="hint" data-t="checking">Checking your link…</p></div>
+<div class="stage"><video id="preview" autoplay muted playsinline></video><div class="hint" id="hint"><p id="hint-text" data-t="checking" role="status">Checking your link…</p>
+<button type="button" id="retry" class="btn sm" data-t="retry" hidden>Try again</button></div></div>
 <div class="p-controls">
 <div class="seg" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" class="seg-l" data-t="camera">Camera</span>
 <button type="button" class="btn ghost" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" class="btn ghost" data-facing="back" aria-pressed="false" data-t="back">Back</button></div>
-<label class="field" id="camera-f"><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
-<label class="field"><span data-t="quality">Quality</span><select id="quality"><option value="hd" data-t="q-hd">1080p, 30 fps (recommended)</option><option value="uhd" data-t="q-uhd">4K, 30 fps (needs a fast upload)</option></select></label>
-<button id="go" class="btn lg" disabled data-t="go">Go live</button>
-</div>
+<label class="field" id="camera-f" hidden><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
+<label class="field"><span data-t="quality">Target quality</span><select id="quality" disabled><option value="hd" data-t="q-hd">1080p</option><option value="sd" data-t="q-sd">720p</option><option value="uhd" data-t="q-uhd">4K</option></select></label>
+
 <p id="pre" class="pre" aria-live="polite"></p>
 <p id="msg" class="msg" role="status" aria-live="polite"></p>
-<dl class="stats" id="stats"><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
+<button id="go" class="btn lg" disabled data-t="go">Go live</button>
+</div>
+<dl class="stats" id="stats" hidden><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
 </main></div>`, { scripts: ['/static/player.js'] });
 }

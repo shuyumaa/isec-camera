@@ -47,6 +47,16 @@ describe('ISEC provisioning API', () => {
     expect(db.playerByTokenHash(hashToken(first[0].link.split('#')[1]))).toBeUndefined(); // old player's link is dead
   });
 
+  it('refreshes labels without changing the camera credential or feed', async () => {
+    const { app } = await setup({ isecSecret: SECRET });
+    const url = '/api/isec/v1/stations/3';
+    const body = lineup(five('A', 'a'));
+    const first = (await app.inject(signed('PUT', url, body))).json().seats;
+    const update = body.replace('Alpha High', 'New Team').replace('A1', 'River');
+    const next = (await app.inject(signed('PUT', url, update))).json().seats;
+    expect(next[0]).toMatchObject({ name: 'River', team: 'New Team', hls: first[0].hls, link: first[0].link });
+  });
+
   it('a lineup without a seat vacates it; GET returns the current lineup', async () => {
     const { app } = await setup({ isecSecret: SECRET });
     await app.inject(signed('PUT', '/api/isec/v1/stations/3', lineup(five('A', 'a'))));

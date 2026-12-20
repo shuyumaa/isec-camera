@@ -84,7 +84,7 @@ describe('security review fixes', () => {
       livePaths: async () => [ok, rotated, hog].map(p => ({ stream: p.stream, since: 1000, bytesReceived: p === hog ? bytes : 0, codec: 'H264' })),
       kick: async (s: string) => { kicked.push(s); return true; },
     };
-    const pk = { reconcile: async () => {}, running: () => true, dirBytes: () => 0 };
+    const pk = { reconcile: async () => {}, running: () => true, playlistFresh: () => true, dirBytes: () => 0 };
     await pollOnce(ctx, mtx as any, pk as any, 2000);
     db.rotatePlayerToken(rotated.id, newToken().hash);         // rotated after the session began
     bytes = 10_000_000;                                        // 80 Mbit in one second
@@ -101,7 +101,7 @@ describe('security review fixes', () => {
     const p = db.createPlayer('p', newToken().hash);
     const kicked: string[] = [];
     const mtx = { livePaths: async () => [{ stream: p.stream, since: 1000, bytesReceived: 0, codec: 'H264' }], kick: async (s: string) => { kicked.push(s); return true; } };
-    await pollOnce(ctx, mtx as any, { reconcile: async () => {}, running: () => true, dirBytes: () => 400 * 1024 * 1024 } as any, 2000);
+    await pollOnce(ctx, mtx as any, { reconcile: async () => {}, running: () => true, playlistFresh: () => true, dirBytes: () => 400 * 1024 * 1024 } as any, 2000);
     expect(kicked).toEqual([p.stream]);
   });
 });

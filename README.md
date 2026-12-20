@@ -15,10 +15,10 @@ PD (OBS/vMix) ◄──HTTPS── Caddy ◄── tmpfs HLS ◄── ffmpeg -c
 isec.net.cn ──signed lineup (HMAC)──► control: seats, players, links, QR codes
 ```
 
-- **Quality.** The default is 1080p30 at about 6 Mbps. 720p (about 2.5 Mbps) is the fallback when the camera can't do 1080p. 4K30 (about 20 Mbps) happens only when the player picks it. The encoder keeps resolution and drops quality first (`degradationPreference: maintain-resolution`, `maxBitrate` set).
+- **Quality.** The default is 1080p30 at about 6 Mbps. 720p (about 2.5 Mbps) is available directly and as a fallback when the camera can't do 1080p. 4K30 (about 20 Mbps) happens only when the player picks it. The encoder keeps resolution and drops quality first (`degradationPreference: maintain-resolution`, `maxBitrate` set).
 - **No transcoding.** Browsers send H.264 and ffmpeg only repackages it. If a browser sends VP8/VP9 instead, it is converted, but capped at 1080p30 with the CPU limited.
 - **Per-player ingest tokens.** These are 256-bit, stored hashed (plus sealed with `DATA_KEY` so the admin can show the QR again), and can be rotated or revoked instantly. The live session is kicked, and the server keeps retrying the kick every second until it succeeds.
-- **Per-viewer PD tokens.** Each token covers one feed or all feeds, can expire, and is revocable. The token sits in the URL *path* on every playlist, key and segment request. Relative URIs inherit it, so the ffmpeg query-string issue (trac #9552) doesn't arise. Keys rotate every 10 minutes and are served only to valid viewer tokens.
+- **Per-viewer PD tokens.** Each token covers one feed, one station or all feeds, can expire, and is revocable. The token sits in the URL *path* on every playlist, key and segment request. Relative URIs inherit it, so the ffmpeg query-string issue (trac #9552) doesn't arise. Keys rotate every 10 minutes and are served only to valid viewer tokens.
 - **ISEC integration.** isec.net.cn sends a match to a camera station. Players are assigned to seats (`M1-A1…A6`, `M1-B1…B6`) with no manual entry. Each seat's HLS URL is stable, so PD inputs stay the same when players change. See [`integration/isec/`](integration/isec/README.md).
 - **Admin.** Password (scrypt) plus TOTP, `__Host-` session cookies, CSRF tokens and an exact-Origin check.
 
@@ -52,16 +52,26 @@ Pick a region near the venue (for mainland China, a CN region with ICP filing fo
 
 ### Match day
 
-| Who | What |
-|---|---|
-| ISEC admin | On the match page, pick a camera station (1–3) and **Send to cameras**. Each player gets a link and a QR code. A sub swap or the next match on the same station re-uses the seats, and the old links stop working. |
-| Camera admin | The live board shows every seat: resolution, fps, bitrate and how long it has been live. **Link & QR** shows a player's QR to scan from the screen. **New link** rotates; **Remove** revokes. Manual players work too. |
-| Player | Scan the QR code or open the link. Choose **Front/Back** (phones) or a camera (PCs), keep **1080p**, and press **Go live**. Before going live, the page shows what it will send (resolution, 30 fps, Mbps) and warns if the connection looks too slow. The page is in English and 简体中文. |
-| PD | **New access** gives `https://cam.isec.net.cn/hls/<viewer-token>/`. Each seat's feed is `<base><stream>/index.m3u8`. **Copy HLS URL** on a card gives the full URL. Use it as an OBS *Media Source* or a vMix *Stream* input. Seat URLs never change, so set the inputs up once. |
+**ISEC admin** — Open the match, choose **Cameras**, check a station and send the lineup. The [connection guide](integration/isec/README.md) covers setup, seat assignments and substitutions. Manual players can also use **Add player** on the camera board.
 
-Latency is about 4–8 s (2 s segments, 6 in the playlist). Video only: player cams carry no audio. If a
-player's network blips, the feed resumes with the same URL. HLS numbering continues across restarts, so OBS
-and vMix don't stall.
+**Camera admin** — Use **Needs attention** to isolate offline players, stalled HLS, low resolution, frame rates below 20 fps, codec conversion and missing reports. Search by name, team or seat. **Live** counts fresh playlists, including feeds with quality warnings, so the counts overlap. A new feed gets 15 seconds to prepare HLS. A playlist without an update for 15 seconds is stale. If polling stops, the board warns that it is showing previous values. Use **Link & QR** to share, replace or remove a player's camera link.
+
+**Player** — Scan the QR code or open the personal link. Pick a camera and check the actual preview size. Keep 1080p for normal use, try 720p on a limited upload, or choose 4K if the camera and connection can handle it. Press **Go live**. The page supports English and Simplified Chinese.
+
+### PD outputs
+
+Create **PD access** for one seat, a station or all players. The form defaults to 12 hours. A station or full-lineup credential also covers future occupants. Revoke it when the crew finishes. Treat every copied URL or playlist as a credential.
+
+| Control | Use |
+|---|---|
+| **Copy HLS** | Paste the individual encrypted stream into an OBS Media Source or a vMix stream input. |
+| **Copy HLS URLs** with a count | Copy the visible, permitted players as tab-separated names and URLs. Search, station and status filters apply. |
+| **Copy live grid** | Open the link in a browser or OBS Browser Source. The grid follows the entire selected access scope, labels offline seats and updates as players change. Hidden browser tabs release their streams. |
+| **Copy playlist** | Open the extended M3U channel list in a compatible player such as VLC. Reopen it for roster changes. It includes offline seats in lineup order. |
+
+The grid and playlist always follow the selected PD access, regardless of board filters. Create station access to share only that station. A scoped credential restricts the grid, playlist, HLS segments and keys on the server.
+
+The grid reuses each existing HLS feed. The viewer downloads and decodes every playing feed, with no additional mosaic encoder on the server. At 6 Mbps per camera a 36-player grid can use roughly 216 Mbps per viewer before overhead. Use a smaller scope or 720p if the viewing machine or network struggles. Video has no audio. Allow several seconds for HLS buffering.
 
 ### Phones (no app)
 
@@ -82,7 +92,7 @@ and vMix don't stall.
 - HLS keys live on a **tmpfs** and segments on another tmpfs, so neither is ever written to disk or included in backups.
 - Rate limits:
   - IPv4 is limited per address and IPv6 per /64.
-  - Player stats are limited per token, so a venue NAT can't lock players out.
+  - Valid player sessions and stats are limited per player. Unknown links share an IP limit.
   - A valid publish token is never blocked by IP.
   - The account lock counts failed logins only, and the right password plus code always gets in.
   - Password hashing is capped at 4 concurrent, with a 16-deep queue.
@@ -100,7 +110,7 @@ and vMix don't stall.
 ## Development
 
 ```sh
-cd control && npm ci && npm test        # unit + integration (set MEDIAMTX_BIN to a mediamtx binary for the packager test)
+(cd control && npm ci && npm run build && npm test)        # unit + integration (set MEDIAMTX_BIN to a mediamtx binary for the packager test)
 e2e/run.sh                              # full stack on https://localhost + Chromium fake camera
 ```
 Behind a TLS-intercepting proxy, build with `EXTRA_CA=/path/ca.pem e2e/run.sh`. The CA is used only during the build.

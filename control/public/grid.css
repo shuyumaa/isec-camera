@@ -1,0 +1,10 @@
+@font-face { font-family: Noto; src: url(/static/noto-500.woff2) format("woff2"); font-display: swap; }
+* { margin: 0; }
+body { background: #070d10; color: #f1f4f7; font: 500 1rem Noto, system-ui, sans-serif; }
+main { display: grid; width: 100%; height: 100dvh; gap: 2px; place-content: center; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)); }
+figure { background: #101a20; position: relative; min-width: 0; min-height: 0; container-type: inline-size; }
+video { display: block; width: 100%; height: 100%; object-fit: contain; }
+figcaption { box-sizing: border-box; position: absolute; bottom: 0; left: 0; max-width: 94%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .25em .6em; background: rgb(7 13 16 / .82); font-size: clamp(.75rem, 4cqi, 1.25rem); }
+figure p, #notice { position: absolute; inset: 50% 0 auto; transform: translateY(-50%); color: #afbfcc; text-align: center; }
+figure p { font-size: clamp(.75rem, 4cqi, 1rem); }
+figure[data-status=stalled] p { color: #f5c451; }

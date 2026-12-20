@@ -6,7 +6,7 @@ export const QUALITY = {
   sd: { label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 },
 };
 
-export const ladderFor = q => q === 'uhd' ? [QUALITY.uhd, QUALITY.hd, QUALITY.sd] : [QUALITY.hd, QUALITY.sd];
+export const ladderFor = q => q === 'sd' ? [QUALITY.sd] : q === 'uhd' ? [QUALITY.uhd, QUALITY.hd, QUALITY.sd] : [QUALITY.hd, QUALITY.sd];
 
 export function bitrateKbps(w, h) {
   const short = Math.min(w, h);
@@ -53,7 +53,8 @@ export async function acquire(getUserMedia, pick, quality) {
       if (!DOWNGRADE.has(e?.name)) throw e;
     }
   }
-  const stream = await getUserMedia({ audio: false, video: { ...src, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate } });
+  const fallback = quality === 'sd' ? QUALITY.sd : QUALITY.hd;
+  const stream = await getUserMedia({ audio: false, video: { ...src, width: { ideal: fallback.width }, height: { ideal: fallback.height }, frameRate } });
   return { stream, rung: null };
 }
 

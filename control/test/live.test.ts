@@ -11,7 +11,7 @@ describe('live poller', () => {
     const p = db.createPlayer('a', newToken().hash);
     let bytes = 0; const reconciled: string[][] = [];
     const mtx = { livePaths: async () => [{ stream: p.stream, since: 1000, bytesReceived: bytes, codec: 'H264' }, { stream: 'zzzzzzzzzzzz', since: 1, bytesReceived: 1, codec: 'H264' }], kick: async () => true };
-    const pk = { reconcile: async (l: { stream: string }[]) => { reconciled.push(l.map(x => x.stream)); }, running: () => true, dirBytes: () => 0 };
+    const pk = { reconcile: async (l: { stream: string }[]) => { reconciled.push(l.map(x => x.stream)); }, running: () => true, playlistFresh: () => true, dirBytes: () => 0 };
     await pollOnce(ctx, mtx as any, pk as any, 0);
     bytes = 1_250_000; // 10 Mbit in 1s
     await pollOnce(ctx, mtx as any, pk as any, 1000);

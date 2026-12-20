@@ -32,7 +32,7 @@ export function requireAdmin(ctx: Ctx, kind: 'page' | 'api') {
     }
   };
 }
-function timingEq(a: string, b: string) { return timingSafeEqual(Buffer.from(a), Buffer.from(b)); }
+function timingEq(a: string, b: string) { const left = Buffer.from(a), right = Buffer.from(b); return left.length === right.length && timingSafeEqual(left, right); }
 
 export function registerAuth(app: FastifyInstance, ctx: Ctx) {
   app.get('/login', async (req, reply) => {
@@ -41,6 +41,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.post('/login', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
     const b = (req.body ?? {}) as Record<string, unknown>;
     const username = typeof b.username === 'string' ? b.username.slice(0, 64) : '';
     const tooMany = () => reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);

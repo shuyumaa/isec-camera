@@ -12,6 +12,7 @@ export type Packager = ReturnType<typeof createPackager>;
 /** One ffmpeg per live stream: RTSP (internal) → AES-128 HLS on tmpfs. H.264 is remuxed (-c copy), never re-encoded. */
 export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: string; onEvent?: (stream: string, msg: string) => void }) {
   const jobs = new Map<string, Job>();
+  const stopping = new Map<string, Promise<void>>();
   const hlsRoot = resolve(o.cfg.hlsDir);
   const log = o.onEvent ?? (() => {});
 
@@ -36,20 +37,29 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
   function launch(stream: string, job: Job) {
     const p = spawn(o.ffmpeg ?? 'ffmpeg', args(stream, job.codec), { stdio: ['ignore', 'ignore', 'pipe'] });
     job.proc = p;
-    let err = '';
-    p.stderr?.on('data', d => { err = (err + d).slice(-500); });
+    // ffmpeg diagnostics can contain the authenticated RTSP URL. Never forward them.
+    p.stderr?.resume();
+    p.on('error', () => log(stream, 'Could not run ffmpeg'));
     const began = Date.now();
-    p.on('exit', code => {
+    p.on('close', code => {
       if (job.stopping || jobs.get(stream) !== job) return;
+      delete job.proc;
       job.restarts = Date.now() - began > 60_000 ? 1 : job.restarts + 1;   // a stable run resets the backoff
-      log(stream, `packager exited (${code}) ${err.trim().split('\n').pop() ?? ''}`);
+      log(stream, `packager exited (${code})`);
       job.restartTimer = setTimeout(() => { if (!job.stopping) launch(stream, job); }, Math.min(500 * 2 ** Math.min(job.restarts, 5), 10_000));
     });
   }
 
   return {
     args,
-    running: (s: string) => jobs.has(s),
+    running: (s: string) => !!jobs.get(s)?.proc,
+    playlistFresh(stream: string, since: number, now: number): boolean {
+      if (!isStreamId(stream)) return false;
+      try {
+        const file = statSync(join(hlsRoot, stream, 'index.m3u8'), { throwIfNoEntry: false });
+        return !!file?.size && file.mtimeMs >= since && now - file.mtimeMs < 15_000;
+      } catch { return false; }
+    },
     /** Bytes currently on disk for a stream's HLS output (a publisher that never sends keyframes grows one segment forever). */
     dirBytes(s: string): number {
       if (!isStreamId(s)) return 0;
@@ -57,29 +67,47 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
       catch { return 0; }
     },
     start(stream: string, codec: string) {
-      if (jobs.has(stream) || !isStreamId(stream)) return;
+      if (jobs.has(stream) || stopping.has(stream) || !isStreamId(stream)) return;
       mkdirSync(join(hlsRoot, stream), { recursive: true, mode: 0o755 });
       o.keyring.rotate(stream);
       const job: Job = { codec, stopping: false, restarts: 0, rotate: setInterval(() => { try { o.keyring.rotate(stream); } catch (e) { log(stream, `key rotation failed: ${(e as Error).message}`); } }, ROTATE_MS) };
       jobs.set(stream, job);
       launch(stream, job);
     },
-    async stop(stream: string) {
-      const job = jobs.get(stream); if (!job) return;
-      job.stopping = true; clearInterval(job.rotate); clearTimeout(job.restartTimer); jobs.delete(stream);
-      const p = job.proc;
-      if (p && p.exitCode === null && p.signalCode === null) {
-        await new Promise<void>(res => { const t = setTimeout(() => { p.kill('SIGKILL'); res(); }, 3000); p.once('exit', () => { clearTimeout(t); res(); }); p.kill('SIGTERM'); });
-      }
-      rmSync(join(hlsRoot, stream), { recursive: true, force: true });
-      o.keyring.remove(stream);
+    // Polls, substitutions and link rotations can overlap. Wait for the same cleanup
+    // before allowing a new packager to reuse this seat's directory and keyring.
+    stop(stream: string): Promise<void> {
+      const pending = stopping.get(stream);
+      if (pending) return pending;
+      const job = jobs.get(stream);
+      if (!job) return Promise.resolve();
+      job.stopping = true;
+      clearInterval(job.rotate);
+      clearTimeout(job.restartTimer);
+      jobs.delete(stream);
+      const cleanup = async () => {
+        const p = job.proc;
+        if (p && p.exitCode === null && p.signalCode === null) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(() => p.kill('SIGKILL'), 3000);
+            p.once('close', () => { clearTimeout(timer); resolve(); });
+            p.kill('SIGTERM');
+          });
+        }
+        rmSync(join(hlsRoot, stream), { recursive: true, force: true });
+        o.keyring.remove(stream);
+      };
+      const done = cleanup().finally(() => stopping.delete(stream));
+      stopping.set(stream, done);
+      return done;
     },
     /** Make the running set match what MediaMTX reports as live. */
     async reconcile(live: { stream: string; codec: string }[]) {
       const want = new Map(live.map(l => [l.stream, l.codec]));
-      for (const s of [...jobs.keys()]) if (!want.has(s)) await this.stop(s);
+      const obsolete = [...jobs].filter(([s, job]) => want.get(s) !== job.codec);
+      await Promise.all(obsolete.map(([s]) => this.stop(s)));
       for (const [s, c] of want) this.start(s, c);
     },
-    async stopAll() { for (const s of [...jobs.keys()]) await this.stop(s); },
+    async stopAll() { await Promise.all([...stopping.values(), ...[...jobs.keys()].map(s => this.stop(s))]); },
   };
 }
