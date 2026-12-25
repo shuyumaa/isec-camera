@@ -163,6 +163,29 @@ const playsBy = (page, path) => until(async () => (await page.locator('figcaptio
   await until(async () => readers() === 0, 10000, 'relay reader gone');
   ok('through the server: the live view plays by the relay');
 
+  // A browser without H.264: the server must pass its video on, never convert it.
+  const vp8 = await api('/api/players', { name: 'VP8 Player' });
+  const vp8Cam = await ctx.newPage();
+  await vp8Cam.addInitScript(() => {
+    const real = RTCRtpTransceiver.prototype.setCodecPreferences;
+    RTCRtpTransceiver.prototype.setCodecPreferences = function (codecs) { return real.call(this, codecs.filter(c => c.mimeType === 'video/VP8')); };
+  });
+  await vp8Cam.goto(vp8.link);
+  await until(async () => vp8Cam.locator('#go').isEnabled(), 15000, 'VP8 camera ready');
+  await vp8Cam.click('#go');
+  const vp8Row = page.locator('#board tr', { hasText: 'VP8 Player' }).locator('.status');
+  await until(async () => (await vp8Row.textContent()) === 'No HLS (VP8)', 20000, 'board says No HLS (VP8)');
+  const vp8View = await view(vAll.token, { stream: vp8.player.stream });
+  await until(async () => advancing(vp8View), 20000, 'VP8 camera plays in the live view');
+  const ffmpeg = execFileSync('docker', [...P, 'exec', '-T', 'control', 'ps', '-o', 'args']).toString().split('\n').filter(l => l.startsWith('ffmpeg'));
+  assert.equal(ffmpeg.length, 1);   // the H.264 camera
+  assert.match(ffmpeg[0], /-c:v copy/);
+  assert.equal((await req.get(`${vAll.base}${vp8.player.stream}/index.m3u8`)).status(), 404);
+  await vp8View.close();
+  await vp8Cam.close();
+  await api(`/api/players/${vp8.player.id}/revoke`, {});
+  ok('the server decodes nothing: H.264 is copied to HLS, a VP8 camera plays in the live view without ffmpeg');
+
   await cam.evaluate(() => { window.notReloaded = true; });
   await setDelivery('both');
   const direct = await view(vA.token);

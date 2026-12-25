@@ -9,6 +9,13 @@ export function parseLink(hash) {
   return m && { token: m[1], stream: m[2] };
 }
 
+/** For a video that is already playing. A hidden page decodes but presents nothing, so do not wait for long. */
+export const firstFrame = video => new Promise(resolve => {
+  if (!video.requestVideoFrameCallback) return resolve();
+  video.requestVideoFrameCallback(() => resolve());
+  setTimeout(resolve, 1000);
+});
+
 /**
  * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
  * picture stops. Aborting `signal` closes the view at any point, including one whose answer is still on its way.

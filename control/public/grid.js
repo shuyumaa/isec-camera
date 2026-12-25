@@ -1,6 +1,6 @@
 // The PD's live view: every camera in scope, or one of them full frame. Each camera uses the best path that works.
 import { createFailover } from './failover.js';
-import { parseLink, watch } from './watch.js';
+import { firstFrame, parseLink, watch } from './watch.js';
 
 const KEY = 'grid-access', PATHS = { direct: 'Direct', relay: 'Relay', hls: 'HLS' };
 const HLS_START_MS = 10_000, HLS_STALL_MS = 5000;
@@ -58,11 +58,6 @@ async function playHls({ url, video, signal, onFail }) {
   return playing;
 }
 
-function firstFrame(video) {
-  // Hidden pages present nothing; decoded frames, which watch() waits for, must do.
-  return new Promise(resolve => { if (video.requestVideoFrameCallback && !document.hidden) video.requestVideoFrameCallback(resolve); else resolve(); });
-}
-
 function tile(stream) {
   const el = (tag, ...children) => { const e = document.createElement(tag); e.append(...children); return e; };
   const name = el('span'), via = el('small'), message = el('p');
@@ -78,7 +73,7 @@ function tile(stream) {
       const playing = path === 'hls'
         ? playHls({ url: `/hls/${token}/${stream}/index.m3u8`, video, signal, onFail })
         : watch({ url: path === 'direct' ? `/api/direct/${stream}` : `/live/${stream}/whep`, token, stun, video, signal, onFail });
-      return Promise.all([playing, firstFrame(video)]);
+      return playing.then(() => firstFrame(video));
     },
     onState(state, path) {
       message.textContent = { offline: 'Offline', connecting: 'Connecting…', retrying: 'Retrying…' }[state] ?? '';

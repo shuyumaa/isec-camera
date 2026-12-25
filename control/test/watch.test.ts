@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-ignore browser module (plain JS)
-import { parseLink, watch } from '../public/watch.js';
+import { firstFrame, parseLink, watch } from '../public/watch.js';
 // @ts-ignore browser module (plain JS)
 import { createSharer, GRACE_MS } from '../public/direct.js';
 import { createDirect } from '../src/direct.js';
@@ -49,6 +49,20 @@ describe('live view links', () => {
     expect(parseLink('#' + TOKEN)).toEqual({ token: TOKEN, stream: undefined });
     expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, stream: STREAM });
     for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
+  });
+});
+
+describe('first frame', () => {
+  it('waits for a presented frame, but never longer than a second', async () => {
+    let present!: () => void;
+    const settled = (v: object) => { const s = { done: false }; firstFrame(v).then(() => { s.done = true; }); return s; };
+    const shown = settled({ requestVideoFrameCallback: (fn: () => void) => { present = fn; } });
+    await flush(); expect(shown.done).toBe(false);
+    present(); await flush(); expect(shown.done).toBe(true);
+    const hidden = settled({ requestVideoFrameCallback: () => {} });   // a hidden page presents nothing
+    await vi.advanceTimersByTimeAsync(999); expect(hidden.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); expect(hidden.done).toBe(true);
+    const old = settled({}); await flush(); expect(old.done).toBe(true);
   });
 });
 
