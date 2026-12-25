@@ -1,0 +1,75 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Ctx } from '../app.js';
+import type { Player } from '../db.js';
+import { FRAME_BYTES } from '../face-math.js';
+import { hashToken, isToken } from '../tokens.js';
+import { requireAdmin } from './auth.js';
+
+const UUID = /^[0-9a-f-]{36}$/;
+const later = 'Too many tries. Wait a minute, then try again.';
+
+export function faceRoutes(ctx: Ctx) {
+  return async (app: FastifyInstance) => {
+    app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
+    const api = requireAdmin(ctx, 'api');
+
+    /** Player link and this browser's own key, both in the body. */
+    const who = (req: FastifyRequest, reply: FastifyReply): { p: Player; device: string } | undefined => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
+      if (!ctx.limit.player.hit(p?.id, req.ip)) { reply.code(429).send({ error: later }); return; }
+      if (!p) { reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' }); return; }
+      if (!isToken(b.device)) { reply.code(400).send({ error: 'bad request' }); return; }
+      return { p, device: hashToken(b.device) };
+    };
+    app.post('/api/player/check/begin', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.begin(w.p, w.device) : reply; });
+    app.post('/api/player/check/ask', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.ask(w.p, w.device) : reply; });
+
+    await app.register(async pictures => {
+      pictures.removeAllContentTypeParsers();
+      pictures.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+      pictures.post('/api/player/check', { bodyLimit: 2 * FRAME_BYTES,
+        // Runs before the body is read, so a stranger can't make the server take in a megabyte.
+        onRequest: async (req, reply) => {
+          const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], device = req.headers['x-device'];
+          const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
+          if (!ctx.limit.check.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '30').send({ error: later });
+          if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
+          if (!isToken(device)) return reply.code(400).send({ error: 'bad request' });
+          (req as any).who = { p, device: hashToken(device) };
+        } }, async (req, reply) => {
+        const { p, device } = (req as any).who as { p: Player; device: string };
+        const id = String(req.headers['x-check'] ?? '');
+        const r = Buffer.isBuffer(req.body) ? await ctx.faces.submit(p, device, id, req.body) : null;
+        return r ?? reply.code(409).send({ error: 'That took too long. Try again.' });
+      });
+    });
+
+    // ---- admin ----
+    app.post<{ Params: { id: string } }>('/api/checks/:id', { preHandler: api }, async (req, reply) => {
+      const action = (req.body as any)?.action;
+      if (!['approve', 'refuse', 'retry'].includes(action)) return reply.code(400).send({ error: 'bad request' });
+      if (!UUID.test(req.params.id) || !ctx.faces.decide(req.params.id, action)) return reply.code(404).send({ error: 'This check is already settled.' });
+      return { ok: true };
+    });
+    app.get<{ Params: { id: string } }>('/api/checks/:id/picture', { preHandler: api }, async (req, reply) => {
+      const bmp = UUID.test(req.params.id) ? ctx.faces.picture(req.params.id) : undefined;
+      return bmp ? reply.type('image/bmp').send(bmp) : reply.code(404).send();
+    });
+    app.post<{ Params: { id: string } }>('/api/players/:id/allow', { preHandler: api }, async (req, reply) => {
+      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
+      if (!p) return reply.code(404).send({ error: 'not found' });
+      ctx.faces.allow(p);
+      return { ok: true };
+    });
+    app.get<{ Params: { id: string } }>('/api/players/:id/photo', { preHandler: api }, async (req, reply) => {
+      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined, photo = p?.ref ? ctx.isec.player(p.ref)?.photo : undefined;
+      const body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
+      return body ? reply.type('image/webp').send(body) : reply.code(404).send();
+    });
+    app.get('/api/isec-logo', { preHandler: api }, async (_req, reply) => {
+      const body = await ctx.isec.image('logo');
+      return body ? reply.type('image/webp').send(body) : reply.code(404).send();
+    });
+  };
+}

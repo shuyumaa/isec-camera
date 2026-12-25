@@ -41,7 +41,7 @@ function tile(stream) {
   const name = el('span'), message = el('p');
   const texts = single ? [message] : [el('figcaption', name), message];
   const root = el('figure', ...texts);
-  let stun;
+  let stun, over = false;
   const feed = createFeed({
     open({ signal, onFail }) {
       const video = el('video');
@@ -51,13 +51,13 @@ function tile(stream) {
       return watch({ url: `/api/direct/${stream}`, token: link.token, stun, video, signal, onFail }).then(() => firstFrame(video));
     },
     onState(state, error) {
-      message.textContent = state === 'playing' ? '' : state === 'offline' ? 'Offline' : error ? because(error) : 'Connecting…';
+      message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error) : 'Connecting…';
       if (state === 'playing') notice.textContent = '';
     },
   });
   return {
     root, stop: feed.stop, playing: feed.playing,
-    update(player, servers) { name.textContent = player.name; stun = servers; feed.update(player); },
+    update(player, servers) { name.textContent = player.name; stun = servers; over = player.endsIn === 0; feed.update(player); if (over && !feed.playing()) message.textContent = 'Match over'; },
   };
 }
 

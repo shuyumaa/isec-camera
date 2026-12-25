@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { qrSvg } from '../qr.js';
-import { dropStream, type Ctx } from '../app.js';
+import type { Ctx } from '../app.js';
 import type { Player } from '../db.js';
-import { newToken } from '../tokens.js';
 import { cleanName } from './admin.js';
+import { seatLineup, seatName, type Seat } from '../stations.js';
 
 /*
  * Server-to-server provisioning for isec.net.cn. ISEC sends a station's lineup (who sits in which seat);
@@ -17,9 +17,6 @@ import { cleanName } from './admin.js';
 const SKEW_S = 300;
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
 const REF = /^[A-Za-z0-9._-]{1,64}$/;
-type Seat = { seat: string; ref: string; name: string; team: string };
-
-export const seatName = (station: number, side: 'A' | 'B', order: number) => `M${station}-${side}${order}`;
 
 function verify(ctx: Ctx, req: FastifyRequest, raw: string): boolean {
   const secret = ctx.cfg.isecSecret!;
@@ -33,7 +30,7 @@ function verify(ctx: Ctx, req: FastifyRequest, raw: string): boolean {
   return ctx.db.useNonce(nonce, Date.now() + 2 * SKEW_S * 1000);   // only after the signature checks out
 }
 
-function parseLineup(station: number, raw: string): Seat[] | null {
+function parseLineup(station: number, raw: string): { match: string; seats: Seat[] } | null {
   let b: any; try { b = JSON.parse(raw); } catch { return null; }
   if (!b || typeof b !== 'object' || !Array.isArray(b.players) || b.players.length > 12) return null;
   const teamName = (side: 'A' | 'B') => cleanName(b.teams?.[side]?.name) ?? side;
@@ -46,7 +43,7 @@ function parseLineup(station: number, raw: string): Seat[] | null {
     seen.add(seat);
     out.push({ seat, ref: p.ref, name, team: teamName(side) });
   }
-  return out;
+  return { match: typeof b.match === 'string' && REF.test(b.match) ? b.match : '', seats: out };
 }
 
 export function isecRoutes(ctx: Ctx) {
@@ -82,24 +79,7 @@ export function isecRoutes(ctx: Ctx) {
       const want = parseLineup(g, raw);
       if (!want) return reply.code(400).send({ error: 'bad lineup' });
 
-      const have = new Map(ctx.db.seatPlayers(`M${g}-`).map(p => [p.seat!, p]));
-      const wanted = new Map(want.map(s => [s.seat, s]));
-      for (const [seat, p] of have) {
-        if (wanted.get(seat)?.ref === p.ref) continue;
-        ctx.db.revokePlayer(p.id);
-        dropStream(ctx, p.stream);
-        have.delete(seat);
-      }
-      for (const s of want) {
-        const name = `${s.seat} ${s.name}`;
-        const existing = have.get(s.seat);
-        if (existing && ctx.db.playerById(existing.id)) {
-          if (existing.name !== name || existing.team !== s.team) ctx.db.updateSeatLabel(existing.id, name, s.team);
-          continue;
-        }
-        const { token, hash } = newToken();
-        ctx.db.createSeatPlayer({ seat: s.seat, name, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
-      }
+      seatLineup(ctx, g, want.match, want.seats);
       return reply.header('Cache-Control', 'no-store').send(current(g));
     });
   };

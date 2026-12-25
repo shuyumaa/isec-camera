@@ -1,0 +1,108 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Ctx } from '../app.js';
+import { requireAdmin } from './auth.js';
+import { hashPassword, newTotpSecret, verifyTotp } from '../auth.js';
+import { ACTIONS, type Action } from '../ops.js';
+import { hashToken, isToken, newToken } from '../tokens.js';
+import { qrSvg } from '../qr.js';
+import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
+import { ipKey } from '../ratelimit.js';
+
+const NAME = /^[a-zA-Z0-9_.-]{2,32}$/, INVITE_MS = 24 * 3600_000;
+const otpauth = (user: string, secret: string) => `otpauth://totp/ISEC%20Camera:${encodeURIComponent(user)}?secret=${secret}&issuer=ISEC%20Camera`;
+
+export function registerSettings(app: FastifyInstance, ctx: Ctx) {
+  const page = requireAdmin(ctx, 'page'), api = requireAdmin(ctx, 'api');
+  const me = (req: FastifyRequest) => ctx.db.adminById((req as any).session.adminId)!;
+  /** Accounts change only with a fresh code, so a browser left signed in is not enough to add an admin. */
+  const code = (req: FastifyRequest): string | null => {
+    const a = me(req);
+    if (!ctx.limit.code.hit(a.id)) return 'Too many tries. Wait 15 minutes.';
+    if (!verifyTotp(a.totpSecret, (req.body as any)?.code, Date.now(), ctx.totpUsed, a.id)) return 'That code didn’t work. Wait for the next one in your authenticator app.';
+    ctx.limit.code.reset(a.id);
+    return null;
+  };
+
+  app.get('/settings', { preHandler: page }, async (req, reply) =>
+    reply.header('Cache-Control', 'no-store').type('text/html').send(settingsPage({ csrf: (req as any).session.csrf, user: me(req)?.username ?? '' }).v));
+
+  app.get('/latency', { preHandler: page }, async (req, reply) =>
+    reply.header('Cache-Control', 'no-store').type('text/html').send(latencyPage({ csrf: (req as any).session.csrf, user: me(req)?.username ?? '' }).v));
+
+  app.get('/api/settings', { preHandler: api }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({
+    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(),
+    isec: { configured: ctx.isec.configured, ...ctx.isec.state, teams: ctx.isec.feed.teams.length, matches: ctx.isec.feed.matches.length },
+    server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
+  }));
+
+  app.post('/api/settings/face', { preHandler: api }, async (req, reply) => {
+    const mode = (req.body as any)?.mode;
+    if (mode !== 'auto' && mode !== 'manual' && mode !== 'off') return reply.code(400).send({ error: 'bad request' });
+    ctx.faces.setMode(mode);
+    return { ok: true };
+  });
+
+  // ---- server ----
+  app.post('/api/server', { preHandler: api }, async (req, reply) => {
+    const action = (req.body as any)?.action as Action;
+    if (!ACTIONS.includes(action)) return reply.code(400).send({ error: 'bad request' });
+    if (!ctx.ops.ask(action)) return reply.code(503).send({ error: 'The updater isn’t set up on this server yet.' });
+    return { ok: true };
+  });
+  app.get('/api/server/logs', { preHandler: api }, async (_req, reply) => reply.header('Cache-Control', 'no-store').send(ctx.ops.logs()));
+
+  /** For the updater, which asks from inside the container: is this a bad moment to restart? */
+  app.get('/healthz', async (req, reply) => {
+    if (!/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.ip)) return reply.code(404).type('text/plain').send('Not found');
+    const now = Date.now();
+    const soon = ctx.db.stations().some(s => { const m = ctx.isec.match(s.match); return m && (m.status === 'live' || (m.status === 'upcoming' && Math.abs(Date.parse(m.start) - now) < 3600_000)); });
+    return reply.type('text/plain').send(liveCount(ctx) || soon ? 'busy' : 'free');
+  });
+
+  // ---- admins ----
+  app.post('/api/admins', { preHandler: api }, async (req, reply) => {
+    const username = (req.body as any)?.username;
+    if (typeof username !== 'string' || !NAME.test(username)) return reply.code(400).send({ error: 'Use 2 to 32 letters, digits, dots, dashes or underscores.' });
+    if (ctx.db.adminByUsername(username)) return reply.code(409).send({ error: 'That username is taken.' });
+    const wrong = code(req);
+    if (wrong) return reply.code(403).send({ error: wrong });
+    const { token, hash } = newToken();
+    ctx.db.createInvite({ tokenHash: hash, username, totpEnc: ctx.box.seal(newTotpSecret()), invitedBy: me(req).username, expiresAt: Date.now() + INVITE_MS });
+    return reply.code(201).header('Cache-Control', 'no-store').send({ link: `${ctx.cfg.publicOrigin}/join/#${token}` });
+  });
+  app.post<{ Params: { name: string } }>('/api/invites/:name/cancel', { preHandler: api }, async (req, reply) =>
+    ctx.db.cancelInvite(req.params.name) ? { ok: true } : reply.code(404).send({ error: 'This invite is already gone.' }));
+  app.post<{ Params: { id: string } }>('/api/admins/:id/remove', { preHandler: api }, async (req, reply) => {
+    if (req.params.id === me(req).id) return reply.code(400).send({ error: 'You can’t remove yourself. Ask another admin.' });
+    const wrong = code(req);
+    if (wrong) return reply.code(403).send({ error: wrong });
+    return ctx.db.deleteAdmin(req.params.id) ? { ok: true } : reply.code(404).send({ error: 'This admin is already gone.' });
+  });
+
+  // ---- accepting an invite ----
+  app.get('/join/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(joinPage().v));
+  const gone = 'This invite has been used or has expired. Ask for a new one.';
+  const invited = (req: FastifyRequest) => { const t = (req.body as any)?.token; return isToken(t) ? ctx.db.invite(hashToken(t)) : undefined; };
+  app.post('/api/join/open', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!ctx.limit.join.hit(ipKey(req.ip))) return reply.code(429).send({ error: 'Too many tries. Wait a minute.' });
+    const i = invited(req), secret = i && ctx.box.open(i.totpEnc);
+    return i && secret ? { username: i.username, secret, qr: qrSvg(otpauth(i.username, secret)) } : reply.code(404).send({ error: gone });
+  });
+  app.post('/api/join', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!ctx.limit.join.hit(ipKey(req.ip))) return reply.code(429).send({ error: 'Too many tries. Wait a minute.' });
+    const b = req.body as any, i = invited(req), secret = i && ctx.box.open(i.totpEnc);
+    if (!i || !secret) return reply.code(404).send({ error: gone });
+    if (typeof b.password !== 'string' || b.password.length < 12 || b.password.length > 256) return reply.code(400).send({ error: 'Use at least 12 characters for the password.' });
+    let step: number | undefined;
+    if (!verifyTotp(secret, b.code, Date.now(), { get: () => undefined, set: (_who, s) => { step = s; } }, '')) return reply.code(400).send({ error: 'That code didn’t work. Check that you scanned this QR code, then use the newest code.' });
+    let hash: string;
+    try { hash = await ctx.login.run(() => hashPassword(b.password)); } catch { return reply.code(503).send({ error: 'The server is busy. Try again in a few seconds.' }); }
+    if (ctx.db.adminByUsername(i.username) || !ctx.db.takeInvite(hashToken(b.token))) return reply.code(404).send({ error: gone });
+    const a = ctx.db.createAdmin(i.username, hash, secret);
+    ctx.db.setTotpStep(a.id, step!);   // this code can't be used again to sign in
+    return { ok: true };
+  });
+}
+export const liveCount = (ctx: Ctx) => ctx.db.listPlayers().filter(p => ctx.direct.online(p.stream)?.player === p.id).length;

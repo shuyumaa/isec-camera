@@ -4,12 +4,13 @@ import { requireAdmin } from './auth.js';
 import { newToken, isStreamId } from '../tokens.js';
 import { dashboardPage } from '../views/pages.js';
 import { qrSvg } from '../qr.js';
+import { endsIn, matchInfo } from '../stations.js';
 
 const UUID = /^[0-9a-f-]{36}$/;
-export const cleanName = (v: unknown): string | null => {
+export const cleanName = (v: unknown, max = 48): string | null => {
   if (typeof v !== 'string') return null;
   const s = v.normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').trim();
-  return s.length >= 1 && s.length <= 48 ? s : null;
+  return s.length >= 1 && s.length <= max ? s : null;
 };
 
 export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
@@ -21,14 +22,16 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
-    const players = ctx.db.listPlayers().map(p => {
+    const players = ctx.db.listPlayers().map(row => {
+      const p = { ...row, check: ctx.faces.summary(row), photo: !!(row.ref && ctx.isec.player(row.ref)?.photo) };
       const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
         ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) } };
     });
-    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now });
+    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(),
+      stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
   });
 
   app.post('/api/players', { preHandler: api }, async (req, reply) => {

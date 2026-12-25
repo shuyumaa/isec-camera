@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Tests updater.sh with real git repositories and a stand-in for Docker. No root needed.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test HOME=$T TRIES=1 PAUSE=0
+fails=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); cat "$T/server/run/status/state"; fi; }
+mkdir "$T/bin"; export PATH="$T/bin:$PATH" T
+cat > "$T/bin/docker" <<'D'
+#!/usr/bin/env bash
+echo "$*" >> "$T/docker.log"
+case "$*" in *healthz*) grep -q broken "$T/server/app" && exit 1; cat "$T/health" ;; *logs*) echo "a log line" ;; esac
+D
+chmod +x "$T/bin/docker"; echo free > "$T/health"
+git init -q -b main "$T/origin"; mkdir "$T/origin/deploy"; cp "$HERE/updater.sh" "$T/origin/deploy/"; echo one > "$T/origin/app"; echo run/ > "$T/origin/.gitignore"
+push() { echo "$1" > "$T/origin/app"; git -C "$T/origin" add -A; git -C "$T/origin" commit -qm "$2"; }
+push one first; git clone -q "$T/origin" "$T/server"; mkdir -p "$T/server/run/request" "$T/server/run/status"; echo on > "$T/server/run/status/auto"
+run() { bash "$T/server/deploy/updater.sh"; }; ask() { echo "$1" > "$T/server/run/request/action"; run; }
+state() { grep -q "$1" "$T/server/run/status/state"; }; app() { [[ $(cat "$T/server/app") == "$1" ]]; }
+
+run; ok "reports in" 'state "auto=on" && state "version=$(git -C "$T/server" rev-parse --short HEAD)"'
+push two "Second change"; echo busy > "$T/health"; run
+ok "waits while a camera is live, and lists the change" 'app one && grep -qx "Second change" "$T/server/run/status/changes"'
+ask update; ok "an admin can update anyway" 'app two && state "message=Updated."'
+echo free > "$T/health"; push three "Third"; run; ok "updates by itself when nobody is live" 'app three'
+push broken "Bad"; run; ok "goes back when the new version doesn't start" 'app three && state "previous version is running"'
+: > "$T/docker.log"; run; ok "doesn't try a bad version again" 'app three && ! grep -q build "$T/docker.log"'
+push four "Fixed"; run; ok "installs the fix" 'app four'
+ask auto-off; push five "Fifth"; run; ok "automatic updates can be turned off" 'app four && state "auto=off"'
+ask logs; ok "fetches the logs" 'grep -q "a log line" "$T/server/run/status/logs"'
+: > "$T/docker.log"; ask 'update; touch '"$T"'/owned'; ok "ignores anything but the known words" 'app four && [[ ! -e "$T/owned" && ! -e "$T/server/run/request/action" ]]'
+echo update > "$T/word"; ln -s "$T/word" "$T/server/run/request/action"; run; ok "doesn't follow a link" 'app four && [[ -e "$T/word" ]]'
+mkfifo "$T/server/run/request/action"; run; ok "isn't held up by a pipe" 'app four && [[ ! -e "$T/server/run/request/action" ]]'
+echo local > "$T/server/app"; ask update; ok "keeps files changed on the server" 'app local && state "files were changed"'
+exit $fails

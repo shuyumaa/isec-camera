@@ -43,15 +43,18 @@ services:
     environment:
       PUBLIC_ORIGIN: https://${DOMAIN}
       DATA_KEY: ${DATA_KEY:?run deploy/init.sh}
-      ISEC_SECRET: ${ISEC_SECRET:-}      # optional: enables the signed ISEC lineup API
+      ISEC_SECRET: ${ISEC_SECRET:-}      # optional: teams, matches and lineups from the ISEC site
+      ISEC_ORIGIN: ${ISEC_ORIGIN:-https://isec.net.cn}
       STUN_URLS: ${STUN_URLS:-}          # optional: overrides stun:<DOMAIN>:3478 (the stun service below)
       TRUST_PROXY: "172.30.0.10,fd30:ca3e::10"
       DB_PATH: /data/isec-camera.db
     volumes:
       - control_data:/data
+      - ./run/request:/ops/request         # one word for deploy/updater.sh, which runs on the host
+      - ./run/status:/ops/status:ro        # what it reports back
     tmpfs: [/tmp]
     networks: { edge: { ipv4_address: 172.30.0.12 } }
-    mem_limit: 1g                    # five sign-ins at once take 640 MB
+    mem_limit: 1500m                 # five sign-ins at once take 640 MB, a face check about 270 MB
     cpus: "${CONTROL_CPUS:-1}"       # must be ≤ the server's cores
     pids_limit: 128
 

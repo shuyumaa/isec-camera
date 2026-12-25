@@ -4,6 +4,7 @@ import { buildApp, makeCtx } from './app.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { startSweep } from './sweep.js';
+import { startSync } from './isec-feed.js';
 
 const cfg = loadConfig();
 const dbPath = process.env.DB_PATH ?? '/data/isec-camera.db';
@@ -12,9 +13,9 @@ const db = openDb(dbPath);
 const ctx = makeCtx(db, cfg);
 const app = await buildApp({ db, cfg, ctx });
 await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT ?? 3000) });
-const stopSweep = startSweep(ctx);
+const stopSweep = startSweep(ctx), stopSync = startSync(ctx);
 console.log('isec-camera control up');
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, async () => {
-  stopSweep(); await app.close(); db.raw.close(); process.exit(0);
+  stopSweep(); stopSync(); await app.close(); db.raw.close(); process.exit(0);
 });

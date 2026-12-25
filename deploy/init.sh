@@ -12,6 +12,7 @@ ACME_EMAIL=${ACME_EMAIL}
 DATA_KEY=$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48)
 # Shared with isec.net.cn (CAMERA_SECRET there) for automatic lineup provisioning.
 ISEC_SECRET=$(openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48)
+# ISEC_ORIGIN=https://isec.net.cn   # where teams, matches and photos come from
 # TLS_FILE=tls.own.caddy   # use ./certs/fullchain.pem + privkey.pem instead of Let's Encrypt
 ENV
 echo "Wrote .env (mode 600). Copy ISEC_SECRET into the ISEC site's CAMERA_SECRET."

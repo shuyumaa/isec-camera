@@ -1,44 +1,12 @@
 import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
-// ISEC Camera admin board. All data is rendered with textContent (never innerHTML).
-const csrf = document.querySelector('meta[name=csrf]').content;
-const $ = id => document.getElementById(id);
-const board = $('board'), stale = $('stale'), toastEl = $('toast');
-const pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
+import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, submit, toast, versus } from './ui.js';
+import { drawCard, fileName, save, toBlob, zip } from './card.js';
+// The admin board.
+const board = $('board'), pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
 
-let state = { players: [], viewers: [], now: 0 };
+let state = { players: [], viewers: [], checks: [], stations: [], now: 0 };
 const rows = new Map();
 let filter = 'all', selectedId = null, visiblePlayers = [];
-const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
-
-function h(tag, attrs = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') el.className = v; else if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const k of kids.flat()) if (k != null) el.append(k);
-  return el;
-}
-const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'icon'); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
-
-let toastTimer = 0;
-function toast(text) { (document.querySelector('dialog[open]') ?? document.body).append(toastEl); toastEl.textContent = text; toastEl.dataset.show = ''; clearTimeout(toastTimer); toastTimer = setTimeout(() => delete toastEl.dataset.show, 2600); }
-
-async function api(method, path, body) {
-  const r = await fetch(path, { method, signal: AbortSignal.timeout(12000), redirect: 'error', credentials: 'same-origin', headers: { 'x-csrf': csrf, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
-  const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
-  if (!r.ok) throw new Error(data?.error ?? `Request failed (${r.status})`);
-  return data;
-}
-
-async function copy(text, what) {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
-  catch {
-    const field = $('manual').querySelector('textarea');
-    field.value = text; $('manual').showModal(); field.focus(); field.select();
-  }
-}
 
 const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : `${k} kbps`;
 const fmtDur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60; return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`; };
@@ -55,12 +23,14 @@ function makeRow(id) {
   return { root, name, team, seat, label, values, qr, copyBtn };
 }
 
+const nameOf = p => p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
+const matchOf = p => p.seat ? state.stations.find(s => s.n === Number(p.seat[1]))?.match ?? null : null;
+
 function updateRow(row, p, status, access) {
   const live = p.live;
-  const name = p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
-  put(row.name, name); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
+  put(row.name, nameOf(p)); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
   put(row.label, status.label);
-  row.label.dataset.state = { live: 'live', issue: 'warn' }[status.kind] ?? '';
+  row.label.dataset.state = status.warn ? 'warn' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
   const values = [
     live?.width ? `${live.width} × ${live.height}${live.fps ? `, ${live.fps} fps` : ''}` : '–',
@@ -96,7 +66,7 @@ function renderBoard() {
   $('empty').hidden = !!visible.length;
   if (!visible.length) {
     put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No cameras need attention' : 'No players match');
-    put($('empty-help'), empty ? 'Send a lineup from ISEC, or add a player to get a camera link.' : '');
+    put($('empty-help'), empty ? 'Put a match on a station, or add a player by hand to get a camera link.' : '');
     $('clear').hidden = empty;
   }
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
@@ -170,61 +140,118 @@ async function copyLinks(id) {
 }
 $('copy-all').onclick = () => copyLinks();
 
-function confirmAction(btn, prompt, run) {
-  const label = btn.textContent;
-  let timeout;
-  function reset() { clearTimeout(timeout); delete btn.dataset.armed; btn.textContent = label; }
-  btn.onblur = reset;
-  btn.onclick = async () => {
-    if (!btn.hasAttribute('data-armed')) {
-      btn.focus(); btn.dataset.armed = ''; btn.textContent = prompt; timeout = setTimeout(reset, 5000);
-      return;
-    }
-    reset();
-    const controls = btn.closest('.manage')?.querySelectorAll('button') ?? [btn];
-    controls.forEach(b => b.disabled = true);
-    try { await run(); } catch (e) { toast(e.message); }
-    finally {
-      controls.forEach(b => b.disabled = false);
-      if (document.activeElement === document.body) btn.focus();   // disabling it dropped the focus
-    }
-  };
-}
-
 const linkDialog = $('player-link');
 let requestId = 0;
 function conceal() {
   requestId++; selectedId = null; delete linkDialog.dataset.rotation; $('secret').replaceChildren();
   $('manual').querySelector('textarea').value = '';
 }
-for (const d of document.querySelectorAll('dialog')) {
-  d.querySelector('.close').onclick = () => d.close();
-  d.onclose = () => {
-    if (d === linkDialog) conceal();
-    if (d.id === 'manual') d.querySelector('textarea').value = '';
-    d.querySelector('form')?.reset();
-    const error = d.querySelector('.err'); if (error) error.textContent = '';
-  };
-}
+dialogs(d => { if (d === linkDialog) conceal(); });
+let lang = 'en';
+try { if (localStorage.getItem('isec-card-lang') === 'zh') lang = 'zh'; } catch { /* optional */ }
 async function showLink(id, data) {
   const p = data?.player ?? state.players.find(p => p.id === id);
   if (!p) return;
   const request = ++requestId;
   selectedId = id;
+  const listed = state.players.find(x => x.id === id);
   $('link-title').textContent = p.name;
+  $('allow').hidden = !['needed', 'review', 'refused'].includes(listed?.check);
   $('secret').textContent = 'Loading camera link…';
   if (!linkDialog.open) linkDialog.showModal();
   try {
     const r = data ?? await api('GET', `/api/players/${id}/link`);
     if (request !== requestId || !linkDialog.open) return;
     linkDialog.dataset.rotation = String(p.rotatedAt);
-    const img = h('img', { alt: 'Camera link QR code', width: 208, height: 208, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.qr) });
-    const button = h('button', { class: 'btn', onclick: () => copy(r.link, 'Camera link') }, icon('copy'), 'Copy camera link');
-    $('secret').replaceChildren(img, h('p', { class: 'muted' }, 'Anyone with this link can go live as this player.'), button);
+    const card = cardOf(listed ?? p);
+    let blob;
+    const img = h('img', { class: 'cardimg', alt: 'Invite card with the camera link and its QR code', width: 288, height: 384 });
+    const paint = async () => {
+      const made = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr, lang }));
+      if (request !== requestId) return;
+      blob = made; img.src = await dataUrl(made);
+    };
+    const pick = h('div', { class: 'seg', role: 'group', 'aria-label': 'Card language' }, ...[['en', 'English'], ['zh', '中文']].map(([k, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(k === lang), onclick: e => {
+        lang = k; try { localStorage.setItem('isec-card-lang', k); } catch {}
+        for (const b of pick.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+        paint();
+      } }, label)));
+    const file = () => new File([blob], fileName(card.p), { type: 'image/png' });
+    const sharing = navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) && matchMedia('(pointer: coarse)').matches;
+    await paint();
+    if (request !== requestId || !linkDialog.open) return;
+    $('secret').replaceChildren(img, pick,
+      h('p', { class: 'muted' }, 'Send this picture to the player. Anyone with the link can use this camera.'),
+      h('div', { class: 'row' },
+        sharing ? press(h('button', { class: 'btn' }, 'Share card'), () => navigator.share({ files: [file()] }).catch(() => {}))
+          : press(h('button', { class: 'btn' }, icon('copy'), 'Copy card'), async () => {
+            try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Card copied'); }
+            catch { save(blob, fileName(card.p)); toast('Card saved'); }
+          }),
+        press(h('button', { class: 'btn secondary' }, 'Save card'), async () => save(blob, fileName(card.p))),
+        press(h('button', { class: 'btn secondary' }, 'Copy camera link'), () => copy(r.link, 'Camera link'))));
   } catch {
     if (request === requestId) $('secret').textContent = 'Couldn’t load the camera link. Close this and try again, or replace the link.';
   }
 }
+const cardOf = p => ({ p: { id: p.id, name: nameOf(p), seat: p.seat, team: p.team, photo: p.photo }, m: matchOf(p) });
+const dataUrl = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
+
+async function saveCards(n) {
+  const files = [];
+  for (const p of state.players.filter(p => p.seat?.startsWith(`M${n}-`))) {
+    const r = await api('GET', `/api/players/${p.id}/link`), card = cardOf(p);
+    const blob = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr, lang }));
+    files.push({ name: fileName(card.p), bytes: new Uint8Array(await blob.arrayBuffer()) });
+  }
+  if (files.length) save(zip(files), `ISEC camera station ${n}.zip`);
+}
+
+// ---- matches on stations ----
+let previousStations = '';
+function renderStations() {
+  const key = JSON.stringify(state.stations.map(s => [s.n, s.keep, s.match, s.endsIn === null ? 0 : s.endsIn ? 1 : 2]));
+  if (key !== previousStations) {
+    previousStations = key;
+    $('stations').hidden = !state.stations.length;
+    $('station-list').replaceChildren(...state.stations.map(s => {
+      const over = s.endsIn === 0, ending = s.endsIn > 0;
+      const act = (label, action, done) => press(h('button', { class: 'btn secondary' }, label), async () => { await api('POST', `/api/stations/${s.n}`, { action }); await refresh(); toast(done); });
+      const end = h('button', { class: 'btn destructive' }, 'End now');
+      confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end' }); await refresh(); });
+      return h('li', {}, h('div', {}, h('strong', {}, `Station ${s.n}: ${s.match ? versus(s.match) : 'match no longer on ISEC'}`),
+        h('span', { 'data-station': s.n }, '')),
+      h('div', {}, press(h('button', { class: 'btn ghost' }, 'Save all cards'), () => saveCards(s.n)),
+        over ? act('Turn cameras back on', 'keep', 'Cameras can go live again') : ending ? act('Keep on', 'keep', 'Cameras stay on') : null, over ? null : end));
+    }));
+  }
+  for (const s of state.stations) put(document.querySelector(`[data-station="${s.n}"]`),
+    s.endsIn === 0 ? 'Match over. Cameras are off.' : s.endsIn ? `Match over. Cameras stop in ${inTime(s.endsIn)}.`
+      : s.match?.status === 'live' ? `Live, ${s.match.score.join(' to ')}` : s.match?.status === 'completed' ? 'Match over. Cameras stay on.' : s.match ? 'Upcoming' : 'Cameras stay on.');
+}
+
+// ---- people to check ----
+const WHY = { manual: 'Checks are set to manual.', tries: 'Three tries didn’t match.', nophoto: 'There’s no usable photo on ISEC.', busy: 'Too many checks at once.', engine: 'The automatic check didn’t work.', asked: 'Asked for an admin, without a picture.' };
+let previousChecks = '';
+function renderChecks() {
+  const key = state.checks.map(c => c.id + c.at + c.picture).join();
+  if (key === previousChecks) return;
+  previousChecks = key;
+  $('reviews').hidden = !state.checks.length;
+  $('review-list').replaceChildren(...state.checks.flatMap(c => {
+    const p = state.players.find(p => p.id === c.player);
+    if (!p) return [];
+    const pic = (src, alt, none, caption) => h('figure', {}, src ? h('img', { class: 'face', src, alt }) : h('p', { class: 'face' }, none), h('figcaption', {}, caption));
+    const act = (label, cls, action, done) => press(h('button', { class: 'btn ' + cls }, label), async () => { await api('POST', `/api/checks/${c.id}`, { action }); await refresh(); toast(done); });
+    return h('li', {}, h('div', { class: 'pair' },
+      pic(p.photo && `/api/players/${p.id}/photo`, `${p.name} on ISEC`, 'No photo on ISEC', 'ISEC photo'),
+      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture. Ask the player on Discord.', 'At the camera')),
+    h('h3', {}, p.name), h('p', { class: 'muted' }, WHY[c.note] ?? ''),
+    h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
+  }));
+}
+
 confirmAction($('rotate'), 'Replace and disconnect?', async () => {
   const id = selectedId;
   const data = await api('POST', `/api/players/${id}/rotate`);
@@ -237,54 +264,35 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   if (id === selectedId) linkDialog.close();
   await refresh(); toast('Player removed');
 });
+press($('allow'), async () => { const p = state.players.find(p => p.id === selectedId); await api('POST', `/api/players/${p.id}/allow`); await refresh(); $('allow').hidden = true; toast('Let in without a check'); });
 $('add').onclick = () => $('create').showModal();
 $('access').onclick = () => $('pd').showModal();
-function submit(id, run) {
-  const form = $(id);
-  form.onsubmit = async e => {
-    e.preventDefault();
-    const button = form.querySelector('button'), error = form.querySelector('.err');
-    if (button.disabled) return;
-    error.textContent = ''; button.disabled = true;
-    try { await run(Object.fromEntries(new FormData(form))); }
-    catch (e) { error.textContent = e.message; }
-    finally { button.disabled = false; }
-  };
-}
-submit('add-player', async ({ name }) => {
+submit($('add-player'), async ({ name }) => {
   const data = await api('POST', '/api/players', { name });
   if ($('create').open) { $('create').close(); await showLink(data.player.id, data); }
   await refresh();
 });
-submit('add-pd', async ({ name, stream, hours }) => {
+submit($('add-pd'), async ({ name, stream, hours }) => {
   if (stream === undefined) throw new Error('Choose players.');
   const data = await api('POST', '/api/viewers', { name, stream: stream || null, hours: Number(hours) });
   $('pd').close(); await refresh(); pdSelect.value = data.viewer.id; renderBoard(); toast('PD access created');
 });
 
-let timer, generation = 0;
-async function refresh() {
-  clearTimeout(timer);
-  const current = ++generation;
+const refresh = every(2000, async current => {
   try {
     const data = await api('GET', '/api/status');
-    if (current !== generation) return;
+    if (!current()) return;
     state = data;
     const selected = state.players.find(p => p.id === selectedId);
     if (selectedId && (!selected || (linkDialog.dataset.rotation && Number(linkDialog.dataset.rotation) !== selected.rotatedAt))) linkDialog.close();
     $('stale').hidden = true;
-    renderOptions(); renderBoard();
+    renderOptions(); renderBoard(); renderStations(); renderChecks();
   } catch {
-    if (current !== generation) return;
+    if (!current()) return;
     $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Showing the last known status.');
-  } finally {
-    if (current === generation && !document.hidden) timer = setTimeout(refresh, 2000);
   }
-}
-function hideSecrets() {
-  linkDialog.close(); $('manual').close(); conceal(); clearTimeout(timer); generation++;
-}
-document.addEventListener('visibilitychange', () => document.hidden ? hideSecrets() : refresh());
+});
+function hideSecrets() { linkDialog.close(); $('manual').close(); conceal(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecrets(); });
 addEventListener('pagehide', hideSecrets);
-addEventListener('pageshow', e => { if (e.persisted) refresh(); });
 refresh();

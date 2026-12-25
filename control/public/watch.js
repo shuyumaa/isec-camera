@@ -20,10 +20,11 @@ export const firstFrame = video => new Promise(resolve => {
  * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
  * picture stops. Aborting `signal` closes the view at any point, including one whose answer is still on its way.
  */
-export function watch({ url, token, stun, video, signal, onFail }) {
+export function watch({ url, token, stun, video, signal, onFail, onPeer }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
     const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] }), request = new AbortController();
+    onPeer?.(pc);
     let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
 
     function close() {

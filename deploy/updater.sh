@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Runs as root on the server, from systemd: every two minutes, and at once when an admin asks in Settings.
+# Installs new versions from GitHub, and goes back to the old one if the new one doesn't start.
+#
+# The web server can't reach Docker. It may only leave one word in run/request/action, so treat that file as hostile.
+# run/status/ is ours, and read-only to the web server.
+set -uo pipefail
+main() {
+  cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 1
+  export HOME="${HOME:-/root}"; umask 022
+  local S=run/status request="" word old new why
+  mkdir -p "$S"
+
+  if [[ -e run/request/action || -L run/request/action ]]; then
+    if [[ -f run/request/action && ! -L run/request/action ]]; then word=$(timeout 2 head -c 16 run/request/action 2>/dev/null | tr -d '\0\n'); fi
+    rm -rf -- run/request/action
+    case "${word:-}" in update|restart|logs|auto-on|auto-off) request=$word ;; esac
+  fi
+  case "$request" in
+    auto-on) echo on > "$S/auto" ;;
+    auto-off) echo off > "$S/auto" ;;
+    restart) say installing "Restarting…"; if docker compose restart >/dev/null 2>&1 && healthy; then say "" "Restarted."; else say "" "The restart failed. Look at the logs."; fi ;;
+    logs) docker compose logs --no-color --tail 200 2>&1 | tail -c 60000 > "$S/.logs"; mv "$S/.logs" "$S/logs" ;;
+  esac
+  state
+
+  if [[ $(git rev-parse --abbrev-ref HEAD) != main ]]; then say "" "This server isn't on the main branch, so it doesn't update."; return; fi
+  if ! timeout 60 git fetch -q origin main 2>/dev/null; then say "" "Couldn't reach GitHub to look for updates."; return; fi
+  [[ $(cat "$S/message" 2>/dev/null) == "Couldn't reach GitHub"* ]] && say "" ""
+  git log --no-merges --format=%s HEAD..origin/main | head -n 30 > "$S/.changes"; mv "$S/.changes" "$S/changes"
+  old=$(git rev-parse HEAD); new=$(git rev-parse origin/main)
+  if [[ $old == "$new" ]]; then [[ $request == update ]] && say "" "Already up to date."; state; return; fi
+  if [[ $request != update ]]; then
+    [[ $(cat "$S/auto" 2>/dev/null) == on ]] || return
+    [[ $(cat "$S/skip" 2>/dev/null) == "$new" ]] && return      # it failed before
+    [[ $(health) == busy ]] && return                            # a camera is live, or a match is near
+  fi
+
+  say installing "Installing the update…"
+  if ! git merge -q --ff-only origin/main >/dev/null 2>&1; then say "" "The update doesn't apply, because files were changed on the server."; echo "$new" > "$S/skip"; return; fi
+  if start "$old" "$new"; then
+    rm -f "$S/skip"; : > "$S/changes"; date +%s > "$S/updated"
+    docker image prune -f --filter label=net.isec.camera >/dev/null 2>&1
+    say "" "Updated."
+  else
+    echo "$new" > "$S/skip"
+    if git reset -q --keep "$old" && start "$new" "$old"; then why="The previous version is running again."; else why="Going back failed too. Look at the logs."; fi
+    say "" "The update didn't start. $why"
+  fi
+}
+
+# start <from> <to>: builds and starts what is checked out
+start() {
+  docker compose build -q control >/dev/null 2>&1 && docker compose up -d --remove-orphans >/dev/null 2>&1 || return 1
+  # A changed file behind a bind mount is only seen by a new container.
+  if git diff --name-only "$1" "$2" | grep -q '^deploy/.*addy'; then docker compose up -d --force-recreate --no-deps caddy >/dev/null 2>&1 || return 1; fi
+  healthy
+}
+health() { timeout 10 docker compose exec -T control wget -qO- http://127.0.0.1:3000/healthz 2>/dev/null; }
+healthy() { local i; for i in $(seq "${TRIES:-30}"); do [[ $(health) =~ ^(free|busy)$ ]] && return 0; sleep "${PAUSE:-2}"; done; return 1; }
+
+say() { echo "$2" > run/status/message; state "$1"; }
+state() {
+  { echo "seen=$(date +%s)"; echo "phase=${1:-}"; echo "auto=$(cat run/status/auto 2>/dev/null || echo off)"
+    echo "message=$(cat run/status/message 2>/dev/null)"; echo "version=$(git rev-parse --short HEAD)"; echo "updated=$(cat run/status/updated 2>/dev/null)"
+    echo "disk=$(df --output=pcent . | tail -n 1 | tr -d ' ')"; } > run/status/.state
+  mv run/status/.state run/status/state
+}
+# Read whole before it runs, because an update replaces this file.
+main "$@"; exit

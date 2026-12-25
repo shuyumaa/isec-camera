@@ -1,0 +1,25 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: control/package-lock.json
+      - run: npm ci
+        working-directory: control
+      - run: npm run build && npm test
+        working-directory: control
+      - run: deploy/updater.test.sh

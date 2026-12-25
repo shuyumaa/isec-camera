@@ -3,6 +3,7 @@ import type { Ctx } from '../app.js';
 import { DirectError } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
 import { isVideoSdp } from '../sdp.js';
+import { endsIn, hasEnded, stationOf } from '../stations.js';
 
 const ID = /^[\w-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID.test(v);
@@ -52,14 +53,22 @@ export function directRoutes(ctx: Ctx) {
         ctx.direct.leave(p.stream, tab);
         return reply.send({ offers: [], keep: [] });
       }
+      const over = () => hasEnded(stationOf(ctx, p));
+      const mayShow = () => ctx.faces.allowed(p, isToken(b.device) ? hashToken(b.device) : undefined);
+      const ended = () => reply.code(410).send({ error: 'The match is over.' });
+      const unchecked = () => reply.code(403).send({ error: 'Finish the setup first.' });
       if (typeof start !== 'boolean' || !Array.isArray(have) || have.length > 16 || !have.every(isId)) return bad();
+      if (over()) return ended();
+      if (!mayShow()) return unchecked();
       const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, signal: disconnected(reply) });
       // Not a list of permitted views: the page keeps them for its grace period and asks again after a restart.
       if (state === 'closed') return reply.code(503).send({ error: 'restarting' });
       // The link may have been revoked or replaced while the poll was held.
       if (player(b.token)?.id !== p.id) return gone(reply);
+      if (over()) return ended();
+      if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live on another device.' });
-      return reply.send(state);
+      return reply.send({ ...state, endsIn: endsIn(stationOf(ctx, p)) });
     });
 
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {

@@ -7,9 +7,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
  * `track()` is the current camera and `tune(sender)` applies its encoding limits. `onViews` gets the number of
- * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect.
+ * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onEnding`
+ * gets the time left once the match is over (null: no end in sight), and `onEnd` why sharing has stopped for good.
  */
-export function createSharer({ token, stun, limit, track, tune, onViews, onOnline, onBlocked, onEnd }) {
+export function createSharer({ token, device, stun, limit, track, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
   const tab = crypto.randomUUID();
   const views = new Map();   // id → { pc, sender, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
   let run = 0, poll, grace, online, shown = 0;
@@ -75,7 +76,8 @@ export function createSharer({ token, stun, limit, track, tune, onViews, onOnlin
 
   /** How long to wait before the next poll. */
   function handle(r) {
-    if (r?.status === 404 || r?.status === 409) { halt(); onEnd(r.status === 404 ? 'revoked' : 'replaced'); return 0; }
+    const why = { 403: 'check', 404: 'revoked', 409: 'replaced', 410: 'over' }[r?.status];
+    if (why) { halt(); onEnd(why); return 0; }
     if (r?.status === 429) return 2000;
     if (!r?.ok || !r.body) return;
     clearTimeout(grace);
@@ -83,6 +85,7 @@ export function createSharer({ token, stun, limit, track, tune, onViews, onOnlin
     const keep = new Set(r.body.keep);
     for (const id of [...views.keys()]) if (!keep.has(id)) lost(id, BLOCKED_MS);
     for (const offer of r.body.offers) if (!views.has(offer.id)) answer(offer);
+    onEnding?.(r.body.endsIn ?? null);
     setOnline(true);
     return 0;
   }
@@ -93,7 +96,7 @@ export function createSharer({ token, stun, limit, track, tune, onViews, onOnlin
       const request = poll = new AbortController(), timer = setTimeout(() => request.abort(), POLL_MS);
       // The server answers at once when `have` holds an id it does not know, so the first poll need not be held.
       const have = start ? ['start'] : [...views.keys()];
-      const r = await post('/api/player/direct', { token, tab, start, have }, { signal: request.signal }).catch(() => null);
+      const r = await post('/api/player/direct', { token, device, tab, start, have }, { signal: request.signal }).catch(() => null);
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;

@@ -8,16 +8,16 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 <symbol id="i-qr" viewBox="0 0 16 16"><path d="M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h1v1h-1zM14 10v2M10 14h4"/></symbol>
 </defs></svg>`);
 
-export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; user?: string } = {}): Safe {
+export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; styles?: string[]; user?: string; at?: string } = {}): Safe {
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} – ISEC Camera</title>
 ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 <link rel="preload" href="/static/figtree-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/figtree-600.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/style.css">
+${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/static/${s}.css">`)}
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
 <body>${SPRITE}<header class="bar"><span class="brand">ISEC Camera</span>
-${opts.user ? html`<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}</header>
+${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}</header>
 ${body}</body></html>`;
 }
 
@@ -33,12 +33,89 @@ ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
 
 const closeButton = raw(`<button class="btn ghost close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`);
 
-export function dashboardPage(o: { csrf: string; user: string }): Safe {
+/** At the end of every admin page: the fallback for blocked copying, and the toast. */
+const common = html`<dialog id="manual" aria-labelledby="manual-title">
+<header><h2 id="manual-title">Copy by hand</h2>${closeButton}</header>
+<p class="muted">Your browser blocked copying. Select the text and copy it.</p>
+<textarea readonly aria-label="Links" rows="5"></textarea>
+</dialog>
+<div class="toast" id="toast" role="status"></div>`;
+const codeField = html`<label class="field">Your authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>`;
+type Signed = { csrf: string; user: string };
+
+export function matchesPage(o: Signed): Safe {
+  return layout('Matches', html`<main class="shell">
+<div class="board-head"><h1>Matches</h1><button id="sync" class="btn secondary">Sync now</button></div>
+<p id="synced" class="muted" role="status">Loading matches…</p>
+<p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
+<div class="toolbar"><div class="seg" role="group" aria-label="Show"><button data-filter="open" aria-pressed="true">Live and upcoming</button><button data-filter="completed" aria-pressed="false">Finished</button></div>
+<label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Team or event" aria-label="Find a team or event" autocomplete="off"></label></div>
+<div class="card"><table id="matches" aria-label="Matches" hidden><thead><tr><th scope="col">Match</th><th scope="col">Start</th><th scope="col">Status</th><th scope="col">Station</th></tr></thead><tbody id="rows"></tbody></table>
+<div class="empty" id="empty"><h2 id="empty-title">Loading matches…</h2><p id="empty-help"></p></div></div>
+<section class="panel" id="teams" aria-labelledby="teams-title" hidden><h2 id="teams-title">Teams</h2><div class="teams" id="team-list"></div></section>
+</main>${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['/static/matches.js'] });
+}
+
+export function settingsPage(o: Signed): Safe {
+  return layout('Settings', html`<main class="shell">
+<div class="board-head"><h1>Settings</h1></div>
+<p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
+<section class="setting" aria-labelledby="s-face"><div><h2 id="s-face">Player check</h2><p class="muted">Before a player from an ISEC lineup goes live, make sure it’s them. Players you add by hand aren’t checked.</p></div>
+<div id="face" role="radiogroup" aria-labelledby="s-face">
+<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic, then an admin</strong><span>The server compares two pictures with the ISEC photo. After three misses, or when the server is busy or has no photo, you decide.</span></label>
+<label class="choice"><input type="radio" name="mode" value="manual"><strong>An admin decides</strong><span>You compare each player’s picture with the ISEC photo yourself. No face recognition runs.</span></label>
+<label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong><span>Anyone with the camera link can go live.</span></label></div></section>
+<section class="setting" aria-labelledby="s-admins"><div><h2 id="s-admins">Admins</h2><p class="muted">Every admin can do everything here. Changes need your authenticator code.</p></div>
+<div><ul class="list" id="admins"></ul>
+<form id="invite" class="row"><label class="field">New admin’s username<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
+<section class="setting" aria-labelledby="s-server"><div><h2 id="s-server">Server</h2><p class="muted" id="version"></p></div>
+<div><p id="server-state" role="status">Loading…</p><ul class="list" id="changes" hidden></ul>
+<div class="row" id="server-actions" hidden><button class="btn secondary" id="update">Update now</button><button class="btn secondary" id="restart">Restart</button><button class="btn secondary" id="logs">Show logs</button></div>
+<label class="choice" id="auto-f" hidden><input type="checkbox" id="auto"><strong>Update by itself</strong><span>New versions install within minutes, but never while a camera is live or a match on a station is within an hour.</span></label>
+<pre id="log" tabindex="0" aria-label="Server logs" hidden></pre></div></section>
+<section class="setting" aria-labelledby="s-isec"><div><h2 id="s-isec">ISEC website</h2><p class="muted">Teams, players, photos and matches come from isec.net.cn.</p></div><div><p id="isec"></p></div></section>
+<section class="setting" aria-labelledby="s-test"><div><h2 id="s-test">Latency test</h2><p class="muted">Measures the real delay from a player’s camera to your screen.</p></div><div><p><a class="btn secondary" href="/latency">Open the test</a></p></div></section>
+</main>
+<dialog id="invited" aria-labelledby="invited-title"><header><h2 id="invited-title">Send this link</h2>${closeButton}</header>
+<p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy invite link</button></div></dialog>
+<dialog id="remove-admin" aria-labelledby="remove-title"><header><h2 id="remove-title"></h2>${closeButton}</header>
+<form><p class="muted">They’re signed out at once.</p>${codeField}<p class="err" role="alert"></p><button class="btn destructive" type="submit">Remove admin</button></form></dialog>
+${common}`, { ...o, at: '/settings', styles: ['admin'], scripts: ['/static/settings.js'] });
+}
+
+export function latencyPage(o: Signed): Safe {
+  return layout('Latency test', html`<main class="shell">
+<div class="board-head"><h1>Latency test</h1></div>
+<p class="muted">Point the player’s camera at this screen so that the box below fills most of its picture, then start. The box flashes 20 times.</p>
+<form id="setup" class="row panel"><label class="field">PD access<select id="access" required></select></label><label class="field">Live player<select id="player" required></select></label><button class="btn" type="submit">Start test</button><p class="err" id="error" role="alert"></p></form>
+<div class="lat"><div class="flash" id="flash"><p id="step" role="status">Not started</p></div><div><video id="video" muted playsinline autoplay></video>
+<dl><div><dt>Typical delay</dt><dd id="median">–</dd></div><div><dt>Slowest 5%</dt><dd id="p95">–</dd></div><div><dt>Network round trip</dt><dd id="rtt">–</dd></div><div><dt>Flashes seen</dt><dd id="seen">–</dd></div></dl></div></div>
+<p class="muted">The result covers everything: the camera, encoding, the network, decoding and this screen.</p>
+</main>${common}`, { ...o, styles: ['admin'], scripts: ['/static/latency.js'] });
+}
+
+export function joinPage(): Safe {
+  return layout('Join', html`<main class="login"><form id="join" hidden>
+<h1>Join ISEC Camera</h1><p>Your username is <strong id="name"></strong>.</p>
+<input type="text" name="username" autocomplete="username" hidden>
+<label class="field">Choose a password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+<p>Scan this with an authenticator app, such as Google Authenticator or 1Password. You need its code each time you sign in.</p>
+<img id="qr" alt="QR code for your authenticator app" width="208" height="208">
+<details><summary>Can’t scan it?</summary><p>Enter this key in the app: <code id="key"></code></p></details>
+<label class="field">6-digit code from the app<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+<p class="err" role="alert"></p><button class="btn lg" type="submit">Create account</button></form>
+<p id="wait" role="status">Checking your invite…</p></main><div class="toast" id="toast" role="status"></div>`, { scripts: ['/static/join.js'] });
+}
+
+export function dashboardPage(o: Signed): Safe {
   return layout('Players', html`<main class="shell">
 <div class="board-head"><h1>Players</h1>
 <button id="access" class="btn secondary">PD access</button>
 <button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add player</button></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
+<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this the right person?</h2>
+<p class="muted">These players can’t go live until you answer. Pictures are deleted when you do, or after two hours.</p><ul class="faces" id="review-list"></ul></section>
+<section class="panel" id="stations" aria-labelledby="stations-title" hidden><h2 id="stations-title">Matches</h2><ul class="list" id="station-list"></ul></section>
 <div class="toolbar" id="tools" hidden>
 <div class="seg" role="group" aria-label="Show">
 <button data-filter="all" aria-pressed="true">All <span></span></button>
@@ -71,7 +148,7 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 <dialog id="player-link" aria-labelledby="link-title">
 <header><h2 id="link-title"></h2>${closeButton}</header>
 <div id="secret"></div>
-<div class="manage"><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><button class="btn secondary" id="allow" hidden>Let in without a check</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>
@@ -82,12 +159,7 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 <label class="field">Expires<select name="hours"><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option><option value="0">Never</option></select></label>
 <p class="err" role="alert"></p><button class="btn" type="submit">Create access</button></form>
 </dialog>
-<dialog id="manual" aria-labelledby="manual-title">
-<header><h2 id="manual-title">Copy by hand</h2>${closeButton}</header>
-<p class="muted">Your browser blocked copying. Select the text and copy it.</p>
-<textarea readonly aria-label="Links" rows="5"></textarea>
-</dialog>
-<div class="toast" id="toast" role="status"></div>`, { csrf: o.csrf, user: o.user, scripts: ['/static/admin.js'] });
+${common}`, { ...o, at: '/', styles: ['admin'], scripts: ['/static/admin.js'] });
 }
 
 export function playerPage(): Safe {
@@ -96,7 +168,9 @@ export function playerPage(): Safe {
 <div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span>
 <button id="lang" class="btn ghost lang" type="button" lang="zh-CN">中文</button></div>
 <div class="stage"><video id="preview" autoplay muted playsinline></video><div class="hint" id="hint"><p id="hint-text" data-t="checking" role="status">Checking your link…</p>
-<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div></div>
+<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" hidden></div><p class="cue" id="cue" role="status" hidden></p></div>
+<section class="setup" id="setup" aria-labelledby="su-h" hidden><div class="progress" id="su-bar" role="img"><i></i><i></i><i></i><i></i></div>
+<img class="tally" id="su-img" alt="" width="520" height="520"><h2 id="su-h" tabindex="-1"></h2><div id="su-body" class="setup"></div></section>
 <div class="p-controls">
 <div class="field" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" data-t="camera">Camera</span><div class="seg">
 <button type="button" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" data-facing="back" aria-pressed="false" data-t="back">Back</button></div></div>
@@ -107,5 +181,5 @@ export function playerPage(): Safe {
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>
 </div>
 <dl class="stats" id="stats" hidden><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
-</main></div>`, { scripts: ['/static/player.js'] });
+</main></div>`, { styles: ['player'], scripts: ['/static/player.js'] });
 }

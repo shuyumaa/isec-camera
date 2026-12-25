@@ -24,7 +24,13 @@
 		X-Frame-Options DENY
 		-Server
 	}
-	request_body {
+	# A player check is two small uncompressed pictures. Everything else is short.
+	@check path /api/player/check
+	request_body @check {
+		max_size 1MB
+	}
+	@rest not path /api/player/check
+	request_body @rest {
 		max_size 64KB
 	}
 

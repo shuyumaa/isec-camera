@@ -81,8 +81,10 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   };
   const goLive = async link => {
     const p = await open(link);
-    await until(() => p.locator('#go').isEnabled(), 15000, 'camera ready');
-    await p.click('#go');
+    // The first time on this browser, setup comes first.
+    await until(async () => (await p.locator('#setup .acts button').count()) || (await p.locator('#go').isEnabled()), 15000, 'page ready');
+    if (await p.locator('#setup .acts button').count()) for (const step of ['welcome', 'place', 'ready']) await p.locator(`[data-step=${step}] #setup .acts button`).first().click({ timeout: 15000 });
+    else await p.click('#go');
     await until(async () => (await p.locator('#state').getAttribute('data-state')) === 'live', 20000, 'player live');
     return p;
   };
@@ -244,6 +246,60 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal(seats.length, 10); assert.match(seats[0].stream, /^[a-z0-9]{12}$/); assert.equal(seats[0].seat, 'M1-A1'); assert.match(seats[0].qr, /^<svg/);
   assert.equal((await req.put(BASE + '/api/isec/v1/stations/1', { data: lineup, headers: { 'content-type': 'application/json' } })).status(), 401);
   ok('ISEC signed lineup provisions 10 seats with links + QR; unsigned is refused');
+
+  // The updater's question, and the face engine inside the real container: read-only files, its own user, limited memory.
+  const inside = (...cmd) => execFileSync('docker', [...P, 'exec', '-T', 'control', ...cmd]).toString().trim();
+  assert.match(inside('wget', '-qO-', 'http://127.0.0.1:3000/healthz'), /^(free|busy)$/);
+  assert.equal((await req.get(BASE + '/healthz')).status(), 404, 'not for the outside');
+  const looked = inside('node', '-e', `const w = new (require('node:worker_threads').Worker)('./dist/face-worker.js');
+    w.on('message', m => { if (m.ready) return w.postMessage({ id: 1, photo: new Uint8Array(640*640*3), front: new Uint8Array(384*384*3), side: new Uint8Array(384*384*3) }); console.log(JSON.stringify(m)); process.exit(); });
+    w.on('error', e => { console.log('error ' + e.message); process.exit(); });`);
+  assert.match(looked, /"faces":0/, looked);
+  ok('the face engine runs in the container, and only the server itself sees /healthz');
+
+  // A player from a lineup: guided setup, an admin's answer, live, and the end of the match on both sides.
+  const kid = await ctx.newPage();
+  await kid.goto(seats[0].link);
+  const press = async (stepName, n = 0) => { await kid.locator(`[data-step=${stepName}] #setup .acts button`).nth(n).click({ timeout: 15000 }); };
+  await press('welcome'); await press('place'); await press('check');
+  await until(async () => /again/.test(await kid.locator('#su-h').textContent()) || (await kid.locator('#su-h').textContent()).includes('admin'), 40000, 'the check answers');
+  if (/again/.test(await kid.locator('#su-h').textContent())) await press('check', 1);
+  const waiting = await until(async () => (await (await page.request.get(BASE + '/api/status')).json()).checks[0], 10000, 'the admin is asked');
+  await api(`/api/checks/${waiting.id}`, { action: 'approve' });
+  await press('ready');
+  await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');
+  const seatView = await view((await access('PD-seat', seats[0].stream)).token);
+  await until(() => advancing(seatView), 30000, 'seat plays');
+  await api('/api/stations/1', { action: 'end' });
+  await until(async () => (await kid.locator('#player').getAttribute('data-step')) === 'over', 10000, 'player told the match is over');
+  await until(async () => (await seatView.locator('video').count()) === 0, 10000, 'the PD’s view ends too');
+  assert.equal(await kid.evaluate(() => document.querySelector('#preview').srcObject), null, 'the camera is off');
+  await seatView.close(); await kid.close();
+  ok('a lineup player is guided through setup and a check, goes live, and the match’s end stops both sides');
+
+  // The latency page, with a camera that really sees its box: 80 ms late, as a slow camera would be.
+  const f = await api('/api/players', { name: 'Latency Player' });
+  await ctx.addInitScript(() => {
+    const line = new BroadcastChannel('box');
+    if (location.pathname === '/latency') addEventListener('DOMContentLoaded', () => { const box = document.getElementById('flash'); new MutationObserver(() => line.postMessage(box.hasAttribute('data-on'))).observe(box, { attributes: true }); });
+    if (location.pathname === '/p/') {
+      const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const g = c.getContext('2d'); let on = false, n = 0;
+      line.onmessage = e => setTimeout(() => { on = e.data; }, 80);
+      setInterval(() => { g.fillStyle = '#555'; g.fillRect(0, 0, 1280, 720); g.fillStyle = on ? '#eee' : '#111'; g.fillRect(300, 150, 700, 420); g.fillStyle = '#777'; g.fillRect(n++ % 1280, 700, 8, 8); }, 33);
+      navigator.mediaDevices.getUserMedia = async () => c.captureStream(30);
+    }
+  });
+  const lens = await goLive(f.link), bench = await open(BASE + '/latency');
+  await bench.selectOption('#access', { label: 'PD' });
+  await bench.selectOption('#player', { label: 'Latency Player' });
+  await bench.click('#setup button');
+  await until(async () => /Finished|Stopped/.test(await bench.locator('#step').textContent()), 60000, 'latency test ends');
+  assert.equal(await bench.locator('#error').textContent(), '');
+  const median = parseInt(await bench.locator('#median').textContent());
+  console.log(`  latency test: ${median} ms typical, ${await bench.locator('#p95').textContent()} slow end, ${await bench.locator('#seen').textContent()} flashes`);
+  assert.ok(median >= 80 && median < 600, 'includes the camera’s own 80 ms');
+  await lens.close(); await bench.close();
+  ok('the latency test measures a live camera from screen to screen');
 
   await browser.close();
   console.log(`\nall ${step} e2e checks passed`);

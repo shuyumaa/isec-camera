@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
 import { html } from '../html.js';
+import { endsIn, stationOf } from '../stations.js';
 
 /** Changes when the camera link is replaced or the seat gets another player: the live view then drops its connection. */
 const version = (p: { id: string; rotatedAt: number }) => createHash('sha256').update(`${p.id}:${p.rotatedAt}`).digest('base64url').slice(0, 22);
@@ -15,7 +16,7 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
     const scope = isToken(token) ? ctx.db.viewerScope(hashToken(token)) : undefined;
     if (scope === undefined) return reply.code(403).send();
     return reply.send({ stun: ctx.cfg.stun, feeds: ctx.db.lineup(scope).map(p => (
-      { stream: p.stream, name: p.name, live: ctx.direct.online(p.stream)?.player === p.id, version: version(p) })) });
+      { stream: p.stream, name: p.name, live: ctx.direct.online(p.stream)?.player === p.id, version: version(p), endsIn: endsIn(stationOf(ctx, p)) })) });
   });
 
   app.get('/grid/', async (_req, reply) => reply.header('Cache-Control', 'no-store')

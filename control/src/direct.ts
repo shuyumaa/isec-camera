@@ -146,6 +146,8 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       const st = current(stream);
       if (st?.player === player) see(st);
     },
+    /** Answers the player's held poll now, because something else in the reply changed. */
+    wake(stream: string) { stations.get(stream)?.held?.(); },
     /** Enforcement: forget long-silent stations, then drop whatever is no longer permitted. */
     sweep(ok: { station(stream: string, player: string, since: number): boolean; view(viewerHash: string, stream: string): boolean }, now = Date.now()) {
       for (const stream of [...stations.keys()]) {

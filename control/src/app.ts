@@ -10,13 +10,21 @@ import { registerPublic } from './routes/public.js';
 import { isecRoutes } from './routes/isec.js';
 import { directRoutes } from './routes/direct.js';
 import { createDirect } from './direct.js';
+import { createIsec, type Isec } from './isec-feed.js';
+import { createFaces, type Engine, type Faces } from './face.js';
+import { createOps, type Ops } from './ops.js';
+import { faceRoutes } from './routes/face.js';
+import { registerMatches } from './routes/matches.js';
+import { registerSettings } from './routes/settings.js';
 
 export interface Config {
   publicOrigin: string;      // e.g. https://cam.isec.net.cn
   dataKey: string;           // encrypts camera links and PD tokens at rest
   secureCookies: boolean;
   stun: string[];             // ICE servers advertised to browsers
-  isecSecret?: string;       // HMAC key shared with isec.net.cn for the provisioning API
+  isecSecret?: string;       // HMAC key shared with isec.net.cn, in both directions
+  isecOrigin: string;        // where teams, matches and photos are read from
+  opsDir: string;            // folders shared with deploy/updater.sh
 }
 
 type Gate = ReturnType<typeof createGate>;
@@ -27,6 +35,7 @@ export interface Ctx {
   login: Gate; loginKnown: Gate;
   reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
+  isec: Isec; faces: Faces; ops: Ops;
 }
 /** The stream's link or player changed: end its station and every view of it. */
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
@@ -38,17 +47,22 @@ const makeLimits = () => ({
   // Each offer or hang-up wakes the player's poll, so one viewer must not be able to spend the player's budget.
   offer: createSplitLimiter(240, 60_000), offerStream: createLimiter(20, 60_000),
   end: createSplitLimiter(240, 60_000), endStream: createLimiter(20, 60_000),
+  // A check costs a second of processor time and most of a megabyte.
+  check: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
 });
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src mediastream:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-export function makeCtx(db: Db, cfg: Config): Ctx {
-  return {
+export function makeCtx(db: Db, cfg: Config, engine?: Engine, get?: typeof fetch): Ctx {
+  const ctx: Ctx = {
     db, cfg, box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) },
     reported: new Map(), direct: createDirect(), limit: makeLimits(),
     login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
     loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
+    isec: createIsec({ origin: cfg.isecOrigin, secret: cfg.isecSecret, saved: db.setting('feed'), save: raw => db.setSetting('feed', raw), ...(get ? { fetch: get } : {}) }),
+    faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir),
   };
+  return ctx;
 }
 
 export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promise<FastifyInstance & { ctx: Ctx }> {
@@ -86,11 +100,14 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
 
   registerAuth(app, ctx);
   registerAdmin(app, ctx);
+  registerMatches(app, ctx);
+  registerSettings(app, ctx);
   registerLineup(app, ctx);
   registerPublic(app, ctx);
   await app.register(isecRoutes(ctx));
   await app.register(directRoutes(ctx));
-  app.addHook('preClose', async () => ctx.direct.close());   // don't make shutdown wait out held polls
+  await app.register(faceRoutes(ctx));
+  app.addHook('preClose', async () => { ctx.direct.close(); ctx.faces.close(); });   // don't make shutdown wait out held polls
   return app as unknown as FastifyInstance & { ctx: Ctx };
 }
 
