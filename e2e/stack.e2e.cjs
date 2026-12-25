@@ -121,7 +121,11 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.notEqual(wire.type, 'relay');
   const seen = await until(async () => { const l = await live(a.player.id); return l?.views === 1 && l.kbps > 0 && l.width ? l : null; }, 30000, 'admin sees the view');
   assert.equal(Math.min(seen.width, seen.height), 480, 'default quality is 480p even on a 4K-capable camera');
-  await until(async () => /Live/.test(await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()), 10000, 'board says Live');
+  // A slow test machine encodes fewer frames, and the board has to say so.
+  await until(async () => {
+    const said = (await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()).trim(), { fps } = await live(a.player.id) ?? {};
+    return said === (fps > 0 && fps < 20 ? 'Low frame rate' : 'Live');
+  }, 10000, 'board says Live, or Low frame rate when it is');
   ok('grid plays straight from the player over DTLS-SRTP, and the board shows it');
 
   const single = await view(vAll.token, a.player.stream);
@@ -255,13 +259,21 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
     w.on('message', m => { if (m.ready) return w.postMessage({ id: 1, photo: new Uint8Array(640*640*3), front: new Uint8Array(384*384*3), side: new Uint8Array(384*384*3) }); console.log(JSON.stringify(m)); process.exit(); });
     w.on('error', e => { console.log('error ' + e.message); process.exit(); });`);
   assert.match(looked, /"faces":0/, looked);
-  ok('the face engine runs in the container, and only the server itself sees /healthz');
+  // An admin's photo is over a megabyte raw, so this also proves that Caddy lets it through, and only there.
+  const sendPhoto = path => page.request.post(BASE + path, { headers: { origin: BASE, 'x-csrf': csrf, 'content-type': 'application/octet-stream' }, data: Buffer.alloc(640 * 640 * 3, 200) });
+  const blank = await sendPhoto(`/api/players/${b.player.id}/photo`);
+  assert.equal(blank.status(), 422, await blank.text()); assert.match(await blank.text(), /No face found/);
+  assert.equal((await sendPhoto('/api/players')).status(), 413);
+  ok('the face engine runs in the container and looks at an admin’s photo, and only the server itself sees /healthz');
 
   // A player from a lineup: guided setup, an admin's answer, live, and the end of the match on both sides.
   const kid = await ctx.newPage();
   await kid.goto(seats[0].link);
   const press = async (stepName, n = 0) => { await kid.locator(`[data-step=${stepName}] #setup .acts button`).nth(n).click({ timeout: 15000 }); };
-  await press('welcome'); await press('place'); await press('check');
+  await press('welcome'); await press('place');
+  // ISEC doesn't know this one, so the page asks about age before a face check.
+  assert.equal(await kid.locator('[data-step=check] #setup .acts button').first().isDisabled(), true);
+  await kid.check('#setup .consent input'); await press('check');
   await until(async () => /again/.test(await kid.locator('#su-h').textContent()) || (await kid.locator('#su-h').textContent()).includes('admin'), 40000, 'the check answers');
   if (/again/.test(await kid.locator('#su-h').textContent())) await press('check', 1);
   const waiting = await until(async () => (await (await page.request.get(BASE + '/api/status')).json()).checks[0], 10000, 'the admin is asked');

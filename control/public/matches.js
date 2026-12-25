@@ -20,10 +20,10 @@ function row(m) {
     if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = 'Links stop working. Clear?'; setTimeout(() => { delete clear.dataset.armed; clear.textContent = 'Clear'; }, 5000); return; }
     try { await post({ action: 'clear' }); await refresh(); toast('Station cleared'); } catch (e) { toast(e.message); }
   };
-  const missing = m.noPhoto.length ? `No ISEC photo: ${m.noPhoto.join(', ')}` : '';
+  const missing = m.status === 'completed' ? [] : [['No ISEC photo', m.noPhoto], ['Photo to confirm on ISEC', m.unconfirmed]].filter(([, who]) => who.length).map(([what, who]) => h('small', {}, `${what}: ${who.join(', ')}`));
   const tbd = m.ready ? '' : 'Needs players on ISEC';
   return h('tr', {},
-    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), missing && m.status !== 'completed' ? h('small', {}, missing) : null),
+    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), ...missing),
     h('td', { 'data-title': 'Start' }, when(m.start)),
     h('td', { class: 'status' }, h('span', { class: 'badge', 'data-state': m.status === 'live' ? 'live' : null }, LABEL[m.status])),
     h('td', { class: 'actions' }, m.status === 'completed' && !m.station ? `${m.score[0]} to ${m.score[1]}` : m.station ? [h('span', {}, `Station ${m.station} `), seat, clear] : tbd ? h('span', { class: 'muted' }, tbd) : [pick, ' ', seat]));

@@ -19,6 +19,7 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
         const a = ctx.isec.team(m.teamA), b = ctx.isec.team(m.teamB);
         const active = [a, b].map(t => t?.players.filter(p => !p.benched).slice(0, 6) ?? []);
         return { ...matchInfo(ctx, m)!, station: on.get(m.id) ?? null, players: active.map(x => x.length), noPhoto: active.flat().filter(p => !p.photo).map(p => p.nickname),
+          unconfirmed: active.flat().filter(p => p.photo && p.photoByTeam).map(p => p.nickname),
           ready: m.teamA !== m.teamB && active.every(x => x.length > 0) };
       });
     const order = { live: 0, upcoming: 1, completed: 2 };

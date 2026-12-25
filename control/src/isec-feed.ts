@@ -103,6 +103,7 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
       return r.body;
     },
     match: (id: string) => feed.matches.find(m => m.id === id),
+    teamOf: (ref: string) => feed.teams.find(t => t.players.some(p => p.slug === ref)),
     team: (id: string) => feed.teams.find(t => t.slug === id),
     event: (id: string) => feed.events.find(e => e.slug === id),
     player(ref: string): FeedPlayer | undefined { for (const t of feed.teams) { const p = t.players.find(x => x.slug === ref); if (p) return p; } return undefined; },

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)
 CREATE TABLE IF NOT EXISTS stations (n INTEGER PRIMARY KEY, match_id TEXT NOT NULL, status TEXT NOT NULL, ends_at INTEGER, keep INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, player_id TEXT NOT NULL, device TEXT NOT NULL, match_id TEXT NOT NULL, state TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0, score REAL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, UNIQUE (player_id, device));
+CREATE TABLE IF NOT EXISTS photos (player_id TEXT PRIMARY KEY, at INTEGER NOT NULL, sealed BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -54,14 +55,16 @@ export function openDb(path: string) {
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
   const oneStation = q('SELECT * FROM stations WHERE n=?');
   const oneCheck = q('SELECT * FROM checks WHERE player_id=? AND device=?');
+  const photoAt = q('SELECT at FROM photos WHERE player_id=?');
   const lineup = q(`SELECT id,stream,name,seat,rotated_at FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
   return {
     raw: db,
-    createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null): Player {
+    /** `from`: the ISEC player this is, when an admin picked one. */
+    createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null, from: { ref: string | null; team: string | null } = { ref: null, team: null }): Player {
       const p = { id: randomUUID(), name, stream: newStreamId(), created_at: Date.now() };
-      q('INSERT INTO players (id,name,stream,token_hash,created_at,token_enc) VALUES (?,?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at, tokenEnc);
-      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: null, team: null };
+      q('INSERT INTO players (id,name,stream,token_hash,created_at,token_enc,ref,team) VALUES (?,?,?,?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at, tokenEnc, from.ref, from.team);
+      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: from.ref, team: from.team };
     },
     listPlayers(): Player[] {
       return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at').all() as Row[]).map(toPlayer);
@@ -82,6 +85,7 @@ export function openDb(path: string) {
       const p = this.playerById(id);
       // free the stream id so a seat's stable stream can be given to the next player
       if (p) q('DELETE FROM checks WHERE player_id=?').run(id);
+      if (p) q('DELETE FROM photos WHERE player_id=?').run(id);
       if (p) q("UPDATE players SET revoked_at=?, stream=stream || '~' || substr(id,1,8), token_enc=NULL WHERE id=?").run(Date.now(), id);
       return p;
     },
@@ -157,6 +161,14 @@ export function openDb(path: string) {
         .run(s.n, s.match, s.status, s.endsAt, s.keep ? 1 : 0);
     },
     deleteStation(n: number) { q('DELETE FROM stations WHERE n=?').run(n); },
+    // An admin's own photos of players. A new one starts the checks again.
+    photoAt(player: string): number | undefined { return (photoAt.get(player) as Row | undefined)?.at; },
+    photo(player: string): Buffer | undefined { const r = q('SELECT sealed FROM photos WHERE player_id=?').get(player) as Row | undefined; return r && Buffer.from(r.sealed); },
+    savePhoto(player: string, sealed: Uint8Array, at = Date.now()) {
+      q('INSERT INTO photos (player_id,at,sealed) VALUES (?,?,?) ON CONFLICT(player_id) DO UPDATE SET at=max(excluded.at,at+1),sealed=excluded.sealed').run(player, at, sealed);
+      q('DELETE FROM checks WHERE player_id=?').run(player);
+    },
+    deletePhoto(player: string) { q('DELETE FROM photos WHERE player_id=?').run(player); q('DELETE FROM checks WHERE player_id=?').run(player); },
     // face checks
     check(player: string, device: string): Check | undefined { const r = oneCheck.get(player, device) as Row | undefined; return r && toCheck(r); },
     checkById(id: string): Check | undefined { const r = q('SELECT * FROM checks WHERE id=?').get(id) as Row | undefined; return r && toCheck(r); },

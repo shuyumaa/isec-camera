@@ -34,9 +34,9 @@ const face = (turn = 0): Look => ({ faces: 1, size: 150, turn });
 export const result = (match: number, over: Partial<Result> = {}): Result => ({ photo: face(), front: face(), side: face(0.8), match, same: 0.8, ...over });
 
 /** The whole server with a match on station 1, an admin signed in, and a scripted face engine. */
-export async function matchday(answers: (Result | Error)[] = [], busy = false) {
+export async function matchday(answers: (Result | Error)[] = [], busy = false, looks: (Partial<Look> | Error)[] = []) {
   const isec = fakeIsec(), asked: Uint8Array[][] = [];
-  const engine: Engine = { busy: () => busy, close() {}, async compare(...p) { asked.push(p); const a = answers.shift()!; if (a instanceof Error) throw a; return a; } };
+  const engine: Engine = { busy: () => busy, close() {}, async look() { const l = looks.shift(); if (l instanceof Error) throw l; return { ...face(), ...l }; }, async compare(...p) { asked.push(p); const a = answers.shift()!; if (a instanceof Error) throw a; return a; } };
   const m = await setup({ isecSecret: SECRET }, engine, isec.get);
   await m.ctx.isec.sync();
   const { cookie, csrf } = await login(m.app, m.secret);
@@ -53,5 +53,7 @@ export async function matchday(answers: (Result | Error)[] = [], busy = false) {
     if (side === 'right' && answers[0] && !(answers[0] instanceof Error)) answers[0].side.turn *= -1;
     return m.app.inject({ method: 'POST', url: '/api/player/check', headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id }, payload: body });
   };
-  return { ...m, isec, asked, admin, post, player, token, poll, check, cookie, csrf };
+  const upload = (id: string, body = Buffer.alloc(PHOTO_BYTES, 9), headers: object = { cookie, 'x-csrf': csrf }) =>
+    m.app.inject({ method: 'POST', url: `/api/players/${id}/photo`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...headers }, payload: body });
+  return { ...m, isec, asked, upload, admin, post, player, token, poll, check, cookie, csrf };
 }

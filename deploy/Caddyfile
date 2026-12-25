@@ -24,12 +24,12 @@
 		X-Frame-Options DENY
 		-Server
 	}
-	# A player check is two small uncompressed pictures. Everything else is short.
-	@check path /api/player/check
+	# A player check and an admin's photo are small uncompressed pictures. Everything else is short.
+	@check path /api/player/check /api/players/*/photo
 	request_body @check {
-		max_size 1MB
+		max_size 1300KB
 	}
-	@rest not path /api/player/check
+	@rest not path /api/player/check /api/players/*/photo
 	request_body @rest {
 		max_size 64KB
 	}
