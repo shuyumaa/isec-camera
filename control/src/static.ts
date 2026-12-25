@@ -17,7 +17,11 @@ export function registerStatic(app: FastifyInstance) {
   }
   app.get<{ Params: { f: string } }>('/static/:f', async (req, reply) => {
     const file = files.get(req.params.f);
-    if (!file) return reply.code(404).type('text/plain').send('Not found');
+    // Tally's pictures are for these pages. Opened by address or shown on another site, they aren't there. (Old browsers don't say.)
+    const { 'sec-fetch-dest': dest = 'image', 'sec-fetch-site': site = 'same-origin' } = req.headers;
+    const taken = req.params.f.startsWith('tally-') && req.params.f.endsWith('.webp') && (dest !== 'image' || site !== 'same-origin');
+    if (req.params.f.startsWith('tally-')) reply.header('Vary', 'Sec-Fetch-Dest, Sec-Fetch-Site');
+    if (!file || taken) return reply.code(404).type('text/plain').send('Not found');
     reply.header('Cache-Control', file.type.startsWith('font/') ? 'public, max-age=300, must-revalidate' : 'public, no-cache').header('ETag', file.etag);
     if (req.headers['if-none-match'] === file.etag) return reply.code(304).send();
     return reply.type(file.type).send(file.body);

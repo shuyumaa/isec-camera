@@ -39,7 +39,7 @@ Use the same word everywhere: **player**, **camera link** (the player's), **view
 - Red means Live, or a destructive action about to happen. Colour is never the only cue.
 - No eyebrow labels. Contrast is at least 4.5:1, with light and dark themes following the OS.
 - The ISEC logo is protected artwork and is not copied here. Pages use a text wordmark. Invite cards fetch the logo from ISEC when they are drawn.
-- Tally, a red panda with a gaming headset, helps players through setup and appears on invite cards. Not on admin pages, and never beside an error an admin has to act on.
+- Tally, a red panda with a gaming headset, helps players through setup and appears on invite cards. Also on the home page, which tells anyone without a link to use theirs. Not on admin pages, and never beside an error an admin has to act on.
 
 ## Evidence on Hand
 None. Show no fake player names or stats beyond empty states.

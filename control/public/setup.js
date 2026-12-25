@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-export function createSetup({ token, device, session, mobile, video, t, lang, openCamera, hasCamera, closeCamera, goLive }) {
+export function createSetup({ token, device, session, mobile, video, t, openCamera, hasCamera, closeCamera, goLive }) {
   const root = $('player'), panel = $('setup'), controls = document.querySelector('.p-controls'), stage = document.querySelector('.stage');
   // A finished setup is remembered for this seat and match, so a reload goes straight to the camera.
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
@@ -31,9 +31,9 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
   function view() {
     switch (step) {
       case 'welcome': {
-        const m = session.match, zh = lang() !== 'en';
-        const time = m && new Date(m.start).toLocaleString(zh ? 'zh-CN' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} ${zh ? '对' : 'vs'} ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
+        const m = session.match;
+        const time = m && new Date(m.start).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} vs ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
       }
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
       case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go('ready')))];

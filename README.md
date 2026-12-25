@@ -18,7 +18,7 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
-- **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes, in English or Chinese.
+- **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes.
 - **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
 - **PD access.** Each access covers one player, one station or everyone, can expire, and can be revoked.
 - **ISEC.** Every team and match on isec.net.cn shows up under **Matches**. Put one on a station and its seats fill themselves. A seat's view link stays the same when the player changes. See [`integration/isec/`](integration/isec/README.md).
@@ -50,13 +50,18 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 ## Deploy
 
 1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
-2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and 3478 (UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478, players outside the PD's own network usually can't connect.**
+2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and 3478 (UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478, players outside the PD's own network usually can't connect.** To test it from a computer elsewhere:
+
+   ```sh
+   nc -vz cam.isec.net.cn 3478      # TCP: "succeeded"
+   printf '\000\001\000\000\041\022\244\102ISECportTest' | nc -u -w 3 cam.isec.net.cn 3478 | wc -c      # UDP: more than 0
+   ```
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
 5. **Start.** Run `docker compose up -d --build`.
 6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**.
 7. **Updates.** Run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
-8. Open `https://cam.isec.net.cn` and sign in. Send a match from the ISEC admin, or add players by hand.
+8. Sign in at `https://cam.isec.net.cn/login`. The home page only tells players to use their link, and doesn't show where admins sign in. Send a match from the ISEC admin, or add players by hand.
 
 ### Updates
 
@@ -85,7 +90,7 @@ Coming from a version with HLS:
 
 **Seat the match.** Under **Matches**, choose a station and put the match on it. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, use **Update players**. The [connection guide](integration/isec/README.md) covers the ISEC side.
 
-**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link, in English or Chinese. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
+**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
@@ -93,7 +98,7 @@ Coming from a version with HLS:
 
 **Camera admin.** **Needs attention** lists players waiting for a check or refused, below 240p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
 
-**Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick 360p on a weak connection, and 720p only if the camera will be shown large and the upload is fast. The page is in English and Simplified Chinese.
+**Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick 360p on a weak connection, and 720p only if the camera will be shown large and the upload is fast.
 
 **PD.** On the board, open **PD access** and create one for a seat, a station or everyone. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. Then choose it under **View links for** and copy:
 

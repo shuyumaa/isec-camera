@@ -107,16 +107,12 @@ describe('player-core', () => {
 });
 
 // @ts-ignore browser module (plain JS)
-import { STRINGS, pickLang } from '../public/player-i18n.js';
-describe('player-i18n', () => {
-  it('every English string has a Simplified Chinese counterpart', () => {
-    expect(Object.keys(STRINGS['zh-CN']).sort()).toEqual(Object.keys(STRINGS.en).sort());
-  });
-  it('picks Chinese for zh browsers unless the player chose otherwise', () => {
-    expect(pickLang(null, ['zh-CN', 'en'])).toBe('zh-CN');
-    expect(pickLang(null, ['zh-TW'])).toBe('zh-CN');
-    expect(pickLang(null, ['en-US'])).toBe('en');
-    expect(pickLang('en', ['zh-CN'])).toBe('en');
-    expect(pickLang('xx', ['en'])).toBe('en');
+import { STRINGS } from '../public/player-i18n.js';
+import { playerPage } from '../src/views/pages.js';
+describe('player page words', () => {
+  it('has words for everything on the page', () => {
+    const keys = [...playerPage().v.matchAll(/data-t="([^"]+)"/g)].map(m => m[1]!);
+    expect(keys.length).toBeGreaterThan(10);
+    expect(keys.filter(k => !(k in STRINGS))).toEqual([]);
   });
 });

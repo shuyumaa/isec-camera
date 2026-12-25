@@ -2,12 +2,7 @@
 // link never leaves it.
 export const W = 1080, H = 1440;
 const FONT = 'Figtree, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
-const TEXT = {
-  en: { scan: ['Scan to set up', 'your camera'], own: 'Only for you', vs: 'vs',
-    time: d => `${d.toLocaleString('en-GB', { timeZone: 'Asia/Shanghai', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} Beijing time` },
-  zh: { scan: ['扫码设置', '你的摄像头'], own: '仅限本人使用', vs: '对',
-    time: d => `北京时间 ${d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` },
-};
+const when = d => `${d.toLocaleString('en-GB', { timeZone: 'Asia/Shanghai', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} Beijing time`;
 
 const load = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 
@@ -22,8 +17,8 @@ function fit(g, text, weight, size, width, min = size * .5) {
 }
 
 /** `p`: { name, team }. `m`: the match, or null. */
-export async function drawCard({ p, m, link, qr, lang }) {
-  const t = TEXT[lang], canvas = document.createElement('canvas'), g = canvas.getContext('2d');
+export async function drawCard({ p, m, link, qr }) {
+  const canvas = document.createElement('canvas'), g = canvas.getContext('2d');
   canvas.width = W; canvas.height = H;
   const [logo, tally, code] = await Promise.all([load('/api/isec-logo'), load('/static/tally-card.webp'),
     load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qr)), ...['500', '600'].map(w => document.fonts.load(`${w} 40px Figtree`))]);
@@ -39,21 +34,21 @@ export async function drawCard({ p, m, link, qr, lang }) {
   let y = 190 + size * .78;
   g.fillText(name, left - size * .04, y);
   y += 40 + size * .16;
-  const line = m ? `${m.a.name} ${t.vs} ${m.b.name}` : p.team;
+  const line = m ? `${m.a.name} vs ${m.b.name}` : p.team;
   if (line) { g.fillText(fit(g, line, 600, 40, wide, 28), left, y += 22); y += 52; }
-  if (m) g.fillText(fit(g, t.time(new Date(m.start)), 500, 34, wide, 26), left, y);
+  if (m) g.fillText(fit(g, when(new Date(m.start)), 500, 34, wide, 26), left, y);
 
   // Centred in the right half, standing on the foot, clear of the code.
   if (tally) g.drawImage(tally, W * .75 - 387, foot - 648, 680, 680);
 
   const tile = 432, ty = foot - tile - 56;
   g.fillStyle = '#fff';
-  t.scan.forEach((x, i) => g.fillText(fit(g, x, 600, 46, 400, 30), left, ty - 90 + i * 56));
+  ['Scan to set up', 'your camera'].forEach((x, i) => g.fillText(fit(g, x, 600, 46, 400, 30), left, ty - 90 + i * 56));
   g.beginPath(); g.roundRect(left, ty, tile, tile, 24); g.fill();
   if (code) g.drawImage(code, left + 16, ty + 16, tile - 32, tile - 32);
 
   g.fillStyle = '#001d6c'; g.fillRect(0, foot, W, H - foot);
-  g.fillStyle = '#fff'; g.fillText(fit(g, t.own, 600, 30, wide), left, foot + 62);
+  g.fillStyle = '#fff'; g.fillText(fit(g, 'Only for you', 600, 30, wide), left, foot + 62);
   g.fillText(fit(g, link, 500, 26, wide, 18), left, foot + 108);
   return canvas;
 }

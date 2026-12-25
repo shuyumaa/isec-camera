@@ -8,8 +8,6 @@ import { crc32, fileName, zip } from '../public/card.js';
 // @ts-ignore
 import { calibrate, isBright, summary } from '../public/latency-core.js';
 // @ts-ignore
-import { STRINGS } from '../public/player-i18n.js';
-// @ts-ignore
 import { feedStatus } from '../public/board-core.js';
 
 it('zips cards so that other tools can open them', async () => {
@@ -35,7 +33,6 @@ describe('latency test', () => {
   it('reports the middle and the slow end', () => { expect(summary([10, 20, 30, 40, 500])).toEqual({ median: 30, p95: 500 }); expect(summary([])).toBeNull(); });
 });
 
-it('has every string in both languages', () => { expect(Object.keys(STRINGS['zh-CN']).sort()).toEqual(Object.keys(STRINGS.en).sort()); });
 it('shows on the board who waits for an admin', () => {
   expect(feedStatus(null, 0, 'review')).toMatchObject({ label: 'Needs a check', attention: true });
   expect(feedStatus(null, 0, 'needed')).toMatchObject({ label: 'Offline', attention: false });
