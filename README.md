@@ -147,10 +147,10 @@ Choose how in **Settings**:
 - A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device. **Check again**, in the player's Camera link window, takes a pass back.
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
 - A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Ask the player before you add one.
-- Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
+- Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
 - One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
 - **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.
-- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Send a picture to an admin instead** is always offered. That takes one picture, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
 ### Clips on Google Drive
 

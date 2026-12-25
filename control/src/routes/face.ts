@@ -23,7 +23,6 @@ export function faceRoutes(ctx: Ctx) {
       return { p, device: hashToken(b.device) };
     };
     app.post('/api/player/check/begin', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.begin(w.p, w.device) : reply; });
-    app.post('/api/player/check/ask', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.ask(w.p, w.device) : reply; });
 
     await app.register(async pictures => {
       pictures.removeAllContentTypeParsers();

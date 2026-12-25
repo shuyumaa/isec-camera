@@ -210,14 +210,15 @@ function showLive() {
 }
 
 /** Keeps the screen on, undimmed, for as long as the camera is. A phone whose screen goes off stops sending. */
+const needed = () => stream || setup?.waiting();
 async function keepAwake() {
-  if (!stream) { wake?.release().catch(() => {}); wake = null; return; }
+  if (!needed()) { wake?.release().catch(() => {}); wake = null; return; }
   if (wake || document.hidden) return;
   try {
     const lock = wake = await navigator.wakeLock.request('screen');
     lock.addEventListener('release', () => { if (wake === lock) wake = null; });
     if (msgKey === 'awake') say('');
-    if (!stream) keepAwake();
+    if (!needed()) keepAwake();
   } catch { if (live && mobile && !msgKey) say('awake', 'warn'); }
 }
 
