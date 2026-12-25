@@ -19,13 +19,38 @@ describe('public routes', () => {
     expect(en.headers['cache-control']).toBe('no-store');
     expect(en.body).toContain('Scan your QR code or open your camera link');
     expect(en.body).toContain('/static/tally-wave.webp');
-    expect(en.body).not.toMatch(/csrf|admin\.js|<form|<a |login/);
+    expect(en.body).not.toMatch(/csrf|admin\.js|<form|login/);
   });
-  it('carries the ISEC copyright on every page but the live view, which goes on air', async () => {
-    const { app, secret } = await setup(), { cookie } = await login(app, secret), line = `© ${new Date().getFullYear()} ISEC`;
-    for (const url of ['/', '/login', '/p/', '/join/']) expect((await app.inject({ url })).body, url).toContain(line);
-    for (const url of ['/', '/matches', '/settings', '/latency']) expect((await app.inject({ url, headers: { cookie } })).body, url).toContain(line);
+  it('ends every page with the logo, the copyright and a way to ISEC, but not the live view, which goes on air', async () => {
+    const { app, secret } = await setup(), { cookie } = await login(app, secret);
+    const line = `© ${new Date().getFullYear()} International School Esports Committee. All rights reserved.`, link = '<a href="https://isec.net.cn/">ISEC home page</a>';
+    const pages = [...['/', '/login', '/join/', '/p/'].map(url => ({ url, headers: {} })), ...['/', '/matches', '/settings', '/latency'].map(url => ({ url, headers: { cookie } }))];
+    for (const page of pages) {
+      const { body } = await app.inject(page);
+      expect(body, page.url).toContain(line);
+      expect(body, page.url).toContain('aria-label="ISEC"');
+      expect(body.includes(link), page.url).toBe(page.url !== '/p/');   // nobody should leave a live camera by accident
+    }
     expect((await app.inject({ url: '/grid/' })).body).not.toContain('©');
+  });
+  it('blocks copying on every page', async () => {
+    const { app } = await setup();
+    for (const url of ['/', '/login', '/p/', '/join/', '/grid/']) expect((await app.inject({ url })).body, url).toContain('/static/protect.js');
+  });
+  it('tells every crawler to stay away', async () => {
+    const { app } = await setup();
+    const r = await app.inject({ url: '/robots.txt' });
+    expect(r.headers['content-type']).toMatch(/text\/plain/);
+    expect(r.body).toBe('User-agent: *\nDisallow: /\n');
+    expect((await app.inject({ url: '/' })).headers['x-robots-tag']).toMatch(/noindex.*noai/);
+  });
+  it('stops one address from flooding pages and files, but never the cameras behind it', async () => {
+    const { app, db } = await setup(), t = newToken(); db.createPlayer('a', t.hash);
+    const get = (remoteAddress: string) => app.inject({ url: '/robots.txt', remoteAddress }).then(r => r.statusCode);
+    for (let i = 0; i < 3000; i++) await get('10.1.1.1');
+    expect(await get('10.1.1.1')).toBe(429);
+    expect(await get('10.1.1.2')).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/api/player/session', remoteAddress: '10.1.1.1', headers: { origin: ORIGIN }, payload: { token: t.token } })).statusCode).toBe(200);
   });
   it('gives Tally to its own pages only, not to the address bar or other sites', async () => {
     const { app } = await setup();
@@ -34,6 +59,8 @@ describe('public routes', () => {
     expect(await get('tally-wave.webp')).toBe(200);   // an old browser that doesn't say
     expect(await get('tally-wave.webp', 'document', 'none')).toBe(404);
     expect(await get('tally-wave.webp', 'image', 'cross-site')).toBe(404);
+    expect(await get('isec-logo.svg', 'image', 'same-origin')).toBe(200);
+    expect(await get('isec-logo.svg', 'document', 'none')).toBe(404);
     expect(await get('tally-icon.png', 'image', 'none')).toBe(200);   // the browser fetches the tab's icon itself
   });
   it('shows Tally in the tab of every page', async () => {

@@ -139,4 +139,13 @@ describe('PD access token retrieval', () => {
     expect(got.headers['cache-control']).toBe('no-store');
     expect((await app.inject({ url: `/api/viewers/${made.viewer.id}/token` })).statusCode).toBe(401);
   });
+  it('signs in whichever way the username is capitalised, and shows it with a capital', async () => {
+    const { app, secret, db } = await setup();
+    const r = await app.inject({ method: 'POST', url: '/login', headers: FORM, payload: form({ username: 'Sean', password: 'correct horse battery', totp: totpAt(secret, Date.now()) }) });
+    expect(r.statusCode).toBe(303);
+    const page = await app.inject({ url: '/', headers: { cookie: String(r.headers['set-cookie']).split(';')[0]! } });
+    expect(page.body).toContain('<span>Sean</span>');
+    db.createAdmin('SEAN', 'x', 'y');   // two that differ only in case, from before: each still gets their own
+    expect([db.adminByUsername('sean')!.username, db.adminByUsername('SEAN')!.username]).toEqual(['sean', 'SEAN']);
+  });
 });

@@ -1,5 +1,5 @@
 import { $, api, dialogs, every, h, press, put, toast, versus, when } from './ui.js';
-// ISEC's matches and teams, and which match is on which station.
+// ISEC's matches, and which one is on which station.
 let data = null, filter = 'open', previous = '';
 const LABEL = { live: 'Live', upcoming: 'Upcoming', completed: 'Finished' };
 dialogs();
@@ -20,7 +20,7 @@ function row(m) {
     if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = 'Links stop working. Clear?'; setTimeout(() => { delete clear.dataset.armed; clear.textContent = 'Clear'; }, 5000); return; }
     try { await post({ action: 'clear' }); await refresh(); toast('Station cleared'); } catch (e) { toast(e.message); }
   };
-  const missing = m.status === 'completed' ? [] : [['No ISEC photo', m.noPhoto], ['Photo to confirm on ISEC', m.unconfirmed]].filter(([, who]) => who.length).map(([what, who]) => h('small', {}, `${what}: ${who.join(', ')}`));
+  const missing = m.status === 'completed' ? [] : [['without a photo', m.noPhoto], ['with a photo to confirm on ISEC', m.unconfirmed]].filter(([, who]) => who.length).map(([what, who]) => h('small', { title: who.join(', ') }, `${who.length} ${what}`));
   const tbd = m.ready ? '' : 'Needs players on ISEC';
   return h('tr', {},
     h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), ...missing),
@@ -31,7 +31,6 @@ function row(m) {
 
 function render() {
   const { sync } = data, q = $('search').value.trim().toLowerCase();
-  put($('synced'), !sync.configured ? '' : sync.at ? `${data.teams.length} teams, ${data.total} matches` : 'Waiting for ISEC…');
   const problem = !sync.configured ? 'ISEC isn’t connected. Set ISEC_SECRET in .env on the server.' : sync.error;
   $('stale').hidden = !problem; put($('stale'), problem ?? '');
   const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.a.name, m.b.name, m.a.tag, m.b.tag, m.event].some(x => x.toLowerCase().includes(q)));
@@ -39,13 +38,6 @@ function render() {
   if (key !== previous && !$('rows').contains(document.activeElement?.closest('select'))) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
   $('matches').hidden = !shown.length; $('empty').hidden = !!shown.length;
   put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No matches finished this week');
-  put($('empty-help'), q || filter !== 'open' ? '' : 'Add them on the ISEC site.');
-  $('teams').hidden = !data.teams.length;
-  if (render.teams !== JSON.stringify(data.teams)) {
-    render.teams = JSON.stringify(data.teams);
-    $('team-list').replaceChildren(...data.teams.map(t => h('details', {}, h('summary', {}, t.name, t.school ? h('span', { class: 'muted' }, ` ${t.school}`) : null),
-      h('ul', {}, ...t.players.map(p => h('li', {}, h('span', {}, p.nickname), h('span', { class: 'muted' }, [p.benched && 'Benched', !p.photo && 'No photo'].filter(Boolean).join(', '))))))));
-  }
 }
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; for (const x of document.querySelectorAll('[data-filter]')) x.setAttribute('aria-pressed', String(x === b)); if (data) render(); };
 $('search').oninput = () => data && render();

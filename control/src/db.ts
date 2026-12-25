@@ -67,7 +67,7 @@ export function openDb(path: string) {
       return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: from.ref, team: from.team };
     },
     listPlayers(): Player[] {
-      return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at').all() as Row[]).map(toPlayer);
+      return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at, rowid').all() as Row[]).map(toPlayer);
     },
     playerById(id: string): Player | undefined {
       const r = q('SELECT * FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
@@ -193,7 +193,7 @@ export function openDb(path: string) {
       return true;
     },
     createInvite(i: { tokenHash: string; username: string; totpEnc: string; invitedBy: string; expiresAt: number }) {
-      q('DELETE FROM invites WHERE expires_at<=? OR username=?').run(Date.now(), i.username);
+      q('DELETE FROM invites WHERE expires_at<=? OR username=? COLLATE NOCASE').run(Date.now(), i.username);
       q('INSERT INTO invites (token_hash,username,totp_enc,invited_by,expires_at) VALUES (?,?,?,?,?)').run(i.tokenHash, i.username, i.totpEnc, i.invitedBy, i.expiresAt);
     },
     invite(tokenHash: string): { username: string; totpEnc: string } | undefined {
@@ -217,7 +217,8 @@ export function openDb(path: string) {
       return { id, username, pwHash, totpSecret };
     },
     adminByUsername(username: string): Admin | undefined {
-      const r = q('SELECT * FROM admins WHERE username=?').get(username) as Row | undefined;
+      // Any capitals will do. Of two that differ only in those, each is still found by its own.
+      const r = q('SELECT * FROM admins WHERE username=? COLLATE NOCASE ORDER BY username=? DESC LIMIT 1').get(username, username) as Row | undefined;
       return r && { id: r.id, username: r.username, pwHash: r.pw_hash, totpSecret: r.totp_secret };
     },
     adminById(id: string): Admin | undefined {

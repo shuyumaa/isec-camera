@@ -9,6 +9,7 @@ const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Num
 
 export function registerPublic(app: FastifyInstance, ctx: Ctx) {
   registerStatic(app);
+  app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('User-agent: *\nDisallow: /\n'));
   app.get('/p/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(playerPage().v));
   app.get('/p', async (_req, reply) => reply.code(301).header('Location', '/p/').send());
 

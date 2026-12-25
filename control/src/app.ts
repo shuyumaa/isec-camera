@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
 import type { Db } from './db.js';
-import { createLimiter, createSplitLimiter, createGate } from './ratelimit.js';
+import { createLimiter, createSplitLimiter, createGate, ipKey } from './ratelimit.js';
 import type { TotpStore } from './auth.js';
 import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
@@ -42,6 +42,8 @@ export interface Ctx {
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
 
 const makeLimits = () => ({
+  // Pages and files. The API has its own limits below, so that a flood can't cut off cameras that share its address.
+  page: createLimiter(3000, 60_000),
   login: createLimiter(5, 60_000), loginDevice: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
   player: createSplitLimiter(30, 60_000), stats: createSplitLimiter(30, 60_000),
   poll: createSplitLimiter(240, 60_000), answer: createSplitLimiter(240, 60_000),
@@ -86,6 +88,8 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');
     reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=(), geolocation=(), display-capture=()`);
+    reply.header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
+    if (!req.url.startsWith('/api/') && !ctx.limit.page.hit(ipKey(req.ip))) return reply.code(429).header('Retry-After', '60').type('text/plain').send('Too many requests. Wait a minute.');
     // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.
     if (req.method !== 'GET' && req.method !== 'HEAD' && !req.url.startsWith('/api/isec/')) {
       // Cross-site request defence: Origin must match exactly.
