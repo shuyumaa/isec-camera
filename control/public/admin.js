@@ -256,6 +256,7 @@ function renderChecks() {
 const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoAt}`;
 function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
+  $('recheck').hidden = p.check !== 'passed';
   const off = state.face === 'off', src = off ? null : photoOf(p);
   put($('photo-text'), off ? 'Player check is off in Settings.' : { own: 'Photo added by an admin', isec: 'ISEC photo', team: 'Photo uploaded by the team. An admin decides.' }[p.photo] ?? (p.ref ? 'No ISEC photo. An admin decides.' : 'No check without a photo.'));
   $('photo-img').hidden = !src;
@@ -289,7 +290,8 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   if (id === selectedId) linkDialog.close();
   await refresh(); toast('Player removed');
 });
-press($('allow'), async () => { const p = state.players.find(p => p.id === selectedId); await api('POST', `/api/players/${p.id}/allow`); await refresh(); $('allow').hidden = true; toast('Check skipped'); });
+confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
+press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They have to be checked again'); });
 // Anyone on ISEC can be picked by name. Any other name works too.
 let roster = new Map();
 const addForm = $('add-player'), picked = () => roster.get(addForm.elements.name.value.trim());

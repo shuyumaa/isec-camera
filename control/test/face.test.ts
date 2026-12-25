@@ -88,6 +88,16 @@ describe('checking that it’s the player', () => {
     expect((await m.poll(token, d)).statusCode).toBe(200);
     expect((await m.poll(token, device(), { tab: 't2' })).statusCode).toBe(403);
   });
+  it('an admin can take a pass back, which stops the camera until the next one', async () => {
+    const m = await matchday(), token = await m.token('M1-A1'), d = device(), p = m.player('M1-A1');
+    await m.admin('POST', `/api/players/${p.id}/allow`);
+    expect((await m.poll(token, d)).statusCode).toBe(200);
+    expect((await m.post(`/api/players/${p.id}/recheck`, {})).statusCode).toBe(401);
+    expect((await m.admin('POST', `/api/players/${p.id}/recheck`)).statusCode).toBe(200);
+    expect(m.ctx.direct.online(p.stream)).toBeFalsy();
+    expect((await m.poll(token, d)).statusCode).toBe(403);
+    expect(await status(m, token, d)).toMatchObject({ state: 'needed', left: 3 });
+  });
   it('uses each request to turn once, and takes only two whole pictures', async () => {
     const m = await matchday([result(.1), result(.9)]), token = await m.token('M1-A1'), d = device();
     expect((await m.check(token, d, Buffer.alloc(10))).statusCode).toBe(409);

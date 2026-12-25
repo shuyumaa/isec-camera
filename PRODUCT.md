@@ -14,14 +14,14 @@ web
 Get every player's camera into the broadcast with no app install and without hurting their game (480p by default, up to 4K by choice). Success is that every player is live at a usable resolution before the match, and that nobody outside the production can watch or go live as a player.
 
 ## Positioning
-Video goes straight from the player's browser to the PD's, encrypted between the two. ISEC's own server introduces them and never receives video.
+Video goes straight from the player's browser to the PD's, encrypted between the two. ISEC's own server introduces them. Where two networks don't allow that, it passes the encrypted packets on and can't read them.
 
 ## Operating Context
 Match-day production: OBS/vMix on the PD machine, players spread across homes or venues on varied networks, Discord for comms. The admin page sits open on a second screen during the show.
 
 ## Capabilities and Constraints
 - Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 65 KiB of HTML, CSS and JS per page, about 20 KiB compressed (fonts and pictures excluded).
-- Direct delivery only. No relay, no server video, no choice of delivery.
+- End-to-end encrypted only. Direct whenever possible, relayed when not. The server never decodes or stores video, and nobody has to choose.
 - Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it.
 - Player check, against the ISEC photo or one an admin added: automatic then an admin, admin only, or off. Asking an admin is always possible.
 - Matches: teams and matches synced from ISEC, put on a station, stopped one minute after they finish.

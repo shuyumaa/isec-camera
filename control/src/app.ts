@@ -21,7 +21,8 @@ export interface Config {
   publicOrigin: string;      // e.g. https://cam.isec.net.cn
   dataKey: string;           // encrypts camera links and PD tokens at rest
   secureCookies: boolean;
-  stun: string[];             // ICE servers advertised to browsers
+  stun: string[];             // tells browsers their public address
+  turn: string[];             // relays between two that can't connect directly
   isecSecret?: string;       // HMAC key shared with isec.net.cn, in both directions
   isecOrigin: string;        // where teams, matches and photos are read from
   opsDir: string;            // folders shared with deploy/updater.sh

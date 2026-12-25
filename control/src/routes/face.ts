@@ -70,6 +70,12 @@ export function faceRoutes(ctx: Ctx) {
       const bmp = UUID.test(req.params.id) ? ctx.faces.picture(req.params.id) : undefined;
       return bmp ? reply.type('image/bmp').send(bmp) : reply.code(404).send();
     });
+    app.post<{ Params: { id: string } }>('/api/players/:id/recheck', { preHandler: api }, async (req, reply) => {
+      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
+      if (!p) return reply.code(404).send({ error: 'not found' });
+      ctx.faces.recheck(p);
+      return { ok: true };
+    });
     app.post<{ Params: { id: string } }>('/api/players/:id/allow', { preHandler: api }, async (req, reply) => {
       const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
       if (!p) return reply.code(404).send({ error: 'not found' });

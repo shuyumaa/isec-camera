@@ -9,7 +9,7 @@ export const sdp = (extra = '') => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=
 
 export function testConfig(over: Partial<Config> = {}): Config {
   return {
-    publicOrigin: ORIGIN, dataKey: 'd'.repeat(40), secureCookies: true, stun: ['stun:cam.example.test:3478'],
+    publicOrigin: ORIGIN, dataKey: 'd'.repeat(40), secureCookies: true, stun: ['stun:cam.example.test:3478'], turn: ['turn:cam.example.test:3478?transport=udp', 'turn:cam.example.test:3478?transport=tcp'],
     isecOrigin: 'https://isec.example.test', opsDir: '/nonexistent', ...over,
   };
 }

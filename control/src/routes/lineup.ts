@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
+import { iceServers } from '../turn.js';
 import { html } from '../html.js';
 import { endsIn, stationOf } from '../stations.js';
 
@@ -13,9 +14,9 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/grid', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    const scope = isToken(token) ? ctx.db.viewerScope(hashToken(token)) : undefined;
-    if (scope === undefined) return reply.code(403).send();
-    return reply.send({ stun: ctx.cfg.stun, feeds: ctx.db.lineup(scope).map(p => (
+    const hash = isToken(token) ? hashToken(token) : undefined, scope = hash && ctx.db.viewerScope(hash);
+    if (!hash || scope === undefined) return reply.code(403).send();
+    return reply.send({ ice: iceServers(ctx.cfg, hash), feeds: ctx.db.lineup(scope).map(p => (
       { stream: p.stream, name: p.name, live: ctx.direct.online(p.stream)?.player === p.id, version: version(p), endsIn: endsIn(stationOf(ctx, p)) })) });
   });
 

@@ -34,7 +34,7 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
     if (!ctx.limit.player.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '10').send({ error: 'slow down' });
     if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
     const station = stationOf(ctx, p), profile = p.ref ? ctx.isec.player(p.ref) : undefined;
-    return reply.send({ name: p.name.replace(/^M\d-[AB]\d /, ''), seat: p.seat, team: p.team, stun: ctx.cfg.stun,
+    return reply.send({ name: p.name.replace(/^M\d-[AB]\d /, ''), seat: p.seat, team: p.team,
       match: matchInfo(ctx, station && ctx.isec.match(station.match)), endsIn: endsIn(station),
       check: isToken(device) ? { ...ctx.faces.status(p, hashToken(device)), mode: ctx.faces.mode(), under14: profile?.under14 ?? null } : null });
   });

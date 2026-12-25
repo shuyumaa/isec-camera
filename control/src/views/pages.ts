@@ -146,7 +146,7 @@ export function dashboardPage(o: Signed): Safe {
 <div id="secret"></div>
 <div class="photo"><img id="photo-img" alt="Photo used for the player check" hidden><div><p id="photo-text"></p><p class="muted" id="photo-live" hidden>A new photo stops this camera until they pass.</p>
 <div class="row"><button class="btn secondary" id="photo-pick">Add photo</button><button class="btn ghost" id="photo-remove" hidden>Remove photo</button></div></div><input type="file" id="photo-file" accept="image/*" hidden></div>
-<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>

@@ -3,6 +3,7 @@ import type { Ctx } from '../app.js';
 import { DirectError } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
 import { isVideoSdp } from '../sdp.js';
+import { iceServers } from '../turn.js';
 import { endsIn, hasEnded, stationOf } from '../stations.js';
 
 const ID = /^[\w-]{1,64}$/;
@@ -68,7 +69,7 @@ export function directRoutes(ctx: Ctx) {
       if (over()) return ended();
       if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live on another device.' });
-      return reply.send({ ...state, endsIn: endsIn(stationOf(ctx, p)) });
+      return reply.send({ ...state, ice: iceServers(ctx.cfg, p.id), endsIn: endsIn(stationOf(ctx, p)) });
     });
 
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {

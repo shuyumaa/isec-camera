@@ -41,14 +41,14 @@ function tile(stream) {
   const name = el('span'), message = el('p');
   const texts = single ? [message] : [el('figcaption', name), message];
   const root = el('figure', ...texts);
-  let stun, over = false;
+  let ice, over = false;
   const feed = createFeed({
     open({ signal, onFail }) {
       const video = el('video');
       video.muted = video.playsInline = video.autoplay = true;
       root.insertBefore(video, texts[0]);
       signal.addEventListener('abort', () => video.remove());
-      return watch({ url: `/api/direct/${stream}`, token: link.token, stun, video, signal, onFail }).then(() => firstFrame(video));
+      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail }).then(() => firstFrame(video));
     },
     onState(state, error) {
       message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error) : 'Connecting…';
@@ -57,11 +57,11 @@ function tile(stream) {
   });
   return {
     root, stop: feed.stop, playing: feed.playing,
-    update(player, servers) { name.textContent = player.name; stun = servers; over = player.endsIn === 0; feed.update(player); if (over && !feed.playing()) message.textContent = 'Match over'; },
+    update(player, servers) { name.textContent = player.name; ice = servers; over = player.endsIn === 0; feed.update(player); if (over && !feed.playing()) message.textContent = 'Match over'; },
   };
 }
 
-function show(feeds, stun, text) {
+function show(feeds, ice, text) {
   notice.textContent = text;
   const keep = new Set(feeds.map(f => f.stream));
   for (const [id, t] of tiles) if (!keep.has(id)) { t.stop(); t.root.remove(); tiles.delete(id); }
@@ -69,7 +69,7 @@ function show(feeds, stun, text) {
     if (!tiles.has(f.stream)) tiles.set(f.stream, tile(f.stream));
     const t = tiles.get(f.stream);
     if (grid.children[index] !== t.root) grid.insertBefore(t.root, grid.children[index] ?? null);
-    t.update(f, stun);
+    t.update(f, ice);
   });
   fit();
 }
@@ -91,11 +91,11 @@ async function refresh() {
       return clear(blocked = 'This access has ended. Ask the ISEC admin for a new link.');
     }
     if (!response.ok) throw new Error();
-    const { feeds, stun } = await response.json();
+    const { feeds, ice } = await response.json();
     if (current !== generation) return;
     const shown = single ? feeds.filter(f => f.stream === link.stream) : feeds;
     heard = performance.now();
-    show(shown, stun, shown.length ? '' : single ? 'This link doesn’t cover this camera.' : 'Waiting for the lineup…');
+    show(shown, ice, shown.length ? '' : single ? 'This link doesn’t cover this camera.' : 'Waiting for the lineup…');
   } catch {
     if (current !== generation) return;
     const text = 'Can’t reach the server. Retrying…';

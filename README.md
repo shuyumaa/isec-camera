@@ -2,7 +2,7 @@
 
 Player cameras for ISEC broadcasts, in the browser. A player opens a personal link or scans a QR code, picks a camera and goes live. Nothing is installed.
 
-The picture goes **straight from the player's browser to the PD's browser**, encrypted between the two. The server never receives video. It signs people in, hands out links and introduces the two browsers to each other.
+The picture goes **straight from the player's browser to the PD's browser**, encrypted between the two. When their networks don't allow that, the server passes the encrypted packets on without being able to read them. It signs people in, hands out links and introduces the two browsers to each other.
 
 ```
 player browser ═════════ video, DTLS-SRTP ═════════► PD browser or OBS
@@ -10,14 +10,15 @@ player browser ═════════ video, DTLS-SRTP ══════�
        └── HTTPS: "who wants to watch?" ──┐   ┌── HTTPS: "let me watch" + PD access token
                                           ▼   ▼
                               Caddy :443 ► control
-                              STUN :3478/udp (tells each side its public address)
+                              coturn :3478 (tells each side its public address,
+                                    relays when there is no direct path)
 
 isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lineups
 ```
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 720p (2.5 Mbps), 1080p (6 Mbps) or 4K (20 Mbps). When the connection is slow, the picture gets softer before it gets smaller.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
-- **Guided setup.** The first time, Tally the red panda walks the player through it: allow the camera, place it, a check that it's really them, ready. About two minutes, in English or Chinese.
+- **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes, in English or Chinese.
 - **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
 - **PD access.** Each access covers one player, one station or everyone, can expire, and can be revoked.
 - **ISEC.** Every team and match on isec.net.cn shows up under **Matches**. Put one on a station and its seats fill themselves. A seat's view link stays the same when the player changes. See [`integration/isec/`](integration/isec/README.md).
@@ -26,7 +27,7 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 
 Read this before relying on it for a show.
 
-- **Some players may not connect.** The two networks have to accept a direct connection, and some don't: strict company or campus networks, some mobile carriers, and any network that blocks UDP. Such a player has no picture, and there is no backup path. Both sides are told. A phone hotspot or another network is the usual way out. [One large measurement](https://arxiv.org/abs/2604.12484) of a different peer-to-peer system saw direct connections succeed about 70% of the time between networks that both sit behind NAT. **Rehearse with every player on the network they will use.**
+- **Some pairs need the relay.** Many mobile carriers, campuses and companies don't allow a direct connection. Those pictures go through the server on port 3478, over UDP, or over TCP where UDP is blocked. Browsers choose the direct path whenever there is one. A relayed picture is a little later, and each one uses its bitrate twice on the server, once in and once out: ten relayed 480p views need about 12 Mbps each way. **Rehearse with every player on the network they will use.**
 - **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 6 Mbps at 1080p. Two views use twice that. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
@@ -42,13 +43,13 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 |---|---|
 | CPU | 1 core or more. `CONTROL_CPUS` in `.env` (default 1) must not exceed the core count |
 | RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and up to five at a time. A face check needs about 270 MB while it runs, one at a time |
-| Network | Any. Only pages and short messages pass through |
+| Network | 30 Mbps or more, in case ten players need the relay at 480p with two views each. Direct pictures use none of it |
 | Other | Public IPv4 address, Ubuntu 22.04 or 24.04, Docker CE 27 or newer |
 
 ## Deploy
 
 1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
-2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and UDP 3478. If the hosting provider has a firewall too, open the same ports there. **Without UDP 3478, players outside the PD's own network usually can't connect.**
+2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and 3478 (UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478, players outside the PD's own network usually can't connect.**
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
 5. **Start.** Run `docker compose up -d --build`.
@@ -126,7 +127,7 @@ Choose how in **Settings**:
 | **An admin decides** | You compare the picture with the photo. No face recognition runs |
 | **Off** | Anyone with the camera link can go live |
 
-- A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device.
+- A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device. **Check again**, in the player's Camera link window, takes a pass back.
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
 - A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
@@ -136,7 +137,7 @@ Choose how in **Settings**:
 
 ### Clips on Google Drive
 
-The server never receives video, so clips are recorded on the PD's computer. See [Clips on Google Drive](docs/clips-google-drive.md).
+The server can't read any video, so clips are recorded on the PD's computer. See [Clips on Google Drive](docs/clips-google-drive.md).
 
 ### Phones
 
@@ -147,7 +148,7 @@ The server never receives video, so clips are recorded on the PD's computer. See
 ## Security
 
 - Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream are refused.
-- Only ports 80, 443 and UDP 3478 are published. Docker's published ports bypass UFW, so nothing else is.
+- Only ports 80, 443 and 3478 are published. Docker's published ports bypass UFW, so nothing else is.
 - Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
 - Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
 - Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page. A PD's page that can't reach the server drops all pictures after a minute, because it can no longer check who is allowed.
@@ -155,8 +156,8 @@ The server never receives video, so clips are recorded on the PD's computer. See
 - Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check. A browser that has signed in before has its own attempt limit for 90 days, so strangers' failed attempts can't lock it out. A new browser shares the limit of its network: if it says there were too many attempts, wait a minute or use another network.
 - Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
 - The ISEC API, in both directions, uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
-- Containers are read-only and drop all capabilities, except that Caddy may bind ports 80 and 443. Control and STUN run without root.
-- STUN runs alone with no secrets. It answers a 20-byte request with 32 bytes (44 for IPv6), so it is of little use for amplifying an attack.
+- Containers are read-only and drop all capabilities, except that Caddy and coturn may bind low ports. Control and coturn run without root.
+- The relay (coturn) sends only between its own relay addresses, so it can't be used to reach this server's other services or anyone else. It needs a login that lasts at most 13 hours, given only to players who may go live and to PD access. Its key is its own, made from `DATA_KEY`, which it never sees. It keeps no logs.
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
 - Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
 - There are no access logs.
@@ -166,7 +167,7 @@ The server never receives video, so clips are recorded on the PD's computer. See
 
 **Latency, on the real thing.** Go live on a player's device and point its camera at the PD's screen. On that screen open **Settings, Latency test**, choose the player and start. The page flashes a box 20 times and measures how long each flash takes to come back through the camera, the player's network, the PD's network and the screen. It needs PD access that covers the player. Do it on the networks you will use.
 
-**Pressure.** `e2e/run.sh load 72 30` starts a throwaway copy of the stack on your own machine and drives it with 72 players and 3 PDs for 30 seconds, then prints response times and memory. Never point it at the real server. It doesn't test video, which never touches the server. What limits video is each player's upload and the PD's download, so test that with real devices.
+**Pressure.** `e2e/run.sh load 72 30` starts a throwaway copy of the stack on your own machine and drives it with 72 players and 3 PDs for 30 seconds, then prints response times and memory. Never point it at the real server. It doesn't test video. What limits video is each player's upload and the PD's download, so test that with real devices.
 
 Last result, on a 4-core test machine with 72 players and 3 PDs watching everyone: no failed requests, 95% of view requests connected in 0.51 s, PD refreshes in 5 ms, and the control server never used more than 34% of one core.
 

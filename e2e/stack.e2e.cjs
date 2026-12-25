@@ -1,4 +1,4 @@
-// End-to-end: real Compose stack (Caddy tls internal + control + STUN), Chromium with a fake 4K camera.
+// End-to-end: real Compose stack (Caddy tls internal + control + coturn), Chromium with a fake 4K camera.
 // Run: node e2e/stack.e2e.cjs   (stack must be up: see e2e/run.sh)
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
@@ -68,19 +68,25 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await ctx.addInitScript(() => {
     const Real = window.RTCPeerConnection, all = [];
     window.RTCPeerConnection = class extends Real {
-      constructor(config) { super(config); all.push(this); }
+      // `via`: this page's network allows no direct path, only the relay over udp or tcp.
+      constructor(config) {
+        const { via } = window, turn = s => ({ ...s, urls: s.urls.filter(u => u.startsWith('turn:') && u.endsWith(via)) });
+        super(via ? { iceTransportPolicy: 'relay', iceServers: config.iceServers.map(turn).filter(s => s.urls.length) } : config);
+        all.push(this);
+      }
       close() { if (!window.tampered) super.close(); }
     };
     window.connections = () => all.filter(pc => pc.connectionState === 'connected');
   });
-  const open = async url => {
+  const open = async (url, via) => {
     const p = await ctx.newPage();
+    if (via) await p.addInitScript(v => { window.via = v; }, via);
     p.on('pageerror', e => console.log('  [page error]', e.message));
     await p.goto(url);
     return p;
   };
-  const goLive = async link => {
-    const p = await open(link);
+  const goLive = async (link, via) => {
+    const p = await open(link, via);
     // The first time on this browser, setup comes first.
     await until(async () => (await p.locator('#setup .acts button').count()) || (await p.locator('#go').isEnabled()), 15000, 'page ready');
     if (await p.locator('#setup .acts button').count()) for (const step of ['welcome', 'place', 'ready']) await p.locator(`[data-step=${step}] #setup .acts button`).first().click({ timeout: 15000 });
@@ -88,7 +94,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
     await until(async () => (await p.locator('#state').getAttribute('data-state')) === 'live', 20000, 'player live');
     return p;
   };
-  const view = (token, stream) => open(`${BASE}/grid/#${token}${stream ? '/' + stream : ''}`);
+  const view = (token, stream, via) => open(`${BASE}/grid/#${token}${stream ? '/' + stream : ''}`, via);
   const connected = p => p.evaluate(() => window.connections().length);
   const says = (p, selector, text, what) => until(async () => (await p.locator(selector).textContent()).includes(text), 20000, what);
   const live = async id => (await (await page.request.get(BASE + '/api/status')).json()).players.find(p => p.id === id)?.live;
@@ -147,7 +153,21 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await until(async () => (await advancing(grid)) && (await advancing(single)), 30000, 'views play after a restart');
   ok('live views come back by themselves after a server restart');
 
-  // The networks can't connect: with no relay to fall back on, both sides must say so.
+  // Neither network allows a direct path, and one of them blocks UDP as well.
+  const r = await api('/api/players', { name: 'Mobile Player' });
+  const mobileCam = await goLive(r.link, 'udp'), strict = await view(vAll.token, r.player.stream, 'tcp');
+  await until(() => advancing(strict), 30000, 'plays through the relay');
+  const path = await mobileCam.evaluate(async () => {
+    const all = []; (await window.connections()[0].getStats()).forEach(x => all.push(x));
+    const pair = all.find(x => x.type === 'candidate-pair' && x.nominated), side = id => all.find(x => x.id === id).candidateType;
+    return { local: side(pair.localCandidateId), remote: side(pair.remoteCandidateId), srtp: !!all.find(x => x.type === 'transport').srtpCipher };
+  });
+  assert.deepEqual(path, { local: 'relay', remote: 'relay', srtp: true });
+  await strict.close(); await mobileCam.close();
+  await api(`/api/players/${r.player.id}/revoke`, {});
+  ok('when no direct path exists, the picture goes through the relay, still encrypted between the browsers');
+
+  // Not even the relay can be reached: both sides must say so.
   const c = await api('/api/players', { name: 'Blocked Player' });
   const blockedCam = await goLive(c.link);
   const blocked = await ctx.newPage();
@@ -232,8 +252,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   for (const path of [`/live/${b.player.stream}/whip`, '/api/delivery'])
     assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
   const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
-  assert.deepEqual([...new Set(published)].sort(), ['3478/udp', '443/tcp', '443/udp', '80/tcp']);
-  ok('the server has no video route and publishes only 80, 443 and STUN');
+  assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '443/udp', '80/tcp']);
+  ok('the server has no video route and publishes only 80, 443 and 3478');
 
   // ISEC provisioning: a signed lineup creates seat players with links + QR codes
   const isecSecret = process.env.ISEC_SECRET || 'e2e_isec_secret_ddddddddddddddddddddddddddddddddddd';
@@ -266,11 +286,10 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal((await sendPhoto('/api/players')).status(), 413);
   ok('the face engine runs in the container and looks at an admin’s photo, and only the server itself sees /healthz');
 
-  // A player from a lineup: guided setup, an admin's answer, live, and the end of the match on both sides.
+  // A player from a lineup: the check comes first, then an admin's answer, guided setup, live, and the end of the match on both sides.
   const kid = await ctx.newPage();
   await kid.goto(seats[0].link);
   const press = async (stepName, n = 0) => { await kid.locator(`[data-step=${stepName}] #setup .acts button`).nth(n).click({ timeout: 15000 }); };
-  await press('welcome'); await press('place');
   // ISEC doesn't know this one, so the page asks about age before a face check.
   assert.equal(await kid.locator('[data-step=check] #setup .acts button').first().isDisabled(), true);
   await kid.check('#setup .consent input'); await press('check');
@@ -278,7 +297,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   if (/again/.test(await kid.locator('#su-h').textContent())) await press('check', 1);
   const waiting = await until(async () => (await (await page.request.get(BASE + '/api/status')).json()).checks[0], 10000, 'the admin is asked');
   await api(`/api/checks/${waiting.id}`, { action: 'approve' });
-  await press('ready');
+  await press('welcome'); await press('place'); await press('ready');
   await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');
   const seatView = await view((await access('PD-seat', seats[0].stream)).token);
   await until(() => advancing(seatView), 30000, 'seat plays');
@@ -287,7 +306,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await until(async () => (await seatView.locator('video').count()) === 0, 10000, 'the PD’s view ends too');
   assert.equal(await kid.evaluate(() => document.querySelector('#preview').srcObject), null, 'the camera is off');
   await seatView.close(); await kid.close();
-  ok('a lineup player is guided through setup and a check, goes live, and the match’s end stops both sides');
+  ok('a lineup player is checked first, guided through setup, goes live, and the match’s end stops both sides');
 
   // The latency page, with a camera that really sees its box: 80 ms late, as a slow camera would be.
   const f = await api('/api/players', { name: 'Latency Player' });

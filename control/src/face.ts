@@ -101,8 +101,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   }
   const tried = (p: Player) => ctx().db.checks(p.id).filter(c => c.state !== 'passed' && fresh(c, p, Date.now())).reduce((n, c) => n + c.tries, 0);
   const ownPhoto = (id: string) => { const sealed = ctx().db.photo(id); return sealed && ctx().box.openBytes(sealed) || undefined; };
-  /** What was decided with the old photo no longer counts, on air or not. */
-  function changePhoto(p: Player, change: () => void) {
+  /** What was decided so far no longer counts, on air or not. */
+  function startOver(p: Player, change: () => void) {
     for (const c of ctx().db.checks(p.id)) pictures.delete(c.id);
     change();
     if (applies(p)) dropStream(ctx(), p.stream);
@@ -237,10 +237,12 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       if (Math.abs(l.turn) > STRAIGHT) return no('Use a photo where they look straight ahead.');
       const still = ctx().db.playerById(p.id);
       if (!still) return no('not found', 404);
-      changePhoto(still, () => ctx().db.savePhoto(p.id, ctx().box.sealBytes(rgb)));
+      startOver(still, () => ctx().db.savePhoto(p.id, ctx().box.sealBytes(rgb)));
       return null;
     },
-    removePhoto(p: Player) { changePhoto(p, () => ctx().db.deletePhoto(p.id)); },
+    removePhoto(p: Player) { startOver(p, () => ctx().db.deletePhoto(p.id)); },
+    /** Takes back every pass, on air or not. */
+    recheck(p: Player) { startOver(p, () => ctx().db.deleteChecks(p.id)); },
     allow(p: Player) { save(p, '', { state: 'passed', note: 'admin' }); },
     picture(id: string): Buffer | undefined { const rgb = pictures.get(id)?.rgb; return rgb && bmp(rgb); },
     sweep(now = Date.now()) { for (const [id, x] of pictures) if (now - x.at > PICTURE_MS) pictures.delete(id); },

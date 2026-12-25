@@ -66,9 +66,21 @@ export function preferCodecs(transceiver, side) {
   if (caps && transceiver.setCodecPreferences) transceiver.setCodecPreferences(sortCodecs(caps.codecs));
 }
 
-export function iceGathered(pc, ms) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise(res => { const tm = setTimeout(res, ms); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(tm); res(); } }); });
+/**
+ * Waits until the description lists the ways to reach this browser. The relay's comes last and matters most on mobile
+ * networks, so wait for it, but not for the slower attempts after it, nor longer than 5 s.
+ */
+export function iceGathered(pc) {
+  const relayed = () => / typ relay/.test(pc.localDescription?.sdp);
+  return new Promise(res => {
+    let soon;
+    const done = () => { clearTimeout(late); clearTimeout(soon); pc.removeEventListener('icegatheringstatechange', look); pc.removeEventListener('icecandidate', look); res(); };
+    const look = () => { if (pc.iceGatheringState === 'complete') done(); else if (relayed()) soon ??= setTimeout(done, 300); };
+    const late = setTimeout(done, 5000);
+    pc.addEventListener('icegatheringstatechange', look);
+    pc.addEventListener('icecandidate', look);
+    look();
+  });
 }
 
 /** Posts a viewer's offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */

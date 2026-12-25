@@ -1,5 +1,5 @@
 import { post } from './player-core.js';
-// Setup before the first match, one step at a time: welcome, camera, place it, check it's you, ready. Then the match's end.
+// Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -8,8 +8,10 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
   const root = $('player'), panel = $('setup'), controls = document.querySelector('.p-controls'), stage = document.querySelector('.stage');
   // A finished setup is remembered for this seat and match, so a reload goes straight to the camera.
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
-  let step = null, check = session.check, note = '', busy = false, watching = 0;
-  const steps = () => ['welcome', 'camera', 'place', ...(check && check.state !== 'off' ? ['check'] : []), 'ready'];
+  // `then`: what opening the camera is for. `after`: where a pass leads, which is straight back for someone who was set up already.
+  let step = null, check = session.check, note = '', busy = false, watching = 0, then = null, after = 'welcome';
+  const checked = () => check && check.state !== 'off';
+  const steps = () => checked() ? ['check', 'welcome', 'place', 'ready'] : ['welcome', 'camera', 'place', 'ready'];
   const settled = () => !check || check.state === 'off' || check.state === 'passed';
   const remembered = () => { try { return localStorage.getItem(KEY) === here; } catch { return false; } };
 
@@ -20,6 +22,7 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
   function go(next) { step = next; note = ''; render(true); }
+  function open(next) { then = next; go('camera'); openCamera(); }
   function cue(text) { $('cue').hidden = !text; $('cue').textContent = text ?? ''; }
 
   /** Which picture of Tally, what the step says, and what can be done. */
@@ -28,12 +31,12 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
       case 'welcome': {
         const m = session.match, zh = lang() !== 'en';
         const time = m && new Date(m.start).toLocaleString(zh ? 'zh-CN' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} ${zh ? '对' : 'vs'} ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => { go('camera'); openCamera(); }))];
+        return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} ${zh ? '对' : 'vs'} ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
       }
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
-      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go(settled() ? 'ready' : 'check')))];
+      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return ['cheer', t('su-ready'), p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? p(t('su-passed')) : '', p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
@@ -41,26 +44,27 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     if (check.state === 'review') return ['wait', t('su-wait'), p(t('su-wait-p'))];
     if (check.state === 'refused') return ['oops', t('su-refused'), p(t('su-refused-p'))];
     if (busy) return ['check', t('su-check'), p(t('su-working'))];
-    const ask = button('su-ask', () => send(() => post('/api/player/check/ask', { token, device })), 'secondary');
+    const ask = button('su-ask', () => send(() => post('/api/player/check/ask', { token, device })), 'secondary'), hi = t('su-first', session.name);
     if (note) return ['oops', t('su-oops'), p(note()), acts(button('su-again', shoot), ask)];
     const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', shoot);
     const ask14 = check.under14 !== false;
     if (ask14) { agree.disabled = true; parent.onchange = () => { agree.disabled = !parent.checked; }; }
-    return ['check', t('su-check'), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(agree, ask)];
+    return ['check', hi, p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(agree, ask)];
   }
 
   function render(moved) {
     if (!step) return;
-    const [picture, title, ...body] = view(), all = steps(), solo = ['welcome', 'ready', 'over'].includes(step);
+    const [picture, title, ...body] = view(), all = steps(), solo = ['welcome', 'ready', 'over'].includes(step) || (step === 'check' && !hasCamera());
     root.dataset.step = step;
     root.classList.toggle('solo', solo);
     panel.hidden = false; stage.hidden = solo; controls.hidden = step !== 'place';
-    $('guide').hidden = step !== 'place' && step !== 'check';
+    $('guide').hidden = solo || (step !== 'place' && step !== 'check');
     $('state').hidden = true;
     $('su-bar').hidden = step === 'over';
     // The bar is one part per step; its label says the same in words.
-    $('su-bar').replaceChildren(...all.slice(1).map((_, i) => { const x = document.createElement('i'); x.toggleAttribute('data-on', all.indexOf(step) > i); return x; }));
-    $('su-bar').setAttribute('aria-label', t('step', all.indexOf(step) + 1, all.length));
+    const at = Math.max(0, all.indexOf(step));   // opening the camera is part of the check when there is one
+    $('su-bar').replaceChildren(...all.slice(1).map((_, i) => { const x = document.createElement('i'); x.toggleAttribute('data-on', at > i); return x; }));
+    $('su-bar').setAttribute('aria-label', t('step', at + 1, all.length));
     const src = `/static/tally-${picture}.webp`;
     if (!$('su-img').src.endsWith(src)) $('su-img').src = src;
     $('su-h').textContent = title;
@@ -85,14 +89,17 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     for (let i = 0, j = 0; i < rgba.length; i += 4) { rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2]; }
     return rgb;
   }
-  async function countdown(k) { for (let n = 3; n; n--) { cue(`${t(k)}  ${n}`); await wait(900); } }
+  async function countdown(k, from = 3) { for (let n = from; n; n--) { cue(`${t(k)}  ${n}`); await wait(900); } }
 
-  function shoot() {
+  function shoot(first) {
+    // The first time, the camera has only just opened: leave time to get into the oval.
+    if (!hasCamera()) return open(() => { go('check'); shoot(true); });
     return send(async () => {
+      for (let i = 0; i < 50 && !video.videoWidth; i++) await wait(100);
       const begun = await post('/api/player/check/begin', { token, device });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
-      await countdown('su-front');
+      await countdown('su-front', first === true ? 5 : 3);
       const front = shot(context), both = new Uint8Array(front.length * 2);
       both.set(front);
       if (check.mode === 'manual') both.set(front, front.length);   // one picture is enough for a person
@@ -103,7 +110,6 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
   }
   async function send(run) {
     if (busy) return;
-    if (!hasCamera()) { go('camera'); openCamera(); return; }
     busy = true; render();
     const r = await run().catch(() => null);
     busy = false; cue();
@@ -114,7 +120,7 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
       check = { ...check, state, left };
       note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake) : state === 'needed' ? () => t('su-left-n', left) : '';
     }
-    if (settled()) go('ready'); else render(true);
+    if (settled()) go(after); else render(true);
   }
   /** Asks until an admin has answered. */
   async function follow() {
@@ -127,7 +133,7 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
       if (r?.ok) check = r.body.check;
     }
     if (mine !== watching || step !== 'check') return;
-    if (settled()) go('ready'); else { note = ''; render(true); }
+    if (settled()) go(after); else { note = ''; render(true); }
   }
 
   return {
@@ -136,15 +142,16 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     begin() {
       if (session.endsIn === 0) { this.over(); return true; }
       if (settled() && remembered()) return false;
-      go('welcome');
+      go(settled() ? 'welcome' : 'check');
       return true;
     },
-    cameraReady() { if (step === 'camera') go('place'); },
+    cameraReady() { if (step === 'camera') then(); },
     over() { closeCamera(); go('over'); },
     /** The server wants a check after all: the setting or the match has changed. */
     async recheck() {
       const r = await post('/api/player/session', { token, device }).catch(() => null);
       if (r?.ok) check = r.body.check;
+      after = 'ready';
       go(settled() ? 'ready' : 'check');
     },
   };
