@@ -24,6 +24,20 @@ describe('reading ISEC', () => {
     expect(m.it.match('m1')?.teamA).toBe('alpha');
     expect(make(m.isec, m.kept[0]).it.match('m1')?.teamA).toBe('alpha');
   });
+  it('tries a dropped connection again at once, and shows a problem only once it lasts', async () => {
+    let drops = 1;
+    const isec = fakeIsec(), get = isec.get;
+    isec.get = ((...a: Parameters<typeof fetch>) => { if (drops-- > 0) { throw new TypeError('fetch failed'); } return get(...a); }) as typeof fetch;
+    const m = make(isec), now = Date.now();
+    expect(await m.it.sync()).toBe(true);
+    expect(m.it.state.error).toBeNull();
+    isec.state.down = true; await m.it.sync();
+    expect(m.it.state.error).toMatch(/reach/);
+    expect(m.it.problem(now + 60_000)).toBeNull();
+    expect(m.it.problem(now + 180_000)).toMatch(/reach/);
+    const never = make(isec); await never.it.sync();
+    expect(never.it.problem()).toMatch(/reach/);
+  });
   it('says what to fix when the keys differ or ISEC is too old', async () => {
     const m = make();
     m.isec.state.status = 401; await m.it.sync(); expect(m.it.state.error).toMatch(/CAMERA_SECRET/);

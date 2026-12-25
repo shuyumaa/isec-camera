@@ -90,13 +90,15 @@ Coming from a version with HLS:
 
 **Seat the match.** Under **Matches**, choose a station and put the match on it. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, use **Update players**. The [connection guide](integration/isec/README.md) covers the ISEC side.
 
+**Add someone without a match.** **Add players** on the board shows everyone on ISEC, team by team. Tick as many as you like. **Not on ISEC** adds a name of your own.
+
 **Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
 **When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
 
-**Camera admin.** **Needs attention** lists players waiting for a check or refused, below 240p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+**Camera admin.** **Needs attention** lists players waiting for a check or refused, below 240p, below 20 fps, or live for 15 seconds without reporting a picture.
 
 **Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick 360p on a weak connection, and 720p only if the camera will be shown large and the upload is fast.
 
@@ -132,7 +134,7 @@ A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 M
 Before a player goes live, the system makes sure it's them, by comparing them with a photo:
 
 - **Players from ISEC**, in a lineup or added by hand, are compared with their ISEC photo. ISEC must have one, and if the team uploaded it, an ISEC admin has to confirm it on the player's page there. **Matches** lists who is missing.
-- **Anyone else** isn't checked until you add a photo, in **Add player** or under **Camera link**. It must show one person, close up and looking straight ahead. A photo you add is also used instead of the ISEC one. A new photo ends an earlier pass, so the player has to be checked again.
+- **Anyone else** isn't checked until you add a photo, when you add them or under **Camera link**. It must show one person, close up and looking straight ahead. A photo you add is also used instead of the ISEC one. A new photo ends an earlier pass, so the player has to be checked again.
 
 Choose how in **Settings**:
 
@@ -176,6 +178,8 @@ The server can't read any video, so clips are recorded on the PD's computer. See
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
 - The player's page judges the light before it takes pictures, but the comparison itself happens on the server: a result from the player's own browser could be faked.
 - Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
+- Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
+- Text and pictures on the pages can't be selected, dragged or saved from a menu. That stops casual copying, not screenshots or a browser's developer tools.
 - There are no access logs.
 - Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
 

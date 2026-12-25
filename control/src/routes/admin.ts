@@ -37,20 +37,36 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
   });
 
-  // Everyone on ISEC, for adding one of them without a match. `photo`: face recognition can use it.
+  // Everyone on ISEC, for adding some of them without a match.
   app.get('/api/roster', { preHandler: api }, async (_req, reply) => reply.headers(noStore).send({
-    players: ctx.isec.feed.teams.flatMap(t => t.players.map(p => ({ ref: p.slug, nickname: p.nickname, team: t.name, photo: !!p.photo && !p.photoByTeam }))) }));
+    teams: ctx.isec.feed.teams.filter(t => t.players.length).sort((a, b) => a.name.localeCompare(b.name, 'en')).map(t => ({ name: t.name, school: t.school,
+      players: [...t.players].sort((a, b) => Number(a.benched) - Number(b.benched)).map(p => ({ ref: p.slug, name: p.nickname, photo: !!p.photo })) })) }));
+
+  /** Creates a player with their own camera link. `ref` is their id on ISEC. */
+  const create = (name: string, ref: string | null) => {
+    const { token, hash } = newToken();
+    const player = ctx.db.createPlayer(name, hash, ctx.box.seal(token), { ref, team: ref && (ctx.isec.teamOf(ref)?.name.slice(0, 48) ?? null) });
+    return { player, link: `${ctx.cfg.publicOrigin}/p/#${token}` };
+  };
+  const gone = 'This player is no longer on ISEC.';
 
   app.post('/api/players', { preHandler: api }, async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>, ref = b.ref === undefined ? null : String(b.ref);
     const known = ref === null ? undefined : ctx.isec.player(ref);
-    if (ref !== null && !known) return reply.code(400).send({ error: 'This player is no longer on ISEC.' });
+    if (ref !== null && !known) return reply.code(400).send({ error: gone });
     const name = cleanName(known?.nickname ?? b.name);
     if (!name) return reply.code(400).send({ error: 'Enter a name between 1 and 48 characters.' });
-    const { token, hash } = newToken();
-    const p = ctx.db.createPlayer(name, hash, ctx.box.seal(token), { ref, team: ref && (ctx.isec.teamOf(ref)?.name.slice(0, 48) ?? null) });
-    const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
-    return reply.code(201).headers(noStore).send({ player: p, link, qr: qrSvg(link) });
+    const { player, link } = create(name, ref);
+    return reply.code(201).headers(noStore).send({ player, link, qr: qrSvg(link) });
+  });
+
+  // Several from ISEC at once: all of them, or none.
+  app.post('/api/players/many', { preHandler: api }, async (req, reply) => {
+    const refs = (req.body as { refs?: unknown } | undefined)?.refs;
+    if (!Array.isArray(refs) || !refs.length || refs.length > 300 || !refs.every(r => typeof r === 'string')) return reply.code(400).send({ error: 'Choose up to 300 players.' });
+    const chosen = [...new Set(refs as string[])].map(ref => ({ ref, name: cleanName(ctx.isec.player(ref)?.nickname) }));
+    if (chosen.some(c => !c.name)) return reply.code(400).send({ error: gone });
+    return reply.code(201).headers(noStore).send({ ids: chosen.map(c => create(c.name!, c.ref).player.id) });
   });
 
   app.post<{ Params: { id: string } }>('/api/players/:id/rotate', { preHandler: api }, async (req, reply) => {

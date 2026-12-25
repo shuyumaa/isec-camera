@@ -25,9 +25,8 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
     const order = { live: 0, upcoming: 1, completed: 2 };
     matches.sort((x, y) => order[x.status] - order[y.status] || (x.status === 'completed' ? y.start.localeCompare(x.start) : x.start.localeCompare(y.start)));
     return reply.header('Cache-Control', 'no-store').send({
-      sync: { configured, ...state }, matches: matches.slice(0, 300), total: feed.matches.length, now,
+      sync: { configured, at: state.at, error: ctx.isec.problem(now) }, matches: matches.slice(0, 300), now,
       stations: ctx.db.stations().map(s => ({ n: s.n, match: s.match })),
-      teams: feed.teams.map(t => ({ slug: t.slug, name: t.name, tag: t.tag, school: t.school, players: t.players.map(p => ({ nickname: p.nickname, name: p.name, benched: p.benched, photo: !!p.photo })) })),
     });
   });
 

@@ -10,13 +10,12 @@ const rows = new Map();
 let filter = 'all', selectedId = null, visiblePlayers = [];
 
 const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : `${k} kbps`;
-const fmtDur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60; return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`; };
 
 function makeRow(id) {
   const name = h('strong'), team = h('span'), seat = h('span', { class: 'seat' });
   const label = h('span', { class: 'badge' });
   const status = h('td', { class: 'status' }, label);
-  const values = ['Picture', 'Bitrate', 'Views', 'Live for'].map(title => h('td', { 'data-title': title }));
+  const values = ['Picture', 'Bitrate'].map(title => h('td', { 'data-title': title }));
   const qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
   const copyBtn = h('button', { class: 'btn ghost', onclick: () => copyLinks(id) }, icon('copy'), 'Copy view link');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
@@ -36,8 +35,6 @@ function updateRow(row, p, status, access) {
   const values = [
     live?.width ? `${live.width} × ${live.height}${live.fps ? `, ${live.fps} fps` : ''}` : '–',
     fmtRate(live?.kbps),
-    live ? String(live.views) : '–',
-    live ? fmtDur(state.now - live.since) : '–',
   ];
   row.values.forEach((cell, i) => put(cell, values[i]));
   row.qr.title = `Camera link for ${p.name}`;
@@ -62,12 +59,11 @@ function renderBoard() {
     if (board.children[i] !== row.root) board.insertBefore(row.root, board.children[i] ?? null);
   });
   const empty = !state.players.length;
-  $('tools').hidden = $('links').hidden = empty;
+  $('tools').hidden = empty; $('links').hidden = empty || !state.viewers.length;
   $('lineup').hidden = !visible.length;
   $('empty').hidden = !!visible.length;
   if (!visible.length) {
     put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No cameras need attention' : 'No players match');
-    put($('empty-help'), empty ? 'Put a match on a station, or add a player.' : '');
     $('clear').hidden = empty;
   }
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
@@ -106,8 +102,6 @@ function renderOptions() {
   pdSelect.replaceChildren(new Option('Choose PD access', ''), ...state.viewers.map(v => new Option(v.stream === null ? v.name : `${v.name} (${scopeName(v)})`, v.id)));
   if (state.viewers.some(v => v.id === prev)) pdSelect.value = prev;
   else if (!previousAccess && state.viewers.length === 1) pdSelect.selectedIndex = 1;
-  $('pd-pick').hidden = $('copy-grid').hidden = $('copy-all').hidden = !state.viewers.length;
-  $('access-help').hidden = !!state.viewers.length;
   pdList.replaceChildren(...state.viewers.map(v => {
     const grid = h('button', { class: 'btn ghost', onclick: () => copyGrid(v.id) }, 'Copy grid link');
     const revoke = h('button', { class: 'btn destructive' }, 'Revoke');
@@ -185,14 +179,14 @@ async function showLink(id, data) {
 const cardOf = p => ({ p: { name: nameOf(p), seat: p.seat, team: p.team }, m: matchOf(p) });
 const dataUrl = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
 
-async function saveCards(n) {
+async function saveCards(players, name) {
   const files = [];
-  for (const p of state.players.filter(p => p.seat?.startsWith(`M${n}-`))) {
+  for (const p of players) {
     const r = await api('GET', `/api/players/${p.id}/link`), card = cardOf(p);
     const blob = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr }));
     files.push({ name: fileName(card.p), bytes: new Uint8Array(await blob.arrayBuffer()) });
   }
-  if (files.length) save(zip(files), `ISEC camera station ${n}.zip`);
+  if (files.length) save(zip(files), `ISEC camera ${name}.zip`);
 }
 
 // ---- matches on stations ----
@@ -209,7 +203,7 @@ function renderStations() {
       confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end' }); await refresh(); });
       return h('li', {}, h('div', {}, h('strong', {}, `Station ${s.n}: ${s.match ? versus(s.match) : 'match no longer on ISEC'}`),
         h('span', { 'data-station': s.n }, '')),
-      h('div', {}, press(h('button', { class: 'btn ghost' }, 'Save all cards'), () => saveCards(s.n)),
+      h('div', {}, press(h('button', { class: 'btn ghost' }, 'Save all cards'), () => saveCards(state.players.filter(p => p.seat?.startsWith(`M${s.n}-`)), `station ${s.n}`)),
         over ? act('Turn cameras back on', 'keep', 'Cameras can go live again') : ending ? act('Keep on', 'keep', 'Cameras stay on') : null, over ? null : end));
     }));
   }
@@ -219,7 +213,7 @@ function renderStations() {
 }
 
 // ---- people to check ----
-const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team, not checked by ISEC', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin' };
+const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin' };
 let previousChecks = '';
 function renderChecks() {
   const key = state.checks.map(c => c.id + c.at + c.picture).join();
@@ -245,12 +239,13 @@ function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
   $('recheck').hidden = p.check !== 'passed';
   const off = state.face === 'off', src = off ? null : photoOf(p);
-  put($('photo-text'), off ? 'Player check is off in Settings.' : { own: 'Photo added by an admin', isec: 'ISEC photo', team: 'Photo uploaded by the team. An admin decides.' }[p.photo] ?? (p.ref ? 'No ISEC photo. An admin decides.' : 'No check without a photo.'));
+  $('photo').hidden = off;
+  put($('photo-text'), { own: 'Your photo', isec: 'ISEC photo', team: 'Uploaded by the team. You decide.' }[p.photo] ?? (p.ref ? 'No photo. You decide.' : 'No photo, no check'));
   $('photo-img').hidden = !src;
   if (src && $('photo-img').getAttribute('src') !== src) $('photo-img').src = src;
-  $('photo-live').hidden = off || !p.live;
-  $('photo-pick').hidden = off; put($('photo-pick'), p.photo === 'own' ? 'Change photo' : p.photo ? 'Use another photo' : 'Add photo');
-  $('photo-remove').hidden = off || p.photo !== 'own';
+  $('photo-live').hidden = !p.live;
+  put($('photo-pick'), p.photo === 'own' ? 'Change photo' : p.photo ? 'Use another photo' : 'Add photo');
+  $('photo-remove').hidden = p.photo !== 'own';
 }
 const photoFile = $('photo-file');
 let photoFor = null;   // a phone hides the page for its file picker, which closes the dialog
@@ -279,28 +274,73 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
 });
 confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
 press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They have to be checked again'); });
-// Anyone on ISEC can be picked by name. Any other name works too.
-let roster = new Map();
-const addForm = $('add-player'), picked = () => roster.get(addForm.elements.name.value.trim());
-function renderAdd() {
-  const p = picked();
-  $('add-photo').hidden = state.face === 'off' || !!p?.photo;
-  put($('add-photo-help'), p ? 'No usable ISEC photo. Without one, an admin decides.' : 'Without one, this player isn’t checked.');
+// ---- choosing players: everyone on ISEC by team, or a name typed by hand ----
+const picker = $('picker'), people = $('people'), addForm = $('add-player');
+let asked = 0;
+const chosen = () => [...people.querySelectorAll('input:checked:enabled')];
+function renderPick() {
+  const n = chosen().length, q = $('pick-search').value.trim().toLowerCase();
+  $('pick-add').disabled = !n;
+  put($('pick-add'), n ? `Add ${n} player${n > 1 ? 's' : ''}` : 'Add players');
+  let any = false;
+  for (const team of people.children) {
+    const all = team.dataset.find.includes(q);
+    let shown = false;
+    for (const p of team.querySelectorAll('label')) { p.hidden = !all && !p.dataset.find.includes(q); shown ||= !p.hidden; }
+    team.hidden = !shown; any ||= shown;
+    const boxes = [...team.querySelectorAll('label:not([hidden]) input:enabled')], button = team.querySelector('button');
+    button.hidden = !boxes.length;
+    put(button, boxes.every(b => b.checked) ? 'Clear' : 'Select all');
+  }
+  if (people.childElementCount) put($('pick-none'), any ? '' : 'Nobody found');
 }
-addForm.elements.name.oninput = renderAdd;
+function person(p, has) {
+  const face = h('span', { class: 'avatar' }, [...p.name][0].toUpperCase());
+  if (p.photo) { const img = h('img', { src: `/api/roster/${encodeURIComponent(p.ref)}/photo`, alt: '', loading: 'lazy', width: 72, height: 72 }); img.onerror = () => img.remove(); face.append(img); }
+  return h('label', { class: 'person', 'data-find': p.name.toLowerCase() }, h('input', { type: 'checkbox', value: p.ref, disabled: has.has(p.ref), checked: has.has(p.ref) }), face, h('span', {}, p.name));
+}
+function byHand() { $('pick').close(); $('add-photo').hidden = state.face === 'off'; $('create').showModal(); }
 $('add').onclick = async () => {
-  renderAdd(); $('create').showModal();
-  const { players } = await api('GET', '/api/roster').catch(() => ({ players: [] }));
-  roster = new Map();
-  for (const p of players) { const label = `${p.nickname} (${p.team})`; roster.set(roster.has(label) ? `${label} ${p.ref}` : label, p); }
-  $('roster').replaceChildren(...[...roster.keys()].map(k => h('option', { value: k })));
-  addForm.elements.name.placeholder = roster.size ? 'ISEC player or any name' : '';
-  renderAdd();
+  const request = ++asked;
+  people.replaceChildren(); $('pick-add').disabled = true; put($('pick-none'), 'Loading players…'); $('pick').showModal();
+  const { teams } = await api('GET', '/api/roster').catch(() => ({ teams: null }));
+  if (request !== asked || !$('pick').open) return;
+  if (!teams) { put($('pick-none'), 'Can’t reach the server. Try again.'); return; }
+  if (!teams.length) return byHand();
+  const has = new Set(state.players.map(p => p.ref));
+  people.replaceChildren(...teams.map((t, i) => {
+    const team = h('section', { 'aria-labelledby': `team-${i}`, 'data-find': `${t.name} ${t.school}`.toLowerCase() },
+      h('header', {}, h('h3', { id: `team-${i}` }, t.name, ' ', h('span', {}, t.school)), h('button', { class: 'btn ghost', type: 'button', onclick: () => {
+        const boxes = [...team.querySelectorAll('label:not([hidden]) input:enabled')], on = !boxes.every(b => b.checked);
+        for (const b of boxes) b.checked = on;
+        renderPick();
+      } })),
+      h('div', { class: 'people' }, ...t.players.map(p => person(p, has))));
+    return team;
+  }));
+  put($('pick-none'), ''); renderPick();
 };
+$('by-hand').onclick = byHand;
+$('pick-search').oninput = renderPick;
+$('pick-search').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };   // finding someone isn't adding them
+people.onchange = renderPick;
+let added = [];
+submit(picker, async () => {
+  const { ids } = await api('POST', '/api/players/many', { refs: chosen().map(b => b.value) });
+  await refresh(); $('pick').close();
+  if (ids.length === 1) return showLink(ids[0]);
+  added = ids; put($('added-title'), `${ids.length} players added`); $('added').showModal();
+});
+const addedPlayers = () => state.players.filter(p => added.includes(p.id));
+press($('added-cards'), () => saveCards(addedPlayers(), 'players'));
+press($('added-links'), async () => {
+  const lines = await Promise.all(addedPlayers().map(async p => `${p.name}\t${(await api('GET', `/api/players/${p.id}/link`)).link}`));
+  await copy(lines.join('\n'), 'Camera links');
+});
 $('access').onclick = () => $('pd').showModal();
 submit(addForm, async ({ name, photo }) => {
-  const p = picked(), rgb = photo?.size && !$('add-photo').hidden ? await readPhoto(photo) : null;
-  const data = await api('POST', '/api/players', p ? { ref: p.ref } : { name });
+  const rgb = photo?.size && !$('add-photo').hidden ? await readPhoto(photo) : null;
+  const data = await api('POST', '/api/players', { name });
   const problem = rgb && await api('POST', `/api/players/${data.player.id}/photo`, rgb).then(() => null, e => e.message);
   await refresh();
   if ($('create').open) { $('create').close(); await showLink(data.player.id, data); }

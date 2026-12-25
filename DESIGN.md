@@ -37,7 +37,8 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - **Player:** name and status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
 - **Live view:** black, names only in the grid. A single camera shows no text in OBS.
-- **Sign-in:** a heading, three fields, a button. No panel.
+- **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
+- **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. The whole tile is the checkbox. Players already on the board are dimmed.
 
 ## Rules
 
@@ -48,14 +49,15 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
 - Say it once, and only if someone needs it to act. No intro that repeats a heading, no text explaining a control that is clear by its label.
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
-- Every page ends with "© 2026 ISEC" (the current year), except the live view, which goes on air.
-- No ISEC or Meta logo. The header shows Tally's face and "ISEC Camera".
+- Every page ends with the ISEC logo, "© 2026 International School Esports Committee. All rights reserved." (the current year) and, on the right, a link to ISEC. The camera page has no link, so nobody leaves it by accident. The live view has no footer, because it goes on air.
+- The middle of the logo's letters sits on the middle of the text. The plus sign rises above them.
+- The ISEC logo appears only in the footer, in the text colour, and on invite cards. The header shows Tally's face and "ISEC Camera".
 
 ## Tally
 
 A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas and exported as WebP: warm rust fur, cream mask, dark legs, green headset lights. Eight poses, one meaning each: wave (welcome), camera (allow it), place (put it here), check (looking closely), cheer (ready), wait (an admin is looking), oops (try again), sleep (match over). The colour in setup is Tally's; the controls around stay neutral. Shown at 240 px alone and smaller beside the camera picture, so the button stays on screen.
 
-Pictures can't be dragged, long-pressed or saved from a menu, and Tally's files open only inside these pages. That stops casual copying. A screenshot always works.
+Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. That stops casual copying. A screenshot always works.
 
 The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 

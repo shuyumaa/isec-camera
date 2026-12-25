@@ -12,6 +12,7 @@ export function h(tag, attrs = {}, ...kids) {
   for (const k of kids.flat()) if (k != null) el.append(k);
   return el;
 }
+export const capital = name => name[0].toUpperCase() + name.slice(1);
 export const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'icon'); s.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + id); s.append(u); return s; };
 
 const toastEl = $('toast');

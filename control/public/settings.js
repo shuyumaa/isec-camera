@@ -1,4 +1,4 @@
-import { $, api, confirmAction, copy, dialogs, every, h, press, put, submit, toast } from './ui.js';
+import { $, api, capital, confirmAction, copy, dialogs, every, h, press, put, submit, toast } from './ui.js';
 let data = null, removing = null, link = '', asked = 0, previous = '';
 dialogs(d => { if (d.id === 'invited') link = ''; if (d.id === 'remove-admin') removing = null; });
 
@@ -13,7 +13,7 @@ $('hide-ips').onchange = async () => {
 submit($('invite'), async ({ username, code }) => {
   link = (await api('POST', '/api/admins', { username, code })).link;
   $('invite').reset();
-  $('invited-title').textContent = `Invite for ${username}`;
+  $('invited-title').textContent = `Invite for ${capital(username)}`;
   $('invited-text').textContent = 'Works once, for 24 hours.';
   $('invited').showModal(); await refresh();
 });
@@ -41,19 +41,17 @@ function render() {
   const key = JSON.stringify([data.admins, data.invites, data.me]);
   if (key !== previous) {
     previous = key;
-    $('admins').replaceChildren(...data.admins.map(a => h('li', {}, h('div', {}, h('strong', {}, a.id === data.me ? `${a.username} (you)` : a.username)),
-      h('div', {}, a.id === data.me ? null : h('button', { class: 'btn destructive', onclick: () => { removing = a.id; $('remove-title').textContent = `Remove ${a.username}?`; $('remove-admin').showModal(); } }, 'Remove')))),
-    ...data.invites.map(i => h('li', {}, h('div', {}, h('strong', {}, i.username), h('span', {}, 'Invited')),
+    $('admins').replaceChildren(...data.admins.map(a => h('li', {}, h('div', {}, h('strong', {}, capital(a.username) + (a.id === data.me ? ' (you)' : ''))),
+      h('div', {}, a.id === data.me ? null : h('button', { class: 'btn destructive', onclick: () => { removing = a.id; $('remove-title').textContent = `Remove ${capital(a.username)}?`; $('remove-admin').showModal(); } }, 'Remove')))),
+    ...data.invites.map(i => h('li', {}, h('div', {}, h('strong', {}, capital(i.username)), h('span', {}, 'Invited')),
       h('div', {}, press(h('button', { class: 'btn ghost' }, 'Cancel invite'), async () => { await api('POST', `/api/invites/${encodeURIComponent(i.username)}/cancel`); await refresh(); })))));
   }
   const s = data.server, at = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   $('server-actions').hidden = $('auto-f').hidden = !s.installed;
-  put($('version'), s.version ? `Version ${s.version}${s.updated ? `, installed ${at(s.updated)}` : ''}${s.disk ? `. Disk ${s.disk} full.` : ''}` : '');
+  put($('version'), [s.updated && `Updated ${at(s.updated)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
   if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run once on the server: cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'
     : !s.alive ? `The updater hasn’t reported since ${at(s.seen)}.`
       : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date.'));
-  $('changes').hidden = !s.changes.length;
-  $('changes').replaceChildren(...s.changes.map(c => h('li', {}, c)));
   if (document.activeElement !== $('auto')) $('auto').checked = s.auto;
 }
 const refresh = every(3000, async current => {

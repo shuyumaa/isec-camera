@@ -11,6 +11,9 @@
   * { margin: 0; }
   :where(div, form, label, section, fieldset) { min-inline-size: 0; }
   button, input, select, textarea { min-inline-size: 0; font: inherit; color: inherit; }
+  /* Nothing to select but fields and what an admin has to copy. protect.js stops the rest. */
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  :is(input, textarea, select, pre, #key) { user-select: text; -webkit-user-select: text; }
   /* Pictures can't be dragged, long-pressed or saved from a menu. The authenticator's QR code can: iPhones add it that way. */
   img:not(#qr) { pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   img, video { display: block; max-inline-size: 100%; }
@@ -114,6 +117,17 @@
   .err:empty { display: none; }
   .muted { color: var(--text-2); }
 
+  /* 6-digit code: boxes drawn over one field. Without otp.js it stays a plain field. */
+  .otp { position: relative; display: block; }
+  .otp > span { display: none; }
+  .otp[data-on] > span { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); pointer-events: none; }
+  .otp i { display: grid; place-items: center; block-size: 3rem; border: 1px solid var(--border-control); border-radius: var(--r-element); background: var(--surface); color: var(--text); font-size: var(--t-h1); font-style: normal; font-weight: 600; line-height: 1; transition: border-color var(--fast) var(--ease); }
+  .otp i:not(:empty) { border-color: var(--text-off); }
+  .otp i[data-at] { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .otp[data-on] input { position: absolute; inset: 0; block-size: 100%; border: 0; outline: 0; background: none; color: transparent; caret-color: transparent; font-size: 1rem; }
+  .otp[data-on] input::selection { background: none; }
+  .otp[data-on] input:autofill { -webkit-text-fill-color: transparent; -webkit-background-clip: text; }
+
   /* Segmented control */
   .seg { display: inline-flex; gap: var(--s-05); padding: var(--s-05); border-radius: var(--r-element); background: var(--neutral); }
   .seg button { min-block-size: calc(var(--h) - 4px); padding-inline: var(--s3); border: 0; border-radius: calc(var(--r-element) - 2px); background: none; color: var(--text-2); white-space: nowrap; cursor: pointer;
@@ -140,7 +154,13 @@
 @layer layout {
   body { display: flex; flex-direction: column; }
   body > main, .player-wrap { flex: 1 0 auto; inline-size: 100%; }
-  .foot { padding: var(--s4) max(var(--s4), (100% - 76rem) / 2); color: var(--text-2); font-size: var(--t-supporting); }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding: var(--s4) max(var(--s4), (100% - 76rem) / 2); border-block-start: 1px solid var(--border); color: var(--text-2); }
+  .foot p { flex: 1 1 0; min-inline-size: min(100%, 20rem); text-wrap: balance; }
+  .foot a { display: grid; align-items: center; min-block-size: var(--h); color: var(--text); font-weight: 500; text-decoration: none; }
+  @media (max-width: 40rem) { .foot p { order: 1; flex-basis: 100%; } .foot a { margin-inline-start: auto; } }
+  .foot a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .logo { block-size: 1.5rem; aspect-ratio: 1916 / 830; background: var(--text); mask: url(/static/isec-logo.svg) center / contain no-repeat; pointer-events: none;
+    translate: 0 -15.4%; }   /* The plus sign makes the artwork taller than its letters. This puts the letters' middle on the text's. */
   .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-block-size: 3rem; padding: var(--s2) max(var(--s4), (100% - 76rem) / 2); background: var(--surface); border-block-end: 1px solid var(--border); }
   .brand { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-large); font-weight: 600; }
   .who { display: flex; align-items: center; gap: var(--s2); color: var(--text-2); }
@@ -171,6 +191,7 @@
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; } }
   @media (forced-colors: active) {
     .btn, .badge, .card, .banner, dialog { border: 1px solid ButtonText; }
+    .logo { forced-color-adjust: none; background: CanvasText; }
     .seg [aria-pressed=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   }
 }

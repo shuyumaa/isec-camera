@@ -45,7 +45,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const username = typeof b.username === 'string' ? b.username.slice(0, 64) : '';
     const tooMany = () => reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);
-    const ipk = ipKey(req.ip), userKey = 'u:' + username, admin = ctx.db.adminByUsername(username);
+    const ipk = ipKey(req.ip), userKey = 'u:' + username.toLowerCase(), admin = ctx.db.adminByUsername(username);
     // A browser that has signed in before has its own limit and hashing slot, out of strangers' reach.
     const device = admin && deviceId(ctx.cfg.dataKey, readCookie(req, DEVICE), admin.id, Date.now());
     if (!(device ? ctx.limit.loginDevice.hit(device) : ctx.limit.login.hit(ipk))) return tooMany();

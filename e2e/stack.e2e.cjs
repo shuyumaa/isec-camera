@@ -50,10 +50,14 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   await page.goto(BASE + '/login');
-  await page.fill('input[name=username]', user); await page.fill('input[name=password]', 'e2e-password-123'); await page.fill('input[name=totp]', totp(secret));
-  const [resp] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/login') && r.request().method() === 'POST'), page.click('button[type=submit]')]);
+  await page.fill('input[name=username]', user); await page.fill('input[name=password]', 'e2e-password-123');
+  // The last digit signs in, and an impatient Enter doesn't use the code twice.
+  let sent = 0; page.on('request', r => { if (r.url().endsWith('/login') && r.method() === 'POST') sent++; });
+  const [resp] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/login') && r.request().method() === 'POST'),
+    page.locator('input[name=totp]').evaluate((f, code) => { f.value = `${code.slice(0, 3)} ${code.slice(3)}`; f.dispatchEvent(new InputEvent('input')); f.form.requestSubmit(); }, totp(secret))]);
   if (resp.status() !== 303) throw new Error('login status ' + resp.status() + ' ' + (await page.content()).slice(0, 300));
   await page.waitForURL(BASE + '/');
+  assert.equal(sent, 1, 'the code is sent once');
   const csrf = await page.getAttribute('meta[name=csrf]', 'content');
   const api = async (path, body) => { const r = await page.request.post(BASE + path, { data: body, headers: { 'x-csrf': csrf, origin: BASE } }); assert.ok(r.ok(), `${path} ${r.status()}`); return r.json(); };
   ok('admin login with password + TOTP');
@@ -273,6 +277,9 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
     assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
   const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
   assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '443/udp', '80/tcp']);
+  const visit = (path, ua) => execFileSync('curl', ['-sk', '-o', '/dev/null', '-w', '%{http_code}', '-A', ua, BASE + path]).toString();
+  assert.deepEqual([visit('/', 'Mozilla/5.0 GPTBot/1.2'), visit('/login', 'sqlmap/1.8'), visit('/.env', 'Mozilla/5.0'), visit('/robots.txt', 'GPTBot/1.2'), visit('/', 'Mozilla/5.0 (iPhone) MicroMessenger/8.0')], ['403', '403', '404', '200', '200']);
+  ok('named AI crawlers and scanners are turned away, WeChat isn’t');
   ok('the server has no video route and publishes only 80, 443 and 3478');
 
   // ISEC provisioning: a signed lineup creates seat players with links + QR codes
