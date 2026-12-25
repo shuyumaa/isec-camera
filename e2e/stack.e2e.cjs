@@ -155,7 +155,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   });
   await blocked.goto(`${BASE}/grid/#${vAll.token}/${c.player.stream}`);
   await says(blocked, 'figure p', 'Can’t connect to this player’s network', 'viewer told why');
-  await says(blockedCam, '#msg', 'can’t connect to your network', 'player told what to do');
+  await says(blockedCam, '#msg', 'can’t reach your network', 'player told what to do');
   await blocked.close();
   const fine = await view(vAll.token, c.player.stream);
   await until(() => advancing(fine), 30000, 'plays once a connection is possible');
@@ -209,7 +209,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   ok('replacing a camera link takes a tampered page off the PD’s screen, and no picture outlives a minute without the server');
 
   const takeover = await goLive(a.link);
-  await says(cam, '#msg', 'Your link went live on another device', 'replaced text');
+  await says(cam, '#msg', 'You’re live on another device', 'replaced text');
   assert.equal(await cam.locator('#state').getAttribute('data-state'), 'idle');
   await takeover.close();
   await cam.click('#go');
