@@ -88,6 +88,8 @@ One setting for the whole site, changed with the **Delivery** button on the came
 | **Direct only** | Well under a second | One copy for each direct view that is open, none to the server | Live view (direct only). HLS links and playlists stop working. No picture if the two networks can't connect directly |
 
 The live view starts through the server even in the default setting, and is already much faster than HLS.
+Measured from camera to screen with everything on one machine: about 0.04 s by Direct or Relay, 6.6 s by HLS.
+Real networks add their own latency, twice for Relay because the video goes by way of the server.
 
 **Server load:** Direct only carries no video through the server. Direct, with server backup still receives one upload per player, so that HLS and the backup are ready.
 
