@@ -30,8 +30,8 @@ describe('PD access', () => {
       const grid = () => app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + token } });
       const list = () => app.inject({ url: '/lineup/' + token + '/index.m3u' });
       const response = await grid();
-      expect(response.json()).toEqual(allowed.map(p => ({ stream: p.stream,
-        name: p.name.replace(' · ', ' '), status: p === a ? 'ready' : 'offline' })));
+      expect(response.json().feeds).toEqual(allowed.map(p => ({ stream: p.stream,
+        name: p.name.replace(' · ', ' '), paths: p === a ? ['relay', 'hls'] : [] })));
       const playlist = await list();
       expect(playlist.headers['cache-control']).toContain('no-store');
       expect(playlist.body.split('\n').filter(line => line.startsWith('https:')))

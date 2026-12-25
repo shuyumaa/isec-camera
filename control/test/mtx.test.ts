@@ -43,4 +43,26 @@ describe('MediaMTX API client', () => {
     expect(await mtx.livePaths()).toEqual([{ stream: 'aaaaaaaaaaaa', since: Date.parse('2026-12-12T10:00:00Z'), bytesReceived: 1000, codec: 'H264' }]);
     api.close();
   });
+  it('readers() lists WebRTC read sessions on live paths, and kickSession() kicks one', async () => {
+    const api = await fakeApi({
+      'GET /v3/webrtcsessions/list?itemsPerPage=1000': () => [200, { items: [
+        { id: '11111111-2222-3333-4444-555555555555', state: 'read', path: 'live/aaaaaaaaaaaa' },
+        { id: 'pub', state: 'publish', path: 'live/aaaaaaaaaaaa' },
+        { id: '../x', state: 'read', path: 'live/aaaaaaaaaaaa' },
+        { id: 'odd', state: 'read', path: 'weird' }] }],
+      'POST /v3/webrtcsessions/kick/sess-1': () => [200, {}],
+    });
+    const mtx = createMtx(api.url, 'secret');
+    expect(await mtx.readers()).toEqual([{ id: '11111111-2222-3333-4444-555555555555', stream: 'aaaaaaaaaaaa' }]);
+    expect(await mtx.kickSession('sess-1')).toBe(true);
+    expect(await mtx.kickSession('gone')).toBe(false);
+    expect(await mtx.kickSession('../x')).toBe(false);
+    expect(api.calls.length).toBe(3);
+    api.close();
+  });
+  it('readers() throws when the API does', async () => {
+    const api = await fakeApi({});
+    await expect(createMtx(api.url, 'secret').readers()).rejects.toThrow();
+    api.close();
+  });
 });

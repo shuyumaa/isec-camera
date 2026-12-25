@@ -66,7 +66,7 @@ describe('player session API', () => {
     const t = newToken(); const p = db.createPlayer('niko', t.hash);
     const ok = await app.inject({ method: 'POST', url: '/api/player/session', headers: { origin: ORIGIN }, payload: { token: t.token } });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toEqual({ name: 'niko', whip: `/live/${p.stream}/whip` });
+    expect(ok.json()).toEqual({ name: 'niko', whip: `/live/${p.stream}/whip`, delivery: 'server', stun: ['stun:cam.example.test:3478'] });
     const bad = await app.inject({ method: 'POST', url: '/api/player/session', headers: { origin: ORIGIN }, payload: { token: newToken().token } });
     expect(bad.statusCode).toBe(404);
   });

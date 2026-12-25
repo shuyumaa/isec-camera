@@ -32,14 +32,17 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
     reply.header('Cache-Control', 'private, no-store');
     const players = feeds(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
     if (!players) return reply.code(403).send();
-    const now = Date.now();
-    const fresh = ctx.lastPoll !== null && now - ctx.lastPoll < 5000;
-    return reply.send(players.map(p => {
+    const delivery = ctx.db.delivery();
+    return reply.send({ delivery, stun: ctx.cfg.stun, feeds: players.map(p => {
       const live = ctx.live.get(p.stream);
-      const status = !fresh ? 'unknown' : !live ? 'offline' : live.packaging ? 'ready'
-        : now - live.since < 15_000 ? 'starting' : 'stalled';
-      return { ...p, status };
-    }));
+      // Ways to watch, best first.
+      const paths = [
+        delivery !== 'server' && ctx.direct.online(p.stream) && 'direct',
+        delivery !== 'direct' && live && 'relay',
+        delivery !== 'direct' && live?.packaging && 'hls',
+      ].filter(Boolean);
+      return { ...p, paths };
+    }) });
   });
 
   app.get('/grid/', async (_req, reply) => reply.header('Cache-Control', 'no-store')

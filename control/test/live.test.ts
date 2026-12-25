@@ -10,7 +10,7 @@ describe('live poller', () => {
     const db = openDb(':memory:'); const ctx = makeCtx(db, testConfig());
     const p = db.createPlayer('a', newToken().hash);
     let bytes = 0; const reconciled: string[][] = [];
-    const mtx = { livePaths: async () => [{ stream: p.stream, since: 1000, bytesReceived: bytes, codec: 'H264' }, { stream: 'zzzzzzzzzzzz', since: 1, bytesReceived: 1, codec: 'H264' }], kick: async () => true };
+    const mtx = { livePaths: async () => [{ stream: p.stream, since: 1000, bytesReceived: bytes, codec: 'H264' }, { stream: 'zzzzzzzzzzzz', since: 1, bytesReceived: 1, codec: 'H264' }], kick: async () => true, readers: async () => [], kickSession: async () => true };
     const pk = { reconcile: async (l: { stream: string }[]) => { reconciled.push(l.map(x => x.stream)); }, running: () => true, playlistFresh: () => true, dirBytes: () => 0 };
     await pollOnce(ctx, mtx as any, pk as any, 0);
     bytes = 1_250_000; // 10 Mbit in 1s
@@ -23,7 +23,7 @@ describe('live poller', () => {
     const db = openDb(':memory:'); const ctx = makeCtx(db, testConfig());
     const p = db.createPlayer('a', newToken().hash);
     ctx.live.set(p.stream, { since: 1, bytesReceived: 1, bitrateKbps: 1, codec: 'H264', packaging: true });
-    await pollOnce(ctx, { livePaths: async () => [] } as any, { reconcile: async () => {}, running: () => false, dirBytes: () => 0 } as any, 0);
+    await pollOnce(ctx, { livePaths: async () => [], readers: async () => [] } as any, { reconcile: async () => {}, running: () => false, dirBytes: () => 0 } as any, 0);
     expect(ctx.live.size).toBe(0);
   });
 });

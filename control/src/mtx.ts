@@ -10,13 +10,25 @@ export function createMtx(base: string, secret: string) {
     const body = r.headers.get('content-type')?.includes('json') ? await r.json().catch(() => null) : null;
     return { ok: r.ok, body: body as any };
   };
+  const kickSession = async (id: string): Promise<boolean> =>
+    /^[\w-]{1,64}$/.test(id) && ((await call('POST', `/v3/webrtcsessions/kick/${id}`).catch(() => null))?.ok ?? false);
   return {
+    kickSession,
+    /** WebRTC sessions reading a live path (the relay). */
+    async readers(): Promise<{ id: string; stream: string }[]> {
+      const r = await call('GET', '/v3/webrtcsessions/list?itemsPerPage=1000');
+      if (!r.ok || !Array.isArray(r.body?.items)) throw new Error('mediamtx api error');
+      return r.body.items.flatMap((it: any) => {
+        const m = /^live\/([a-z0-9]{12})$/.exec(String(it?.path));
+        return m && it.state === 'read' && typeof it.id === 'string' && /^[\w-]{1,64}$/.test(it.id) ? [{ id: it.id, stream: m[1]! }] : [];
+      });
+    },
     async kick(stream: string): Promise<boolean> {
       if (!isStreamId(stream)) return false;
       const r = await call('GET', `/v3/paths/get/live/${stream}`).catch(() => null);
       const src = r?.ok ? r.body?.source : null;
-      if (!src || src.type !== 'webRTCSession' || typeof src.id !== 'string' || !/^[0-9a-f-]{36}$|^[\w-]{1,64}$/.test(src.id)) return false;
-      return (await call('POST', `/v3/webrtcsessions/kick/${encodeURIComponent(src.id)}`).catch(() => null))?.ok ?? false;
+      if (!src || src.type !== 'webRTCSession' || typeof src.id !== 'string') return false;
+      return kickSession(src.id);
     },
     async livePaths(): Promise<LivePath[]> {
       const r = await call('GET', '/v3/paths/list?itemsPerPage=1000');

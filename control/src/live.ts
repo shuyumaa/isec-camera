@@ -4,15 +4,40 @@ import type { Packager } from './packager.js';
 
 export const MAX_KBPS = 40_000;          // 2× the 4K target; anything above is abuse or a broken encoder
 export const MAX_HLS_BYTES = 256 * 1024 * 1024; // per stream on the shared tmpfs
+const READER_GRACE_MS = 15_000;          // a session the hook has just approved may not be listed yet
+
+/** Ends direct views and stations that are no longer permitted. Needs nothing from MediaMTX. */
+export function sweepDirect(ctx: Ctx, now = Date.now()) {
+  const allowed = ctx.db.delivery() !== 'server';
+  ctx.direct.sweep({
+    station: (stream, player, since) => { const p = ctx.db.playerByStream(stream); return !!p && p.id === player && p.rotatedAt <= since; },
+    view: (hash, stream) => allowed && ctx.db.viewerAllows(hash, stream),
+  }, now);
+}
+
+/** Kicks relay readers the hook never approved (e.g. after a restart) or would not approve any more. */
+async function sweepReaders(ctx: Ctx, mtx: Pick<Mtx, 'readers' | 'kickSession'>, now: number) {
+  const list = await mtx.readers();
+  const relay = ctx.db.delivery() !== 'direct';
+  for (const { id, stream } of list) {
+    const r = ctx.readers.get(id);
+    if (!relay || r?.stream !== stream || !ctx.db.viewerAllows(r.hash, stream)) void mtx.kickSession(id).catch(() => false);
+  }
+  const open = new Set(list.map(r => r.id));
+  for (const [id, r] of ctx.readers) if (!open.has(id) && now - r.at >= READER_GRACE_MS) ctx.readers.delete(id);
+}
 
 /**
  * One poll: MediaMTX live paths → ctx.live (with bitrate), and packager reconciliation for active players only.
  * Also the enforcement point: it kicks publishers that should not be on air — revoked players, sessions that
  * began before their token was rotated (so a failed kick at rotate time is retried every second), streams far
- * over the bitrate cap, and streams whose HLS output grows without bound.
+ * over the bitrate cap, streams whose HLS output grows without bound, any publisher while delivery is direct,
+ * and relay readers without permission.
  */
-export async function pollOnce(ctx: Ctx, mtx: Pick<Mtx, 'livePaths' | 'kick'>, pk: Pick<Packager, 'reconcile' | 'running' | 'dirBytes' | 'playlistFresh'>, now = Date.now()) {
+export async function pollOnce(ctx: Ctx, mtx: Pick<Mtx, 'livePaths' | 'kick' | 'readers' | 'kickSession'>, pk: Pick<Packager, 'reconcile' | 'running' | 'dirBytes' | 'playlistFresh'>, now = Date.now()) {
   const all = await mtx.livePaths();
+  await sweepReaders(ctx, mtx, now).catch(() => {});   // a failure here must not stop publisher enforcement
+  const upload = ctx.db.delivery() !== 'direct';
   const dt = Math.max(1, now - (ctx.lastPoll ?? now));
   const { strikes } = ctx;
   for (const [stream, report] of ctx.reported) if (now - report.at >= 10_000) ctx.reported.delete(stream);
@@ -20,7 +45,7 @@ export async function pollOnce(ctx: Ctx, mtx: Pick<Mtx, 'livePaths' | 'kick'>, p
   const next = new Map<string, LiveInfo>();
   const paths = all.filter(l => {
     const p = ctx.db.playerByStream(l.stream);
-    if (!p || p.rotatedAt > l.since || (p.seat && p.createdAt > l.since)) { kick(l.stream); return false; }
+    if (!upload || !p || p.rotatedAt > l.since || (p.seat && p.createdAt > l.since)) { kick(l.stream); return false; }
     const prev = ctx.live.get(l.stream);
     if (prev?.since !== l.since) strikes.delete(l.stream);
     const kbps = prev?.since === l.since ? ((l.bytesReceived - prev.bytesReceived) * 8) / dt : 0;
@@ -46,6 +71,7 @@ export async function pollOnce(ctx: Ctx, mtx: Pick<Mtx, 'livePaths' | 'kick'>, p
 export function startPoller(ctx: Ctx, mtx: Mtx, pk: Packager, everyMs = 1000) {
   let busy = false;
   const t = setInterval(async () => {
+    try { sweepDirect(ctx); } catch (e) { console.error(`direct sweep failed: ${(e as Error).message}`); }
     if (busy) return; busy = true;
     try { await pollOnce(ctx, mtx, pk); } catch { /* MediaMTX restarting; keep last state */ } finally { busy = false; }
   }, everyMs);

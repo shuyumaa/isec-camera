@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import type { Ctx } from '../app.js';
+import type { Ctx, LiveInfo } from '../app.js';
 import { requireAdmin } from './auth.js';
 import { newToken, isStreamId } from '../tokens.js';
+import { DELIVERIES, type Delivery, type Player } from '../db.js';
 import { dashboardPage } from '../views/pages.js';
 import { qrSvg } from '../qr.js';
 
@@ -20,8 +21,26 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     reply.headers(noStore).type('text/html').send(dashboardPage({ csrf: (req as any).session.csrf, user: ctx.db.adminById((req as any).session.adminId)?.username ?? '' }).v));
 
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
-    const players = ctx.db.listPlayers().map(p => ({ ...p, live: ctx.live.get(p.stream) ?? null }));
-    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now: Date.now(), lastPoll: ctx.lastPoll });
+    const delivery = ctx.db.delivery(), now = Date.now();
+    // A camera with no server feed can still be on air: its page is polling for direct viewers.
+    const direct = (p: Player): LiveInfo | null => {
+      const station = delivery === 'server' ? undefined : ctx.direct.online(p.stream, now);
+      if (station?.player !== p.id) return null;
+      const rep = ctx.reported.get(p.stream);
+      const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
+      return { since: station.since, bytesReceived: 0, bitrateKbps: sent?.kbps ?? 0, codec: '', packaging: false, direct: true,
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) };
+    };
+    const players = ctx.db.listPlayers().map(p => ({ ...p, live: ctx.live.get(p.stream) ?? direct(p) }));
+    return reply.headers(noStore).send({ delivery, players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now: Date.now(), lastPoll: ctx.lastPoll });
+  });
+
+  app.post('/api/delivery', { preHandler: api }, async (req, reply) => {
+    const delivery = (req.body as any)?.delivery as Delivery;
+    if (!DELIVERIES.includes(delivery)) return reply.code(400).send({ error: 'Choose a delivery mode.' });
+    ctx.db.setDelivery(delivery);
+    ctx.direct.wake();   // live player pages hear about it at once
+    return reply.headers(noStore).send({ delivery });
   });
 
   app.post('/api/players', { preHandler: api }, async (req, reply) => {
