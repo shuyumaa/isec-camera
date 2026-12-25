@@ -56,7 +56,7 @@ start() {
   if git diff --name-only "$1" "$2" | grep -q '^deploy/.*addy'; then docker compose up -d --force-recreate --no-deps caddy >/dev/null 2>&1 || return 1; fi
   healthy
 }
-health() { timeout 10 docker compose exec -T control wget -qO- http://127.0.0.1:3000/healthz 2>/dev/null; }
+health() { timeout 10 docker compose exec -T control wget -qO- http://127.0.0.1:3000/healthz 2>/dev/null | head -c 16; }   # it could answer without end
 healthy() { local i; for i in $(seq "${TRIES:-30}"); do [[ $(health) =~ ^(free|busy)$ ]] && return 0; sleep "${PAUSE:-2}"; done; return 1; }
 
 say() { echo "$2" > run/status/message; state "$1"; }

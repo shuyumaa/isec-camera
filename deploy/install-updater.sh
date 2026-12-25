@@ -21,6 +21,7 @@ Type=oneshot
 Environment=HOME=/root
 ExecStart=/bin/bash $ROOT/deploy/updater.sh
 TimeoutStartSec=20min
+MemoryMax=1G
 UNIT
 cat > /etc/systemd/system/isec-camera-updater.timer <<UNIT
 [Unit]

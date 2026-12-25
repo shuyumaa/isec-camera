@@ -55,13 +55,12 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     const totpOk = !!admin && pwOk && verifyTotp(admin.totpSecret, b.totp, Date.now(), ctx.totpUsed, admin.id);
     // The per-account lock counts failures only and never blocks the right password + code: an attacker who
     // knows the username must not be able to keep the admin out (TOTP already makes guessing infeasible).
-    if (!admin || !pwOk || !totpOk) {
+    const { id, hash } = newSessionId();
+    if (!admin || !pwOk || !totpOk || !ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS)) {
       if (!ctx.limit.loginUser.hit(userKey)) return tooMany();
       return reply.code(401).type('text/html').send(loginPage({ error: 'Those details don’t match. Check the password and the 6-digit code.' }).v);
     }
     ctx.limit.loginUser.reset(userKey);
-    const { id, hash } = newSessionId();
-    ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS);
     if (device) ctx.limit.loginDevice.reset(device); else ctx.limit.login.reset(ipk);
     const attributes = (ms: number) => `Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${ms / 1000}`;
     reply.header('Set-Cookie', [`${COOKIE}=${id}; ${attributes(SESSION_MS)}`, `${DEVICE}=${newDevice(ctx.cfg.dataKey, admin.id, Date.now())}; ${attributes(DEVICE_MS)}`]);

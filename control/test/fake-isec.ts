@@ -9,7 +9,7 @@ const photo = () => `${randomUUID()}.png`;
 export const world = () => ({
   version: 'v1',
   teams: ['alpha', 'beta'].map(slug => ({ slug, name: `${slug} High`, tag: slug.slice(0, 3).toUpperCase(), school: 'School', coach: '',
-    players: [1, 2, 3, 4, 5, 6, 7].map(n => ({ slug: `${slug[0]}${n}`, nickname: `${slug[0]!.toUpperCase()}${n}`, name: `Person ${n}`, role: 'rifler', benched: n === 6, under14: false, photo: n === 2 ? null : photo() })) })),
+    players: [1, 2, 3, 4, 5, 6, 7].map(n => ({ slug: `${slug[0]}${n}`, nickname: `${slug[0]!.toUpperCase()}${n}`, name: `Person ${n}`, role: 'rifler', benched: n === 6, under14: false, photoByTeam: false, photo: n === 2 ? null : photo() })) })),
   events: [{ slug: 'cup', name: 'Winter Cup', startDate: '2026-12-01', endDate: '2026-12-31' }],
   matches: [{ id: 'm1', event: 'cup', stage: 'Final', bestOf: 3, status: 'live', start: new Date().toISOString(), teamA: 'alpha', teamB: 'beta', seriesA: 1, seriesB: 0 }],
 });

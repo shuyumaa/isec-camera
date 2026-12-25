@@ -94,7 +94,10 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
 
   function review(p: Player, device: string, note: string, front?: Uint8Array, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
     const db = ctx().db, waiting = db.checks(p.id).filter(c => c.state === 'review' && c.device !== device);
-    for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_PENDING + 1))) { pictures.delete(c.id); db.deleteCheck(c.id); }
+    for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_PENDING + 1))) {
+      if (fresh(c, p, Date.now())) tries += c.tries;   // a dropped request takes its place, not its tries: they still count
+      pictures.delete(c.id); db.deleteCheck(c.id);
+    }
     const c = save(p, device, { state: 'review', note, score, tries });
     pictures.delete(c.id);
     if (front) {
@@ -134,8 +137,10 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       const front = shots.subarray(0, FRAME_BYTES), side = shots.subarray(FRAME_BYTES);
       if (mode() === 'manual') return review(p, device, 'manual', front);
       if (!known.left) return review(p, device, 'tries', front);
-      const photo = ctx().isec.player(p.ref!)?.photo;
+      const { photo, photoByTeam } = ctx().isec.player(p.ref!) ?? {};
       if (!photo) return review(p, device, 'nophoto', front);
+      // A team can change its players' photos, so on its own that photo proves nothing.
+      if (photoByTeam) return review(p, device, 'teamphoto', front);
       if (engine.busy()) return review(p, device, 'busy', front);
       working.add(p.id);
       let r: Result;

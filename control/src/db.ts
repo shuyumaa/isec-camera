@@ -171,9 +171,11 @@ export function openDb(path: string) {
     deleteCheck(id: string) { q('DELETE FROM checks WHERE id=?').run(id); },
     // admins & sessions
     listAdmins(): { id: string; username: string }[] { return (q('SELECT id,username FROM admins ORDER BY username').all() as Row[]).map(r => ({ id: r.id, username: r.username })); },
-    /** Signs the person out everywhere. The last admin stays. */
+    /** Signs the person out everywhere and cancels the invites they made. The last admin stays. */
     deleteAdmin(id: string): boolean {
-      if (Number(q('DELETE FROM admins WHERE id=? AND (SELECT COUNT(*) FROM admins)>1').run(id).changes) !== 1) return false;
+      const name = this.adminById(id)?.username;
+      if (!name || Number(q('DELETE FROM admins WHERE id=? AND (SELECT COUNT(*) FROM admins)>1').run(id).changes) !== 1) return false;
+      q('DELETE FROM invites WHERE invited_by=?').run(name);   // or they could let themselves back in
       q('DELETE FROM sessions WHERE admin_id=?').run(id);
       return true;
     },
@@ -209,12 +211,13 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM admins WHERE id=?').get(id) as Row | undefined;
       return r && { id: r.id, username: r.username, pwHash: r.pw_hash, totpSecret: r.totp_secret };
     },
-    createSession(idHash: string, adminId: string, csrf: string, expiresAt: number) {
+    /** False if the admin was removed in the meantime. */
+    createSession(idHash: string, adminId: string, csrf: string, expiresAt: number): boolean {
       q('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
-      q('INSERT INTO sessions (id_hash,admin_id,csrf,expires_at) VALUES (?,?,?,?)').run(idHash, adminId, csrf, expiresAt);
+      return Number(q('INSERT INTO sessions (id_hash,admin_id,csrf,expires_at) SELECT ?,id,?,? FROM admins WHERE id=?').run(idHash, csrf, expiresAt, adminId).changes) === 1;
     },
     sessionByIdHash(idHash: string): { adminId: string; csrf: string } | undefined {
-      const r = q('SELECT * FROM sessions WHERE id_hash=? AND expires_at>?').get(idHash, Date.now()) as Row | undefined;
+      const r = q('SELECT * FROM sessions WHERE id_hash=? AND expires_at>? AND admin_id IN (SELECT id FROM admins)').get(idHash, Date.now()) as Row | undefined;
       return r && { adminId: r.admin_id, csrf: r.csrf };
     },
     deleteSession(idHash: string) { q('DELETE FROM sessions WHERE id_hash=?').run(idHash); },

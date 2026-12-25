@@ -31,6 +31,24 @@ describe('checking that it’s the player', () => {
     expect((await m.poll(token, d)).statusCode).toBe(200);
     expect((await m.admin('GET', `/api/checks/${c.id}/picture`)).statusCode).toBe(404);   // gone once decided
   });
+  it('asking for an admin from more browsers doesn’t give the tries back', async () => {
+    const m = await matchday([result(.1), result(.1), result(.1), result(.9)]), token = await m.token('M1-A1');
+    for (let i = 0; i < 3; i++) await m.check(token, device());
+    for (let i = 0; i < 6; i++) await m.post('/api/player/check/ask', { token, device: device() });
+    expect((await status(m, token, device())).left).toBe(0);
+    expect((await m.check(token, device())).json()).toEqual({ state: 'review' });
+    expect(m.asked).toHaveLength(3);
+  });
+  it('leaves it to an admin when the team chose the photo itself, or ISEC doesn’t say who did', async () => {
+    for (const photoByTeam of [true, undefined]) {
+      const m = await matchday([result(.9)]);
+      m.isec.state.feed.teams[0].players[0].photoByTeam = photoByTeam; m.isec.state.feed.version = 'v2';
+      await m.ctx.isec.sync();
+      expect((await m.check(await m.token('M1-A1'), device())).json()).toEqual({ state: 'review' });
+      expect(m.ctx.faces.pending()[0]).toMatchObject({ note: 'teamphoto', picture: true });
+      expect(m.asked).toHaveLength(0);
+    }
+  });
   it('doesn’t count a poor picture as a try', async () => {
     const none = { faces: 0, size: 0, turn: 0 };
     const m = await matchday([result(0, { front: none }), result(.9, { side: { faces: 1, size: 150, turn: 0 } }), result(.9, { front: { faces: 2, size: 150, turn: 0 } }), result(.9, { front: { faces: 1, size: 20, turn: 0 } })]);

@@ -117,7 +117,7 @@ Before a player from an ISEC lineup goes live, the system makes sure it's them. 
 
 | | What happens |
 |---|---|
-| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the ISEC photo. After three misses an admin decides. An admin also decides if there is no photo, the server is busy, or the player asks |
+| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the ISEC photo. After three misses an admin decides. An admin also decides if there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
 | **An admin decides** | You compare the picture with the ISEC photo. No face recognition runs |
 | **Off** | Anyone with the camera link can go live |
 

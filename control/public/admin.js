@@ -232,7 +232,7 @@ function renderStations() {
 }
 
 // ---- people to check ----
-const WHY = { manual: 'Checks are set to manual.', tries: 'Three tries didn’t match.', nophoto: 'There’s no usable photo on ISEC.', busy: 'Too many checks at once.', engine: 'The automatic check didn’t work.', asked: 'Asked for an admin, without a picture.' };
+const WHY = { manual: 'Checks are set to manual.', tries: 'Three tries didn’t match.', nophoto: 'There’s no usable photo on ISEC.', teamphoto: 'The team changed this ISEC photo itself, so look closely.', busy: 'Too many checks at once.', engine: 'The automatic check didn’t work.', asked: 'Asked for an admin, without a picture.' };
 let previousChecks = '';
 function renderChecks() {
   const key = state.checks.map(c => c.id + c.at + c.picture).join();

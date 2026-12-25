@@ -49,6 +49,22 @@ describe('admin accounts', () => {
     expect(m.db.sessionByIdHash('h')).toBeUndefined();
     expect(m.db.deleteAdmin(me.id)).toBe(false);
   });
+  it('an admin removed while signing in stays out', async () => {
+    const m = await mk(), secret = m.secret, pw = m.db.adminByUsername('sean')!.pwHash, other = m.db.createAdmin('pd-one', pw, secret);
+    const run = m.ctx.login.run;
+    m.ctx.login.run = async fn => { const ok = await run(fn); m.db.deleteAdmin(other.id); return ok; };
+    const wait = m.app.inject({ method: 'POST', url: '/login', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ username: 'pd-one', password: 'correct horse battery', totp: totpAt(secret, Date.now()) }).toString() });
+    const r = await wait;
+    expect(r.statusCode).toBe(401);
+    expect(r.headers['set-cookie']).toBeUndefined();
+  });
+  it('removing an admin cancels the invites they made, and only those', async () => {
+    const m = await mk(), other = m.db.createAdmin('pd-one', 'x', 'y'), soon = Date.now() + 1e6;
+    m.db.createInvite({ tokenHash: 'a', username: 'back-door', totpEnc: 'x', invitedBy: 'pd-one', expiresAt: soon });
+    m.db.createInvite({ tokenHash: 'b', username: 'pd-two', totpEnc: 'x', invitedBy: 'sean', expiresAt: soon });
+    m.db.deleteAdmin(other.id);
+    expect(m.db.listInvites().map(i => i.username)).toEqual(['pd-two']);
+  });
   it('stops guessing at codes', async () => {
     const m = await mk();
     for (let i = 0; i < 10; i++) await m.admin('POST', '/api/admins', { username: 'pd-one', code: '000000' });

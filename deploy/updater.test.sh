@@ -8,7 +8,7 @@ mkdir "$T/bin"; export PATH="$T/bin:$PATH" T
 cat > "$T/bin/docker" <<'D'
 #!/usr/bin/env bash
 echo "$*" >> "$T/docker.log"
-case "$*" in *healthz*) grep -q broken "$T/server/app" && exit 1; cat "$T/health" ;; *logs*) echo "a log line" ;; esac
+case "$*" in *healthz*) grep -q broken "$T/server/app" && exit 1; [[ -e "$T/flood" ]] && { for i in {1..200}; do printf '%65536s' x || exit; echo "$i" > "$T/flood"; done; exit; }; cat "$T/health" ;; *logs*) echo "a log line" ;; esac
 D
 chmod +x "$T/bin/docker"; echo free > "$T/health"
 git init -q -b main "$T/origin"; mkdir "$T/origin/deploy"; cp "$HERE/updater.sh" "$T/origin/deploy/"; echo one > "$T/origin/app"; echo run/ > "$T/origin/.gitignore"
@@ -22,6 +22,7 @@ push two "Second change"; echo busy > "$T/health"; run
 ok "waits while a camera is live, and lists the change" 'app one && grep -qx "Second change" "$T/server/run/status/changes"'
 ask update; ok "an admin can update anyway" 'app two && state "message=Updated."'
 echo free > "$T/health"; push three "Third"; run; ok "updates by itself when nobody is live" 'app three'
+touch "$T/flood"; push flood "Flood"; run; ok "doesn't take in endless output from the web server" 'app three && [[ $(cat "$T/flood") -lt 5 ]]'; rm "$T/flood"
 push broken "Bad"; run; ok "goes back when the new version doesn't start" 'app three && state "previous version is running"'
 : > "$T/docker.log"; run; ok "doesn't try a bad version again" 'app three && ! grep -q build "$T/docker.log"'
 push four "Fixed"; run; ok "installs the fix" 'app four'

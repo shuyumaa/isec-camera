@@ -7,7 +7,7 @@ import { followMatches } from './stations.js';
  * Reads teams, rosters, events, matches and player photos from isec.net.cn (GET /api/camera/v1/…), signed with the same
  * HMAC as ISEC's own requests to us. The last good copy is kept in the database, so an outage of ISEC changes nothing here.
  */
-export interface FeedPlayer { slug: string; nickname: string; name: string; role: string; benched: boolean; under14: boolean; photo: string | null }
+export interface FeedPlayer { slug: string; nickname: string; name: string; role: string; benched: boolean; under14: boolean; photo: string | null; photoByTeam: boolean }
 export interface FeedTeam { slug: string; name: string; tag: string; school: string; coach: string; players: FeedPlayer[] }
 export interface FeedEvent { slug: string; name: string; startDate: string; endDate: string }
 export type MatchStatus = 'live' | 'upcoming' | 'completed';
@@ -32,7 +32,7 @@ export function parseFeed(raw: string): Feed {
       slug: slug(t.slug), name: text(t.name), tag: text(t.tag, 8), school: text(t.school), coach: text(t.coach),
       players: list(t.players).slice(0, 50).map(p => ({
         slug: slug(p.slug), nickname: text(p.nickname, 40), name: text(p.name), role: text(p.role, 16), benched: p.benched === true, under14: p.under14 === true,
-        photo: typeof p.photo === 'string' && PHOTO.test(p.photo) ? p.photo : null,
+        photo: typeof p.photo === 'string' && PHOTO.test(p.photo) ? p.photo : null, photoByTeam: p.photoByTeam !== false,
       })).filter(p => p.slug && p.nickname),
     })).filter(t => t.slug && t.name),
     events: list(b.events).slice(0, 2000).map(e => ({ slug: slug(e.slug), name: text(e.name), startDate: text(e.startDate, 10), endDate: text(e.endDate, 10) })).filter(e => e.slug),
