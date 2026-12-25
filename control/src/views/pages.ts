@@ -22,7 +22,13 @@ ${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
 <body>${SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
 ${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}</header>
-${body}</body></html>`;
+${body}<footer class="foot">© ${String(new Date().getFullYear())} ISEC</footer></body></html>`;
+}
+
+/** What a visitor without a link sees. */
+export function homePage(): Safe {
+  return layout('Welcome', html`<main class="home"><img src="/static/tally-wave.webp" alt="" width="520" height="520">
+<h1>Scan your QR code or open your camera link</h1></main>`);
 }
 
 export function loginPage(o: { error?: string }): Safe {
@@ -167,10 +173,9 @@ ${common}`, { ...o, at: '/', styles: ['admin'], scripts: ['/static/admin.js'] })
 }
 
 export function playerPage(): Safe {
-  // Text is filled in by player.js in English or Simplified Chinese; data-t keys name the strings.
+  // player.js fills in the words again from player-i18n.js; data-t keys name them.
   return layout('Camera', html`<div class="player-wrap"><main class="player" id="player">
-<div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span>
-<button id="lang" class="btn ghost lang" type="button" lang="zh-CN">中文</button></div>
+<div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span></div>
 <div class="stage"><video id="preview" autoplay muted playsinline></video><div class="hint" id="hint"><p id="hint-text" data-t="checking" role="status">Checking your link…</p>
 <button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" aria-hidden="true" hidden><span class="way"><i></i><i></i><i></i></span><b class="tick"></b></div><p class="cue" id="cue" role="status" hidden></p></div>
 <section class="setup" id="setup" aria-labelledby="su-h" hidden><div class="progress" id="su-bar" role="img"><i></i><i></i><i></i><i></i></div>

@@ -17,7 +17,7 @@ All in `@layer tokens`, once for light and once for dark in a `prefers-color-sch
 | Warning badge | `#fae19e` with `#4b3900` | `#e2b623` at 24% with `#eec448` |
 | Border, control border | black at 8%, `#d4d4d4` | white at 10%, `#525252` |
 
-- **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. Chinese uses the system font.
+- **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. English only, as on ISEC. A player's Chinese name uses the system font.
 - **Space:** a 4 px scale. **Radius:** 10 px controls, 12 px cards and dialogs, full for badges.
 - **Height:** controls are 32 px, and 44 px on touch screens.
 
@@ -48,6 +48,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
 - Say it once, and only if someone needs it to act. No intro that repeats a heading, no text explaining a control that is clear by its label.
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
+- Every page ends with "© 2026 ISEC" (the current year), except the live view, which goes on air.
 - No ISEC or Meta logo. The header shows Tally's face and "ISEC Camera".
 
 ## Tally
@@ -55,6 +56,8 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas and exported as WebP: warm rust fur, cream mask, dark legs, green headset lights. Eight poses, one meaning each: wave (welcome), camera (allow it), place (put it here), check (looking closely), cheer (ready), wait (an admin is looking), oops (try again), sleep (match over). The colour in setup is Tally's; the controls around stay neutral. Shown at 240 px alone and smaller beside the camera picture, so the button stays on screen.
 
 Twenty more poses and a desk scene are for guides and other print, in `design/mascot/guide/`: scanning the card, turning the head, a phone hotspot and so on. The site doesn't load them. No sparkles in new poses.
+
+Pictures can't be dragged, long-pressed or saved from a menu, and Tally's files open only inside these pages. That stops casual copying. A screenshot always works.
 
 The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 

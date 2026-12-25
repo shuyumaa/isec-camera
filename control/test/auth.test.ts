@@ -64,9 +64,9 @@ describe('admin login', () => {
     const { app } = await setup();
     expect((await app.inject({ url: '/login' })).headers['referrer-policy']).toBe('same-origin');
   });
-  it('dashboard without session redirects to /login; API returns 401', async () => {
+  it('admin pages without a session redirect to /login; API returns 401', async () => {
     const { app } = await setup();
-    expect((await app.inject({ url: '/' })).statusCode).toBe(303);
+    for (const url of ['/matches', '/settings', '/latency']) expect((await app.inject({ url })).headers.location, url).toBe('/login');
     expect((await app.inject({ url: '/api/status' })).statusCode).toBe(401);
   });
   it('state-changing admin request without CSRF token is 403', async () => {
