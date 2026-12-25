@@ -177,7 +177,7 @@ export function playerPage(): Safe {
 <div class="field" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" data-t="camera">Camera</span><div class="seg">
 <button type="button" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" data-facing="back" aria-pressed="false" data-t="back">Back</button></div></div>
 <label class="field" id="camera-f" hidden><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
-<label class="field"><span data-t="quality">Quality</span><select id="quality" disabled><option value="ld" data-t="q-ld">480p</option><option value="sd" data-t="q-sd">720p</option><option value="hd" data-t="q-hd">1080p</option><option value="uhd" data-t="q-uhd">4K</option></select></label>
+<label class="field"><span data-t="quality">Quality</span><select id="quality" disabled><option value="low" data-t="q-low">360p</option><option value="ld" data-t="q-ld" selected>480p</option><option value="sd" data-t="q-sd">720p</option></select></label>
 <p id="pre" class="muted" aria-live="polite"></p>
 <p id="msg" class="banner" role="status" aria-live="polite"></p>
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>

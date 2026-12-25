@@ -16,7 +16,7 @@ player browser ═════════ video, DTLS-SRTP ══════�
 isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lineups
 ```
 
-- **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 720p (2.5 Mbps), 1080p (6 Mbps) or 4K (20 Mbps). When the connection is slow, the picture gets softer before it gets smaller.
+- **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
 - **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes, in English or Chinese.
 - **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
@@ -28,7 +28,7 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 Read this before relying on it for a show.
 
 - **Some pairs need the relay.** Many mobile carriers, campuses and companies don't allow a direct connection. Those pictures go through the server on port 3478, over UDP, or over TCP where UDP is blocked. Browsers choose the direct path whenever there is one. A relayed picture is a little later, and each one uses its bitrate twice on the server, once in and once out: ten relayed 480p views need about 12 Mbps each way. **Rehearse with every player on the network they will use.**
-- **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 6 Mbps at 1080p. Two views use twice that. Every OBS source, grid and browser tab counts.
+- **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. Two views use twice that. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
@@ -90,9 +90,9 @@ Coming from a version with HLS:
 
 **When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
 
-**Camera admin.** **Needs attention** lists players waiting for a check or refused, below 480p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+**Camera admin.** **Needs attention** lists players waiting for a check or refused, below 240p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
 
-**Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick more only if the camera will be shown large and the upload is fast. The page is in English and Simplified Chinese.
+**Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick 360p on a weak connection, and 720p only if the camera will be shown large and the upload is fast. The page is in English and Simplified Chinese.
 
 **PD.** On the board, open **PD access** and create one for a seat, a station or everyone. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. Then choose it under **View links for** and copy:
 
@@ -108,7 +108,7 @@ Anyone who has a view link can watch, so treat it like a password.
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 216 Mbps at 1080p, and one view from every player. Use station access for a smaller grid. There is no audio.
+A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 Mbps at 720p, and one view from every player. Use station access for a smaller grid. There is no audio.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
 

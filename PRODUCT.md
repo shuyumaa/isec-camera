@@ -11,7 +11,7 @@ web
 - **Admins: Sean plus PD/staff** (several accounts, all equal). On match day they watch who is live and at what quality, send camera links, and copy view links into OBS or vMix.
 
 ## Product Purpose
-Get every player's camera into the broadcast with no app install and without hurting their game (480p by default, up to 4K by choice). Success is that every player is live at a usable resolution before the match, and that nobody outside the production can watch or go live as a player.
+Get every player's camera into the broadcast with no app install and without hurting their game (480p by default, 360p or 720p by choice). Success is that every player is live at a usable resolution before the match, and that nobody outside the production can watch or go live as a player.
 
 ## Positioning
 Video goes straight from the player's browser to the PD's, encrypted between the two. ISEC's own server introduces them. Where two networks don't allow that, it passes the encrypted packets on and can't read them.

@@ -3,7 +3,7 @@ import { hashToken, newToken } from '../src/tokens.js';
 import { ORIGIN, login, setup } from './helpers.js';
 import { feedStatus, filterPlayers, covers, liveUrl } from '../public/board-core.js';
 import { parseLink } from '../public/watch.js';
-import { acquire, ladderFor, QUALITY } from '../public/player-core.js';
+import { acquire } from '../public/player-core.js';
 
 describe('PD access', () => {
   it('enforces the same player, station or full scope for the live view', async () => {
@@ -75,7 +75,8 @@ describe('match day monitoring', () => {
     const now = 20_000;
     expect(feedStatus(live,now)).toEqual({ label: 'Live', kind: 'live' });
     expect(feedStatus({ ...live, width: 854, height: 480 },now).label).toBe('Live');
-    expect(feedStatus({ ...live, height: 360 },now).label).toBe('Low resolution');
+    expect(feedStatus({ ...live, width: 480, height: 270 },now).label).toBe('Live');   // 360p during big movement
+    expect(feedStatus({ ...live, width: 320, height: 180 },now).label).toBe('Low resolution');
     expect(feedStatus({ ...live, fps: 12 },now).label).toBe('Low frame rate');
     const { width, height, fps, ...silent } = live;
     expect(feedStatus(silent,1000).label).toBe('Live');
@@ -96,7 +97,6 @@ describe('match day monitoring', () => {
   });
 
   it('respects an explicit 720p selection through camera fallback', async () => {
-    expect(ladderFor('sd')).toEqual([QUALITY.sd]);
     const widths: number[] = [];
     await acquire(async c => {
       widths.push(c.video.width.ideal);

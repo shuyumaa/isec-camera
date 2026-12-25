@@ -1,18 +1,18 @@
 // Shared by the player page and the live view (no DOM). Unit-tested in Node.
-// The default is 480p: a face-cam is shown small, and 1080p can use up a player's upload while they play.
+// A face-cam is shown small, and the player's game needs the upload more. So 720p is the most, and 480p the default.
 export const QUALITY = {
-  uhd: { label: '4K', width: 3840, height: 2160, fps: 30, kbps: 20000 },
-  hd: { label: '1080p', width: 1920, height: 1080, fps: 30, kbps: 6000 },
-  sd: { label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 },
+  low: { label: '360p', width: 640, height: 360, fps: 30, kbps: 700 },
   ld: { label: '480p', width: 854, height: 480, fps: 30, kbps: 1200 },
+  sd: { label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 },
 };
+export const qualityFor = name => QUALITY[name] ?? QUALITY.ld;
 
-const LADDERS = { uhd: ['uhd', 'hd', 'sd'], hd: ['hd', 'sd'], sd: ['sd'], ld: ['ld'] };
-export const ladderFor = q => (LADDERS[q] ?? LADDERS.ld).map(k => QUALITY[k]);
-
-export function bitrateKbps(w, h) {
-  const short = Math.min(w, h);
-  return short >= 2160 ? QUALITY.uhd.kbps : short >= 1080 ? QUALITY.hd.kbps : short >= 720 ? QUALITY.sd.kbps : QUALITY.ld.kbps;
+/** What a view gets from a camera with these track settings. One that gives more than was chosen is scaled down. */
+export function sending({ width, height, frameRate }, quality) {
+  const q = qualityFor(quality), w = width ?? q.width, h = height ?? q.height;
+  const scale = Math.max(1, Math.min(w, h) / q.height), short = Math.min(w, h) / scale;
+  const { kbps } = short >= QUALITY.sd.height ? QUALITY.sd : short >= QUALITY.ld.height ? QUALITY.ld : QUALITY.low;
+  return { w: Math.round(w / scale), h: Math.round(h / scale), kbps, fps: Math.min(q.fps, Math.round(frameRate ?? q.fps)), scale };
 }
 
 /** Camera choice: an exact device (desktop list / extra lenses) or front/back on phones. */
@@ -27,13 +27,60 @@ export function source(pick) {
 export const connectionWarning = (availableKbps, targetKbps) =>
   typeof availableKbps === 'number' && availableKbps < targetKbps * 0.9 ? 'slow' : '';
 
+/** Limits what one view may use. The browser must not shrink the picture as well: createEaser does, and sooner. */
+export function limitEncoding(p, { kbps, fps, scale }) {
+  p.degradationPreference = 'maintain-resolution';
+  for (const e of p.encodings ?? []) { e.maxBitrate = kbps * 1000; e.maxFramerate = fps; e.scaleResolutionDownBy = scale; }
+  return p;
+}
+
+const EASE = [1, 1.5, 2], CALM_S = 8, CALM_MAX_S = 64;
+/**
+ * Big movement needs more data than a view may use, and its encoder then drops to about 7 frames a second. This shrinks
+ * the picture so that it stays smooth. Browsers can do that too, but take many seconds, because they count frames and
+ * few are left. Call `step` about once a second; true means that `scale` changed.
+ */
+export function createEaser() {
+  let level = 0, last, settling = false, calm = 0, wait = CALM_S, back = Infinity;   // back: seconds since the size was raised
+  const change = by => { level += by; calm = 0; settling = true; return true; };
+  return {
+    get scale() { return EASE[level]; },
+    /** `frames`: encoded so far. `camera`: frames a second it gets from the camera. `at`: ms. */
+    step({ frames, camera, at }) {
+      const before = last;
+      last = { frames, at };
+      if (!before || !camera || at <= before.at) return false;
+      back++;
+      if (settling) { settling = false; return false; }
+      const kept = (frames - before.frames) * 1000 / (at - before.at) / camera;
+      if (kept < .75) {
+        calm = 0;
+        if (level === EASE.length - 1) return false;
+        if (back <= 5) wait = Math.min(wait * 2, CALM_MAX_S); else if (back > 60) wait = CALM_S;
+        back = Infinity;
+        return change(kept < .5 ? EASE.length - 1 - level : 1);
+      }
+      if (!level || kept < .9 || ++calm < wait) return false;
+      back = 0;
+      return change(-1);
+    },
+  };
+}
+
+/** What to tell the player. `limitation` is 'bandwidth' whenever movement fills the limit too, so ask the measured uplink. */
+export function sendingAdvice(limitation, availableKbps, targetKbps) {
+  if (limitation === 'cpu') return 'cpu';
+  const slow = connectionWarning(availableKbps, targetKbps);
+  return slow && limitation === 'bandwidth' ? 'bandwidth' : slow;
+}
+
 export function sortCodecs(codecs) {
   const rank = c => {
     const m = c.mimeType.toLowerCase();
     if (m === 'video/h264') {
       const f = c.sdpFmtpLine ?? '';
       if (!/packetization-mode=1/.test(f)) return 1;
-      return /profile-level-id=64/.test(f) ? 0 : /profile-level-id=4d/.test(f) ? 0.3 : 0.6; // prefer High for 4K
+      return /profile-level-id=64/.test(f) ? 0 : /profile-level-id=4d/.test(f) ? 0.3 : 0.6; // High looks better for the same data
     }
     if (m === 'video/rtx' || m === 'video/red' || m === 'video/ulpfec') return 2;
     return 3;
@@ -43,21 +90,15 @@ export function sortCodecs(codecs) {
 
 const DOWNGRADE = new Set(['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotReadableError', 'AbortError']);
 
-/** Best rung of the chosen quality the camera will give us, then anything at 30 fps. */
+/** The camera at the chosen quality if it can, else at whatever it has. */
 export async function acquire(getUserMedia, pick, quality) {
-  const src = source(pick), frameRate = { ideal: 30, max: 30 };
-  for (const r of ladderFor(quality)) {
-    try {
-      // Width/height are given as long/short edges only via min on height; phones in portrait rotate frames themselves.
-      const stream = await getUserMedia({ audio: false, video: { ...src, width: { ideal: r.width }, height: { min: r.height, ideal: r.height }, frameRate } });
-      return { stream, rung: r };
-    } catch (e) {
-      if (!DOWNGRADE.has(e?.name)) throw e;
-    }
+  const q = qualityFor(quality);
+  const video = height => ({ audio: false, video: { ...source(pick), width: { ideal: q.width }, height, frameRate: { ideal: q.fps, max: q.fps } } });
+  try { return await getUserMedia(video({ min: q.height, ideal: q.height })); }
+  catch (e) {
+    if (!DOWNGRADE.has(e?.name)) throw e;
+    return getUserMedia(video({ ideal: q.height }));
   }
-  const fallback = quality === 'uhd' ? QUALITY.hd : ladderFor(quality)[0];
-  const stream = await getUserMedia({ audio: false, video: { ...src, width: { ideal: fallback.width }, height: { ideal: fallback.height }, frameRate } });
-  return { stream, rung: null };
 }
 
 // ---- WebRTC and signalling ----
