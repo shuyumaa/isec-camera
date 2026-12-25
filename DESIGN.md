@@ -1,39 +1,49 @@
 # ISEC Camera design
 
-Sean asked for **Meta's design style**. Meta doesn't publish a usable design system:
-- **Meta's official web toolkit** ([Wearables web apps](https://wearables.developer.meta.com/docs/develop/webapps/design/getting-started/semantic-tokens/)) publishes token *names* only. It gives no colour, size or radius values, and it names **Noto Sans** as its only text face.
-- **Meta's brand page** ([company brand](https://www.meta.com/brand/resources/meta/company-brand/)) gives no colours or fonts.
+The look is **[Astryx](https://github.com/facebook/astryx)**, Meta's open source design system (MIT, public beta), with its **neutral** theme.
 
-So this design adopts Meta's *visual language* as it appears on meta.com and in Meta's products, not an official token set. It is not Meta branding: no Meta logo, name or proprietary font (Optimistic) is used.
+Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 50 KB budget each, so we don't load the package. `control/public/style.css` takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
 
-| Token | Value | Source |
+## Tokens
+
+All in `@layer tokens`, once for light and once for dark in a `prefers-color-scheme` query (not `light-dark()`, which iOS 16.4 lacks).
+
+| | Light | Dark |
 |---|---|---|
-| Font | Noto Sans 400/500/700, self-hosted latin woff2 (≈40 KB, OFL). Sizes: 14 / 16 / 18 px, page title 28 px | Meta Wearables web toolkit (official) |
-| Action | Meta blue `#0064E0`, hover `#0143B5`. The only accent colour; used for primary buttons and links | meta.com |
-| Live | `#D31839`. Used only for the Live status and an armed Remove, Revoke or Delivery save | Meta family products |
-| Text | `#1C2B33`, secondary `#5D6C7B` (dark: `#F1F4F7`, `#A3B1BC`) | meta.com text colours |
-| Surfaces | page white / `#0D1418`; one tint `#F1F4F7` / `#1C2B33`; hairlines `#DEE3E9` / `#2C3E49` | meta.com |
-| Radius | 12 px fields, 16 px cards and the link box, pill buttons and status | meta.com |
+| Page, surface | `#f1f1f1`, `#fff` | `#1b1b1b`, `#262626` |
+| Text, secondary | `#000`, `#474747` | `#fff`, `#9e9e9e` |
+| Accent (primary button, focus) | `#1b1b1b` | `#f1f1f1` |
+| Error (Live, armed) | `#c9303a` | `#ff705d` |
+| Warning badge | `#fae19e` with `#4b3900` | `#e2b623` at 24% with `#eec448` |
+| Border, control border | black at 8%, `#d4d4d4` | white at 10%, `#525252` |
 
-All tokens live in `control/public/style.css` (`@layer tokens`, `light-dark()`); the page follows the system light or dark setting. Text is checked at ≥4.5:1 in both themes. Error (`#C1112F`) and warning (`#8A5A00`) colours appear only on text, always with words.
+- **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. Chinese uses the system font.
+- **Space:** a 4 px scale. **Radius:** 10 px controls, 12 px cards and dialogs, full for badges.
+- **Height:** controls are 32 px, and 44 px on touch screens.
 
-## Rules (cleanup pass, Dec 2026)
+Our own changes to Astryx: the larger touch size, and a lighter selected segment (`#474747`) in dark so that it stands out.
 
-- No decoration: no gradients, glows, pulsing dots, coloured rings, tinted tag variants, press-scale effects or tiles nested inside cards.
-- Hierarchy comes from type and space. Each page has one `h1`, and every section or card under it is an `h2`. Lines and spacing separate content; a card is used only for a repeated item (one player).
-- One primary button per context (blue fill). Everything else is an outlined pill.
+## Components
 
-## Surface decisions
+- **Button:** primary, secondary, ghost, destructive. One primary per view. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts.
+- **Badge:** Live is solid red. A quality problem is yellow. Offline is grey. The word is always there.
+- **Banner:** grey for information, yellow for a warning, light red for an error.
+- **Segmented control:** board filters, and front or back camera.
+- **Also:** field, select, dialog, toast, table in a card.
 
-- **Admin = live board** (Operate): a grid of bordered player cards, and a side column for *Add player* and *PD access*. The side column is plain sections divided by a hairline, not boxes.
-  - The resolution readout is the loudest element on a live card. Frame rate, bitrate and uptime are a plain label/value row.
-  - A live card shows the red **Live** status. The word is always present, so colour is never the only cue. When live, *Copy HLS URL* becomes the card's primary (blue) button.
-  - *Remove* and *Revoke* use red text and arm on the first click, turning solid red before they act.
-  - *Delivery* (button in the board head, showing the current choice) opens a dialog with three radio options, each with a sentence on what it costs, and a note on IP addresses. With cameras live, *Save delivery* arms in the same red and asks "Switch N live cameras?" before it acts.
-  - The *Link type* select (*Live view*, the default, or *HLS*) decides what the copy buttons give. In Direct only, HLS choices are disabled.
-  - *Link & QR* shows the player's link and QR code in the one tinted box.
-- **Player page**: name, then status and language; a rounded 16:9 stage; a Front/Back segmented control (the selected side is filled with the text colour); quality; a large *Go live* button; then a plain stats row under a hairline. English and 简体中文.
-- **Login**: a heading, three outlined fields and one button. No panel.
-- **Icons**: one authored SVG sprite (1.6 stroke, round caps and joins). No emoji.
-- **Motion**: only the toast fades in, plus 120 ms colour changes on hover. Both are off under `prefers-reduced-motion`.
-- **Logo**: the ISEC logo is protected artwork and is not used. The top bar shows a text wordmark, "ISEC Camera".
+## Pages
+
+- **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
+- **Player:** name and status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
+- **Live view:** black, names only in the grid. A single camera shows no text in OBS.
+- **Sign-in:** a heading, three fields, a button. No panel.
+
+## Rules
+
+- Red is for Live and for an armed destructive button. Light red marks destructive buttons and errors.
+- No eyebrows, tracked capitals, gradients, glows, coloured side bars or cards inside cards.
+- Text contrast is at least 4.5:1 in both themes.
+- Icons come from one sprite (1.5 stroke, round ends). No emoji or text symbols as icons.
+- Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
+- Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
+- No ISEC or Meta logo. The header shows "ISEC Camera" as text.
