@@ -10,6 +10,8 @@ import { calibrate, isBright, summary } from '../public/latency-core.js';
 // @ts-ignore
 import { feedStatus } from '../public/board-core.js';
 // @ts-ignore
+import { headCentre } from '../public/avatar-core.js';
+// @ts-ignore
 import { digits } from '../public/otp-core.js';
 
 it('zips cards so that other tools can open them', async () => {
@@ -43,4 +45,24 @@ describe('latency test', () => {
 it('shows on the board who waits for an admin', () => {
   expect(feedStatus(null, 0, 'review')).toMatchObject({ label: 'Needs a check', attention: true });
   expect(feedStatus(null, 0, 'needed')).toMatchObject({ label: 'Offline', attention: false });
+});
+describe('player avatars', () => {
+  /** A cut-out: a head centred on `x`, on shoulders that fill the lower part. */
+  const person = (w: number, h: number, x: number, hair: number) => {
+    const a = new Uint8Array(w * h), size = Math.round((h - hair) / 2);
+    const box = (bw: number, bh: number, left: number, top: number) => { for (let y = top; y < top + bh; y++) a.fill(255, y * w + left, y * w + left + bw); };
+    box(Math.round(w * .36), size, Math.round(x - w * .18), hair);
+    box(Math.round(w * .9), h - hair - size, Math.round(w * .05), hair + size);
+    return a;
+  };
+  it('finds a head in the middle, or left or right of it', () => {
+    for (const x of [80, 66, 87]) expect(headCentre(person(160, 200, x, 54), 160, 200)).toBeCloseTo(x / 160, 2);
+  });
+  it('measures narrow pictures in the 4:5 frame they are shown in', () => {
+    expect(headCentre(person(160, 320, 64, 86), 160, 320)).toBeCloseTo(.5 - .1 * (.5 / .8), 2);
+  });
+  it('leaves an ordinary photo, or an empty one, alone', () => {
+    expect(headCentre(new Uint8Array(160 * 200).fill(255), 160, 200)).toBeNull();
+    expect(headCentre(new Uint8Array(160 * 200), 160, 200)).toBeNull();
+  });
 });
