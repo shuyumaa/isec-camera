@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 const assert = require('node:assert/strict');
 
 const BASE = 'https://localhost';
@@ -20,6 +21,30 @@ async function until(fn, ms = 30000, what = 'condition') {
   for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + what); await sleep(500); }
 }
 let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
+// MediaMTX's API is internal, so ask from inside the control container.
+const mtx = path => JSON.parse(execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '-e', `fetch('http://mediamtx:9997${path}',{headers:{authorization:'Basic '+Buffer.from('control:'+process.env.HOOK_SECRET).toString('base64')}}).then(r=>r.text()).then(console.log)`]).toString());
+const readers = () => mtx('/v3/webrtcsessions/list').items.filter(s => s.state === 'read').length;
+/** One Binding request to the published port; resolves with the address STUN saw, or null. */
+const stunMapped = () => new Promise(resolve => {
+  const socket = dgram.createSocket('udp4'), id = crypto.randomBytes(12);
+  const request = Buffer.concat([Buffer.from([0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42]), id]);
+  const done = v => { clearTimeout(timer); socket.close(); resolve(v); };
+  const timer = setTimeout(done, 1000, null);
+  socket.on('message', m => done(m.readUInt16BE(0) === 0x0101 && m.subarray(8, 20).equals(id) && m.readUInt16BE(20) === 0x0020
+    ? `${[...m.subarray(28, 32)].map((byte, i) => byte ^ request[4 + i]).join('.')}:${m.readUInt16BE(26) ^ 0x2112}` : null));
+  socket.send(request, 3478, '127.0.0.1');
+});
+/** Ten more frames presented within 3 s: the picture is moving, not just on screen. */
+const advancing = page => page.evaluate(() => new Promise(resolve => {
+  const video = document.querySelector('video');
+  if (!video) return resolve(false);
+  let n = 0;
+  const frame = () => ++n >= 10 ? resolve(true) : video.requestVideoFrameCallback(frame);
+  video.requestVideoFrameCallback(frame);
+  setTimeout(resolve, 3000, false);
+}));
+/** The grid names the path in use under the camera. */
+const playsBy = (page, path) => until(async () => (await page.locator('figcaption small').textContent()) === path && advancing(page), 30000, 'plays by ' + path);
 
 (async () => {
   const user = 'e2e' + crypto.randomBytes(3).toString('hex');
@@ -46,6 +71,12 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   ok('players + viewer tokens created');
 
   const cam = await ctx.newPage();
+  // Keeps hold of the player page's connections, to count what it is really sending.
+  await cam.addInitScript(() => {
+    const Real = window.RTCPeerConnection, all = [];
+    window.RTCPeerConnection = class extends Real { constructor(...args) { super(...args); all.push(this); } };
+    window.connected = () => all.filter(pc => pc.connectionState === 'connected').length;
+  });
   cam.on('console', m => { if (m.type() === 'error') console.log('  [player console]', m.text()); });
   await cam.goto(a.link);
   await until(async () => (await cam.locator('#go').isEnabled()), 15000, 'camera ready');
@@ -97,6 +128,100 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   await second.close();
   ok('PD lineup playlist respects scope, live grid plays encrypted HLS and closes on revocation');
 
+  // ---- direct delivery ----
+  const mapped = await until(stunMapped, 10000, 'STUN reply');
+  console.log('  STUN mapped address:', mapped);
+  assert.match(mapped, /^\d+\.\d+\.\d+\.\d+:[1-9]\d*$/);
+  ok('STUN answers a Binding request on UDP 3478');
+
+  const view = async (token, { stream, block = [] } = {}) => {
+    const p = await ctx.newPage();
+    for (const url of block) await p.route(url, route => route.abort());
+    await p.goto(`${BASE}/grid/#${token}${stream ? '/' + stream : ''}`);
+    return p;
+  };
+  const sending = () => cam.evaluate(() => window.connected());   // the upload, plus one per direct view
+  const row = page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status');
+  const setDelivery = async (value) => {
+    await until(async () => (await row.textContent()) !== 'Offline', 15000, 'admin board has a live camera');
+    await page.click('#delivery');
+    await page.check(`#delivery-dialog input[value=${value}]`);
+    await page.click('#delivery-save');
+    // With a camera live, the first click only arms the button.
+    assert.match(await page.textContent('#delivery-save'), /^Switch \d+ live cameras?\?$/);
+    await page.click('#delivery-save');
+    await until(async () => !(await page.locator('#delivery-dialog').isVisible()), 10000, 'delivery saved');
+    assert.equal((await (await page.request.get(BASE + '/api/status')).json()).delivery, value);
+  };
+
+  const vA = await api('/api/viewers', { name: 'PD-a', stream: a.player.stream });
+  const relayOnly = await view(vA.token);
+  await playsBy(relayOnly, 'Relay');
+  await until(async () => readers() === 1, 10000, 'relay reader');
+  assert.equal(await sending(), 1);
+  await relayOnly.close();
+  await until(async () => readers() === 0, 10000, 'relay reader gone');
+  ok('through the server: the live view plays by the relay');
+
+  await cam.evaluate(() => { window.notReloaded = true; });
+  await setDelivery('both');
+  const direct = await view(vA.token);
+  await playsBy(direct, 'Direct');
+  assert.equal(await sending(), 2);
+  assert.equal(readers(), 0);
+  assert.ok(await cam.evaluate(() => window.notReloaded), 'player page was not reloaded');
+  ok('direct with server backup: a new live view plays direct from the running player page');
+
+  // The blocks stay for the life of each page, so its background tries for a better path fail too.
+  const relay = await view(vA.token, { block: ['**/api/direct/**'] });
+  await playsBy(relay, 'Relay');
+  await until(async () => readers() === 1, 10000, 'relay reader');
+  const hls = await view(vA.token, { block: ['**/api/direct/**', '**/whep'] });
+  await playsBy(hls, 'HLS');
+  assert.equal(readers(), 1);
+  assert.equal(await sending(), 2);
+  await hls.close();
+  ok('direct blocked: relay; direct and relay blocked: HLS');
+
+  // Cut the pages off from the lineup first, so that only the server can end these two views.
+  for (const p of [direct, relay]) await p.route('**/api/grid', route => route.abort());
+  assert.equal(await sending(), 2);
+  assert.equal(readers(), 1);
+  const revokedAt = Date.now();
+  await api(`/api/viewers/${vA.viewer.id}/revoke`, {});
+  await until(async () => (await sending()) === 1 && readers() === 0, 10000, 'revoked views end on the sending side');
+  console.log(`  revoked views ended in ${Date.now() - revokedAt} ms`);
+  await direct.close();
+  await relay.close();
+  ok('revoking PD access ends a direct view and a relay view: player sends only the upload, MediaMTX has no reader');
+
+  const single = await view(vAll.token, { stream: a.player.stream });
+  await until(async () => (await advancing(single)) && (await sending()) === 2, 30000, 'single view plays direct');
+  await setDelivery('direct');
+  await until(async () => mtx('/v3/paths/list').items.length === 0 && mtx('/v3/webrtcsessions/list').items.length === 0, 15000, 'nothing left on the server');
+  await until(async () => (await sending()) === 1, 10000, 'upload closed');
+  assert.ok(await advancing(single), 'single view keeps advancing');
+  await until(async () => [403, 404].includes((await req.get(`${vAll.base}${a.player.stream}/index.m3u8`)).status()), 15000, 'HLS off');
+  await until(async () => (await row.textContent()) === 'Live', 20000, 'admin board says Live');
+  assert.equal(mtx('/v3/paths/list').items.length, 0);
+  assert.ok(await cam.evaluate(() => window.notReloaded), 'player page was not reloaded');
+  ok('direct only: no paths or sessions on the server, single view keeps playing, HLS off, admin says Live');
+
+  const takeover = await ctx.newPage();
+  await takeover.goto(a.link);
+  await until(async () => takeover.locator('#go').isEnabled(), 15000, 'second page ready');
+  await takeover.click('#go');
+  await until(async () => (await cam.locator('#msg').textContent()) === 'This link went live on another device. Press Go live to use this one.', 20000, 'replaced text');
+  assert.equal(await cam.locator('#state').getAttribute('data-state'), 'idle');
+  await takeover.close();
+  await single.close();
+  await cam.click('#go');
+  await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'live', 20000, 'first page live again');
+  ok('the same player link on a second page stops the first one, which says why');
+
+  await setDelivery('server');
+  await until(async () => { const s = await (await page.request.get(BASE + '/api/status')).json(); return s.players.find(x => x.stream === a.player.stream)?.live?.packaging; }, 30000, 'upload and HLS back');
+
   const st = async (u) => (await req.get(u)).status();
   assert.equal(await st(`${BASE}/hls/${'A'.repeat(43)}/${a.player.stream}/index.m3u8`), 403);
   assert.equal(await st(`${vB.base}${a.player.stream}/index.m3u8`), 403);
@@ -110,7 +235,7 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   assert.ok([400, 401].includes(bad.status()), 'whip with bad token: ' + bad.status());
   ok('WHIP rejects a forged token');
 
-  if (process.env.E2E_DEBUG) console.log(execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '-e', `fetch('http://mediamtx:9997/v3/paths/get/live/${a.player.stream}',{headers:{authorization:'Basic '+Buffer.from('control:'+process.env.HOOK_SECRET).toString('base64')}}).then(r=>r.text()).then(console.log)`]).toString());
+  if (process.env.E2E_DEBUG) console.log(mtx(`/v3/paths/get/live/${a.player.stream}`));
   await api(`/api/players/${a.player.id}/revoke`, {});
   await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'error', 30000, 'player told link revoked');
   assert.equal(await st(base + 'index.m3u8'), 403);
