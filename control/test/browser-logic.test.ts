@@ -38,5 +38,5 @@ describe('latency test', () => {
 it('has every string in both languages', () => { expect(Object.keys(STRINGS['zh-CN']).sort()).toEqual(Object.keys(STRINGS.en).sort()); });
 it('shows on the board who waits for an admin', () => {
   expect(feedStatus(null, 0, 'review')).toMatchObject({ label: 'Needs a check', attention: true });
-  expect(feedStatus(null, 0, 'needed').label).toBe('Offline');
+  expect(feedStatus(null, 0, 'needed')).toMatchObject({ label: 'Offline', attention: false });
 });

@@ -14,7 +14,9 @@ try {
   const players = () => {
     const v = state.viewers.find(x => x.id === $('access').value);
     $('player').replaceChildren(...state.players.filter(p => p.live && covers(v, p)).map(p => new Option(p.name, p.stream)));
-    put($('error'), !state.viewers.length ? 'Create PD access on the Players page first.' : $('player').options.length ? '' : 'Nobody is live with this access. Go live on the player’s page, then reload this one.');
+    const ready = $('player').options.length > 0;
+    $('setup').querySelector('button').disabled = !ready;
+    put($('step'), !state.viewers.length ? 'Create PD access on the Players page first' : ready ? 'Not started' : 'Nobody is live with this access');
   };
   $('access').onchange = players; players();
 } catch { put($('error'), 'Can’t reach the server. Reload to try again.'); }
@@ -54,7 +56,7 @@ $('setup').onsubmit = async e => {
     const samples = [];
     for (let i = 0; i < 6; i++) { await show(i % 2 === 1); await wait(900); samples.push({ on: i % 2 === 1, cells: cells() }); }
     const picked = calibrate(samples);
-    if (!picked) throw new Error('The camera doesn’t see the box flash. Move it closer, dim the room, and try again.');
+    if (!picked) throw new Error('The camera doesn’t see the box. Move it closer or dim the room.');
     const times = [];
     let changed = 0, want = false, done = null;
     const end = frames(t => { if (done && isBright(picked, cells()) === want) { times.push(t - changed); done(); done = null; } });
@@ -68,15 +70,15 @@ $('setup').onsubmit = async e => {
       await wait(250 + Math.random() * 300);
     }
     end();
-    if (ended.signal.aborted) throw new Error('The camera stopped during the test. Start it again.');
+    if (ended.signal.aborted) throw new Error('The camera stopped.');
     const s = summary(times);
-    if (!s) throw new Error('No flash came back. Check that the camera still sees the box.');
+    if (!s) throw new Error('No flash came back.');
     put($('median'), `${s.median} ms`); put($('p95'), `${s.p95} ms`); put($('seen'), `${times.length} of ${FLASHES}`);
     let rtt; (await pc?.getStats())?.forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime != null) rtt = r.currentRoundTripTime; });
     if (rtt != null) put($('rtt'), `${Math.round(rtt * 1000)} ms`);
     say('Finished');
   } catch (x) {
-    say('Stopped'); put($('error'), x.status === 404 ? 'That player isn’t live any more. Reload this page.' : x.status ? 'Couldn’t connect to this player’s camera. Try again.' : x.message);
+    say('Stopped'); put($('error'), x.status === 404 ? 'That player isn’t live any more.' : x.status ? 'Couldn’t connect to this camera.' : x.message);
   } finally { ended.abort(); flash.removeAttribute('data-on'); button.disabled = false; }
 };
 addEventListener('pagehide', () => stop?.abort());

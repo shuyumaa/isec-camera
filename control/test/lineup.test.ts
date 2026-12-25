@@ -84,8 +84,8 @@ describe('match day monitoring', () => {
       seat: i === 3 ? 'M2-A1' : 'M1-A' + (i+1), name: 'Player', team: 'Ice', live: info,
     }));
     const result = filterPlayers(players,now,'M1','ICE','attention');
-    expect(result.counts).toEqual({ all: 3, live: 2, offline: 1, attention: 2 });
-    expect(result.visible.map(({p}) => p.seat)).toEqual(['M1-A2','M1-A3']);
+    expect(result.counts).toEqual({ all: 3, live: 2, offline: 1, attention: 1 });
+    expect(result.visible.map(({p}) => p.seat)).toEqual(['M1-A3']);
   });
 
   it('links one camera in the format the live view reads', () => {

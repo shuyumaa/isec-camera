@@ -83,13 +83,13 @@ Coming from a version with HLS:
 
 **Seat the match.** Under **Matches**, choose a station and put the match on it. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, use **Update players**. The [connection guide](integration/isec/README.md) covers the ISEC side.
 
-**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, photo, match, QR code and link, in English or Chinese. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
+**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link, in English or Chinese. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside their ISEC photo. See [Player check](#player-check).
 
 **When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
 
-**Camera admin.** **Needs attention** lists players who are offline, below 480p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+**Camera admin.** **Needs attention** lists players waiting for a check or refused, below 480p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
 
 **Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick more only if the camera will be shown large and the upload is fast. The page is in English and Simplified Chinese.
 
@@ -126,7 +126,7 @@ Before a player from an ISEC lineup goes live, the system makes sure it's them. 
 - Pictures stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
 - One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
 - **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.
-- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin without a picture** is always offered. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
 ### Clips on Google Drive
 

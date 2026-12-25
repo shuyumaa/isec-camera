@@ -41,7 +41,7 @@ function updateRow(row, p, status, access) {
   row.values.forEach((cell, i) => put(cell, values[i]));
   row.qr.title = `Camera link for ${p.name}`;
   row.copyBtn.title = covers(access, p) ? `Copy view link for ${p.name}` : 'Choose PD access that covers this player';
-  row.copyBtn.disabled = !covers(access, p);
+  row.copyBtn.disabled = !covers(access, p); row.copyBtn.hidden = !state.viewers.length;
 }
 
 function renderBoard() {
@@ -66,7 +66,7 @@ function renderBoard() {
   $('empty').hidden = !!visible.length;
   if (!visible.length) {
     put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No cameras need attention' : 'No players match');
-    put($('empty-help'), empty ? 'Put a match on a station, or add a player by hand to get a camera link.' : '');
+    put($('empty-help'), empty ? 'Put a match on a station, or add a player.' : '');
     $('clear').hidden = empty;
   }
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
@@ -182,7 +182,6 @@ async function showLink(id, data) {
     await paint();
     if (request !== requestId || !linkDialog.open) return;
     $('secret').replaceChildren(img, pick,
-      h('p', { class: 'muted' }, 'Send this picture to the player. Anyone with the link can use this camera.'),
       h('div', { class: 'row' },
         sharing ? press(h('button', { class: 'btn' }, 'Share card'), () => navigator.share({ files: [file()] }).catch(() => {}))
           : press(h('button', { class: 'btn' }, icon('copy'), 'Copy card'), async () => {
@@ -192,10 +191,10 @@ async function showLink(id, data) {
         press(h('button', { class: 'btn secondary' }, 'Save card'), async () => save(blob, fileName(card.p))),
         press(h('button', { class: 'btn secondary' }, 'Copy camera link'), () => copy(r.link, 'Camera link'))));
   } catch {
-    if (request === requestId) $('secret').textContent = 'Couldn’t load the camera link. Close this and try again, or replace the link.';
+    if (request === requestId) $('secret').textContent = 'Couldn’t load the link. Try again.';
   }
 }
-const cardOf = p => ({ p: { id: p.id, name: nameOf(p), seat: p.seat, team: p.team, photo: p.photo }, m: matchOf(p) });
+const cardOf = p => ({ p: { name: nameOf(p), seat: p.seat, team: p.team }, m: matchOf(p) });
 const dataUrl = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
 
 async function saveCards(n) {
@@ -232,7 +231,7 @@ function renderStations() {
 }
 
 // ---- people to check ----
-const WHY = { manual: 'Checks are set to manual.', tries: 'Three tries didn’t match.', nophoto: 'There’s no usable photo on ISEC.', teamphoto: 'The team changed this ISEC photo itself, so look closely.', busy: 'Too many checks at once.', engine: 'The automatic check didn’t work.', asked: 'Asked for an admin, without a picture.' };
+const WHY = { tries: 'Three misses', nophoto: 'No usable ISEC photo', teamphoto: 'Photo uploaded by the team, not checked by ISEC', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin' };
 let previousChecks = '';
 function renderChecks() {
   const key = state.checks.map(c => c.id + c.at + c.picture).join();
@@ -245,9 +244,9 @@ function renderChecks() {
     const pic = (src, alt, none, caption) => h('figure', {}, src ? h('img', { class: 'face', src, alt }) : h('p', { class: 'face' }, none), h('figcaption', {}, caption));
     const act = (label, cls, action, done) => press(h('button', { class: 'btn ' + cls }, label), async () => { await api('POST', `/api/checks/${c.id}`, { action }); await refresh(); toast(done); });
     return h('li', {}, h('div', { class: 'pair' },
-      pic(p.photo && `/api/players/${p.id}/photo`, `${p.name} on ISEC`, 'No photo on ISEC', 'ISEC photo'),
-      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture. Ask the player on Discord.', 'At the camera')),
-    h('h3', {}, p.name), h('p', { class: 'muted' }, WHY[c.note] ?? ''),
+      pic(p.photo && `/api/players/${p.id}/photo`, `${p.name} on ISEC`, 'No photo', 'ISEC photo'),
+      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'At the camera')),
+    h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null,
     h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
   }));
 }
@@ -264,7 +263,7 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   if (id === selectedId) linkDialog.close();
   await refresh(); toast('Player removed');
 });
-press($('allow'), async () => { const p = state.players.find(p => p.id === selectedId); await api('POST', `/api/players/${p.id}/allow`); await refresh(); $('allow').hidden = true; toast('Let in without a check'); });
+press($('allow'), async () => { const p = state.players.find(p => p.id === selectedId); await api('POST', `/api/players/${p.id}/allow`); await refresh(); $('allow').hidden = true; toast('Check skipped'); });
 $('add').onclick = () => $('create').showModal();
 $('access').onclick = () => $('pd').showModal();
 submit($('add-player'), async ({ name }) => {
@@ -289,7 +288,7 @@ const refresh = every(2000, async current => {
     renderOptions(); renderBoard(); renderStations(); renderChecks();
   } catch {
     if (!current()) return;
-    $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Showing the last known status.');
+    $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Retrying…');
   }
 });
 function hideSecrets() { linkDialog.close(); $('manual').close(); conceal(); }

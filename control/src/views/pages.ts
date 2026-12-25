@@ -36,7 +36,6 @@ const closeButton = raw(`<button class="btn ghost close" type="button" aria-labe
 /** At the end of every admin page: the fallback for blocked copying, and the toast. */
 const common = html`<dialog id="manual" aria-labelledby="manual-title">
 <header><h2 id="manual-title">Copy by hand</h2>${closeButton}</header>
-<p class="muted">Your browser blocked copying. Select the text and copy it.</p>
 <textarea readonly aria-label="Links" rows="5"></textarea>
 </dialog>
 <div class="toast" id="toast" role="status"></div>`;
@@ -58,39 +57,36 @@ export function matchesPage(o: Signed): Safe {
 
 export function settingsPage(o: Signed): Safe {
   return layout('Settings', html`<main class="shell">
-<div class="board-head"><h1>Settings</h1></div>
+<div class="board-head"><h1>Settings</h1><a class="btn secondary" href="/latency">Latency test</a></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
-<section class="setting" aria-labelledby="s-face"><div><h2 id="s-face">Player check</h2><p class="muted">Before a player from an ISEC lineup goes live, make sure it’s them. Players you add by hand aren’t checked.</p></div>
+<section class="setting" aria-labelledby="s-face"><div><h2 id="s-face">Player check</h2><p class="muted">For players from ISEC lineups</p></div>
 <div id="face" role="radiogroup" aria-labelledby="s-face">
-<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic, then an admin</strong><span>The server compares two pictures with the ISEC photo. After three misses, or when the server is busy or has no photo, you decide.</span></label>
-<label class="choice"><input type="radio" name="mode" value="manual"><strong>An admin decides</strong><span>You compare each player’s picture with the ISEC photo yourself. No face recognition runs.</span></label>
-<label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong><span>Anyone with the camera link can go live.</span></label></div></section>
-<section class="setting" aria-labelledby="s-admins"><div><h2 id="s-admins">Admins</h2><p class="muted">Every admin can do everything here. Changes need your authenticator code.</p></div>
+<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic, then an admin</strong><span>Face recognition first. You decide after three misses.</span></label>
+<label class="choice"><input type="radio" name="mode" value="manual"><strong>An admin decides</strong><span>You compare the pictures. No face recognition.</span></label>
+<label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong><span>Anyone with the link can go live.</span></label></div></section>
+<section class="setting" aria-labelledby="s-admins"><div><h2 id="s-admins">Admins</h2></div>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin’s username<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
 <section class="setting" aria-labelledby="s-server"><div><h2 id="s-server">Server</h2><p class="muted" id="version"></p></div>
 <div><p id="server-state" role="status">Loading…</p><ul class="list" id="changes" hidden></ul>
 <div class="row" id="server-actions" hidden><button class="btn secondary" id="update">Update now</button><button class="btn secondary" id="restart">Restart</button><button class="btn secondary" id="logs">Show logs</button></div>
-<label class="choice" id="auto-f" hidden><input type="checkbox" id="auto"><strong>Update by itself</strong><span>New versions install within minutes, but never while a camera is live or a match on a station is within an hour.</span></label>
+<label class="choice" id="auto-f" hidden><input type="checkbox" id="auto"><strong>Update by itself</strong><span>Waits while a camera is live or a match is within an hour.</span></label>
 <pre id="log" tabindex="0" aria-label="Server logs" hidden></pre></div></section>
-<section class="setting" aria-labelledby="s-isec"><div><h2 id="s-isec">ISEC website</h2><p class="muted">Teams, players, photos and matches come from isec.net.cn.</p></div><div><p id="isec"></p></div></section>
-<section class="setting" aria-labelledby="s-test"><div><h2 id="s-test">Latency test</h2><p class="muted">Measures the real delay from a player’s camera to your screen.</p></div><div><p><a class="btn secondary" href="/latency">Open the test</a></p></div></section>
 </main>
 <dialog id="invited" aria-labelledby="invited-title"><header><h2 id="invited-title">Send this link</h2>${closeButton}</header>
 <p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy invite link</button></div></dialog>
 <dialog id="remove-admin" aria-labelledby="remove-title"><header><h2 id="remove-title"></h2>${closeButton}</header>
-<form><p class="muted">They’re signed out at once.</p>${codeField}<p class="err" role="alert"></p><button class="btn destructive" type="submit">Remove admin</button></form></dialog>
+<form>${codeField}<p class="err" role="alert"></p><button class="btn destructive" type="submit">Remove admin</button></form></dialog>
 ${common}`, { ...o, at: '/settings', styles: ['admin'], scripts: ['/static/settings.js'] });
 }
 
 export function latencyPage(o: Signed): Safe {
   return layout('Latency test', html`<main class="shell">
 <div class="board-head"><h1>Latency test</h1></div>
-<p class="muted">Point the player’s camera at this screen so that the box below fills most of its picture, then start. The box flashes 20 times.</p>
+<p class="muted">Fill the player’s picture with the box below, then start.</p>
 <form id="setup" class="row panel"><label class="field">PD access<select id="access" required></select></label><label class="field">Live player<select id="player" required></select></label><button class="btn" type="submit">Start test</button><p class="err" id="error" role="alert"></p></form>
 <div class="lat"><div class="flash" id="flash"><p id="step" role="status">Not started</p></div><div><video id="video" muted playsinline autoplay></video>
 <dl><div><dt>Typical delay</dt><dd id="median">–</dd></div><div><dt>Slowest 5%</dt><dd id="p95">–</dd></div><div><dt>Network round trip</dt><dd id="rtt">–</dd></div><div><dt>Flashes seen</dt><dd id="seen">–</dd></div></dl></div></div>
-<p class="muted">The result covers everything: the camera, encoding, the network, decoding and this screen.</p>
 </main>${common}`, { ...o, styles: ['admin'], scripts: ['/static/latency.js'] });
 }
 
@@ -99,9 +95,9 @@ export function joinPage(): Safe {
 <h1>Join ISEC Camera</h1><p>Your username is <strong id="name"></strong>.</p>
 <input type="text" name="username" autocomplete="username" hidden>
 <label class="field">Choose a password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
-<p>Scan this with an authenticator app, such as Google Authenticator or 1Password. You need its code each time you sign in.</p>
+<p>Scan with an authenticator app, such as Google Authenticator.</p>
 <img id="qr" alt="QR code for your authenticator app" width="208" height="208">
-<details><summary>Can’t scan it?</summary><p>Enter this key in the app: <code id="key"></code></p></details>
+<details><summary>Can’t scan it?</summary><p><code id="key"></code></p></details>
 <label class="field">6-digit code from the app<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
 <p class="err" role="alert"></p><button class="btn lg" type="submit">Create account</button></form>
 <p id="wait" role="status">Checking your invite…</p></main><div class="toast" id="toast" role="status"></div>`, { scripts: ['/static/join.js'] });
@@ -113,8 +109,7 @@ export function dashboardPage(o: Signed): Safe {
 <button id="access" class="btn secondary">PD access</button>
 <button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add player</button></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
-<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this the right person?</h2>
-<p class="muted">These players can’t go live until you answer. Pictures are deleted when you do, or after two hours.</p><ul class="faces" id="review-list"></ul></section>
+<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this the right person?</h2><ul class="faces" id="review-list"></ul></section>
 <section class="panel" id="stations" aria-labelledby="stations-title" hidden><h2 id="stations-title">Matches</h2><ul class="list" id="station-list"></ul></section>
 <div class="toolbar" id="tools" hidden>
 <div class="seg" role="group" aria-label="Show">
@@ -128,7 +123,7 @@ export function dashboardPage(o: Signed): Safe {
 </div>
 <div class="card">
 <div class="links" id="links" hidden>
-<p class="muted" id="access-help">Create PD access to get view links for OBS, vMix or a browser.</p>
+<p class="muted" id="access-help">Create PD access to get view links.</p>
 <label id="pd-pick">View links for <select id="pd-select"></select></label>
 <button id="copy-grid" class="btn secondary">Copy grid link</button>
 <button id="copy-all" class="btn secondary">Copy view links</button>
@@ -148,11 +143,11 @@ export function dashboardPage(o: Signed): Safe {
 <dialog id="player-link" aria-labelledby="link-title">
 <header><h2 id="link-title"></h2>${closeButton}</header>
 <div id="secret"></div>
-<div class="manage"><button class="btn secondary" id="allow" hidden>Let in without a check</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>
-<p class="muted">Lets a PD watch the players you choose. Video goes straight from player to PD, so each can see the other’s IP address.</p>
+<p class="muted">A PD and a player can see each other’s IP address.</p>
 <ul class="list" id="pd-list"></ul>
 <form id="add-pd"><label class="field">Name<input name="name" required maxlength="48" autocomplete="off"></label>
 <label class="field">Players<select name="stream" id="pd-scope"><option value="">All players</option></select></label>

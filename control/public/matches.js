@@ -13,7 +13,7 @@ function row(m) {
     const n = m.station ?? Number(pick.value);
     if (!m.station && used.has(n) && !seat.dataset.sure) { seat.dataset.sure = '1'; seat.textContent = `Replace station ${n}?`; setTimeout(() => { delete seat.dataset.sure; seat.textContent = 'Put on station'; }, 5000); return; }
     await post({ action: 'seat', match: m.id });
-    await refresh(); toast(m.station ? 'Players updated' : `On station ${n}. Send the cards from Players.`);
+    await refresh(); toast(m.station ? 'Players updated' : `On station ${n}`);
   });
   const clear = h('button', { class: 'btn ghost' }, 'Clear');
   clear.onclick = async () => {
@@ -21,7 +21,7 @@ function row(m) {
     try { await post({ action: 'clear' }); await refresh(); toast('Station cleared'); } catch (e) { toast(e.message); }
   };
   const missing = m.noPhoto.length ? `No ISEC photo: ${m.noPhoto.join(', ')}` : '';
-  const tbd = m.ready ? '' : 'Both teams need players on ISEC first.';
+  const tbd = m.ready ? '' : 'Needs players on ISEC';
   return h('tr', {},
     h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), missing && m.status !== 'completed' ? h('small', {}, missing) : null),
     h('td', { 'data-title': 'Start' }, when(m.start)),
@@ -31,7 +31,7 @@ function row(m) {
 
 function render() {
   const { sync } = data, q = $('search').value.trim().toLowerCase();
-  put($('synced'), !sync.configured ? '' : sync.at ? `${data.teams.length} teams and ${data.total} matches from ISEC. Checked every 10 seconds.` : 'Waiting for ISEC…');
+  put($('synced'), !sync.configured ? '' : sync.at ? `${data.teams.length} teams, ${data.total} matches` : 'Waiting for ISEC…');
   const problem = !sync.configured ? 'ISEC isn’t connected. Set ISEC_SECRET in .env on the server.' : sync.error;
   $('stale').hidden = !problem; put($('stale'), problem ?? '');
   const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.a.name, m.b.name, m.a.tag, m.b.tag, m.event].some(x => x.toLowerCase().includes(q)));
@@ -39,7 +39,7 @@ function render() {
   if (key !== previous && !$('rows').contains(document.activeElement?.closest('select'))) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
   $('matches').hidden = !shown.length; $('empty').hidden = !!shown.length;
   put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No matches finished this week');
-  put($('empty-help'), q || filter !== 'open' ? '' : 'Add them on the ISEC site. They appear here within seconds.');
+  put($('empty-help'), q || filter !== 'open' ? '' : 'Add them on the ISEC site.');
   $('teams').hidden = !data.teams.length;
   if (render.teams !== JSON.stringify(data.teams)) {
     render.teams = JSON.stringify(data.teams);
@@ -52,6 +52,6 @@ $('search').oninput = () => data && render();
 press($('sync'), async () => { const s = await api('POST', '/api/matches/sync'); await refresh(); toast(s.error ?? 'Synced with ISEC'); });
 const refresh = every(5000, async current => {
   try { const d = await api('GET', '/api/matches'); if (current()) { data = d; render(); } }
-  catch { if (current()) { $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Showing the last known matches.'); } }
+  catch { if (current()) { $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Retrying…'); } }
 });
 refresh();

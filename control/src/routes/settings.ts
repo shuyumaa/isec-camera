@@ -31,7 +31,6 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/settings', { preHandler: api }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({
     me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(),
-    isec: { configured: ctx.isec.configured, ...ctx.isec.state, teams: ctx.isec.feed.teams.length, matches: ctx.isec.feed.matches.length },
     server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
   }));
 

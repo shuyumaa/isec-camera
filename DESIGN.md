@@ -45,6 +45,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Text contrast is at least 4.5:1 in both themes.
 - Icons come from one sprite (1.5 stroke, round ends). No emoji or text symbols as icons.
 - Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
+- Say it once, and only if someone needs it to act. No intro that repeats a heading, no text explaining a control that is clear by its label.
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
 - No ISEC or Meta logo. The header shows "ISEC Camera" as text.
 
@@ -54,4 +55,9 @@ A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas
 
 ## Invite card
 
-1080 × 1440 PNG, drawn in the browser by `card.js`. Black band with the ISEC logo, event, Tally and the player's photo; white below with the name, match, three steps and the QR code at 400 px so it scans from another screen. The link is printed too.
+1080 × 1440 PNG, drawn in the browser by `card.js`. A match poster in ISEC's blue (`#0043ce`, foot `#001d6c`), all text white:
+
+- The player's name is the headline and takes the width it can get. Teams and time below it.
+- Left: "Scan to set up your camera" and the QR code, 400 px so it scans from another screen.
+- Right: one Tally, waving, centred in the right half and standing on the foot. Nothing overlaps Tally or the code. No player photo.
+- Foot: "Only for you" and the link.

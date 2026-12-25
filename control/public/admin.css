@@ -11,6 +11,7 @@
   .search input { padding-inline-start: var(--s8); }
   #station { inline-size: 9.5rem; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-container); overflow: clip; }
+  .toolbar[hidden] + .card { margin-block-start: var(--s4); }
   .links { padding: var(--s3) var(--s4); border-block-end: 1px solid var(--border); }
   .links label { display: flex; align-items: center; gap: var(--s2); margin-inline-end: auto; font-weight: 500; white-space: nowrap; }
   .links select { inline-size: 15rem; }

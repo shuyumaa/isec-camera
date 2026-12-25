@@ -67,7 +67,11 @@
     .player-wrap .player[data-step] .p-controls { grid-area: 3 / 2; }
     .player[data-step]:not(.solo) .stage { grid-area: 2 / 1 / 5; position: sticky; inset-block-start: var(--s2); }
     .player[data-step]:not(.solo) #su-img { inline-size: 4.5rem; }
-    .solo #su-img { inline-size: 7rem; }
+    .solo { grid-template-columns: minmax(0, 40rem) !important; }
+    .solo #setup { grid-template-columns: 11rem minmax(0, 1fr); column-gap: var(--s6); align-items: start; }
+    .solo .progress { grid-column: 1 / -1; }
+    .solo #su-img { grid-area: 2 / 1 / 4; inline-size: 100%; }
+    .solo #setup > :is(h2, #su-body) { grid-column: 2; }
     .setup, .setup ul { gap: var(--s2); }
     .setup h2 { font-size: var(--t-large); }
     .setup p, .setup li { font-size: var(--t-body); line-height: 1.4286; }
