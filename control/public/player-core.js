@@ -1,4 +1,4 @@
-// Pure logic for the player page (no DOM). Unit-tested in Node.
+// Shared by the player page and the live view (no DOM). Unit-tested in Node.
 // Broadcast default is 1080p30 at ~6 Mbps; 720p is the fallback; 4K is opt-in only.
 export const QUALITY = {
   uhd: { label: '4K', width: 3840, height: 2160, fps: 30, kbps: 20000 },
@@ -58,8 +58,33 @@ export async function acquire(getUserMedia, pick, quality) {
   return { stream, rung: null };
 }
 
-export function explainLimit(reason) {
-  if (reason === 'cpu') return 'Your computer is struggling to encode this resolution. Close other apps or pick a lower-power camera mode.';
-  if (reason === 'bandwidth') return 'Your upload speed is limiting quality. Use a wired connection if you can.';
-  return '';
+// ---- WebRTC and signalling ----
+export function preferCodecs(transceiver, side) {
+  const caps = side.getCapabilities?.('video');
+  if (caps && transceiver.setCodecPreferences) transceiver.setCodecPreferences(sortCodecs(caps.codecs));
+}
+
+export function iceGathered(pc, ms) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(res => { const tm = setTimeout(res, ms); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(tm); res(); } }); });
+}
+
+/** Posts a WHIP or WHEP offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
+export async function openSession(url, token, offer) {
+  const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(12000), redirect: 'error', credentials: 'omit',
+    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
+  if (r.status !== 201) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
+  const at = new URL(r.headers.get('location') ?? '', location.href);
+  if (at.origin !== location.origin || !at.pathname.startsWith(url + '/')) throw new Error('Invalid session location');
+  try { return { session: at.href, sdp: await r.text() }; }
+  catch (e) { endSession(at.href, token); throw e; }
+}
+
+export function endSession(session, token) {
+  fetch(session, { method: 'DELETE', redirect: 'error', headers: { authorization: `Bearer ${token}` }, credentials: 'omit', keepalive: true }).catch(() => {});
+}
+
+export async function post(path, body, options) {
+  const r = await fetch(path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', ...options });
+  return { ok: r.ok, status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : null };
 }

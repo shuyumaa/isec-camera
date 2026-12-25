@@ -1,0 +1,72 @@
+// Plays one camera over WebRTC. Direct views and the server relay answer the same WHEP-shaped request.
+import { endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
+
+const GATHER_MS = 1500, FIRST_FRAME_MS = 8000, STALL_MS = 5000, LOST_MS = 3000;
+
+/** The path after `current`, wrapping. The first (best) one when `current` is not offered. */
+export const nextPath = (paths, current) => paths[(paths.indexOf(current) + 1) % paths.length];
+
+/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
+export function parseLink(hash) {
+  const m = /^#([\w-]{43})(?:\/([a-z0-9]{12}))?$/.exec(hash);
+  return m && { token: m[1], stream: m[2] };
+}
+
+/**
+ * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
+ * picture stops. Aborting `signal` closes the view at any point, including one whose answer is still on its way.
+ */
+export function watch({ url, token, stun, video, signal, onFail }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('aborted'));
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+    let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
+
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(timer);
+      signal?.removeEventListener('abort', aborted);
+      pc.close();
+      if (media && video.srcObject === media) video.srcObject = null;
+      if (session) endSession(session, token);
+    }
+    function fail(error) {
+      if (closed) return;
+      close();
+      if (playing) onFail?.(); else reject(error);
+    }
+    function aborted() { close(); reject(new Error('aborted')); }
+
+    async function check() {
+      const receiver = pc.getTransceivers()[0]?.receiver, stats = await receiver?.getStats().catch(() => null);
+      if (closed) return;
+      // When the other side hangs up, only the transport says so at once.
+      const state = receiver?.transport?.state === 'closed' ? 'closed' : pc.connectionState;
+      const now = performance.now();
+      let decoded = frames;
+      stats?.forEach(r => { if (r.type === 'inbound-rtp') decoded = r.framesDecoded ?? 0; });
+      if (decoded !== frames) {
+        frames = decoded; moved = now;
+        if (!playing) { playing = true; resolve({ close }); }
+      }
+      lost = state === 'disconnected' ? lost || now : 0;
+      if (state === 'failed' || state === 'closed' || (lost && now - lost >= LOST_MS) || now - moved >= (playing ? STALL_MS : FIRST_FRAME_MS)) fail(new Error('no picture'));
+    }
+    const timer = setInterval(check, 500);
+    signal?.addEventListener('abort', aborted);
+
+    (async () => {
+      preferCodecs(pc.addTransceiver('video', { direction: 'recvonly' }), RTCRtpReceiver);
+      pc.ontrack = e => { video.srcObject = media = new MediaStream([e.track]); };
+      await pc.setLocalDescription();
+      await iceGathered(pc, GATHER_MS);
+      if (closed) return;
+      moved = performance.now();
+      const answer = await openSession(url, token, pc.localDescription.sdp);
+      if (closed) return endSession(answer.session, token);
+      session = answer.session;
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+    })().catch(fail);
+  });
+}

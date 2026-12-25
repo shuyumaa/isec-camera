@@ -1,4 +1,5 @@
-import { acquire, bitrateKbps, sortCodecs, connectionWarning, QUALITY } from './player-core.js';
+import { acquire, bitrateKbps, connectionWarning, endSession, iceGathered, openSession, post, preferCodecs, QUALITY } from './player-core.js';
+import { createSharer } from './direct.js';
 import { STRINGS, pickLang } from './player-i18n.js';
 
 const $ = id => document.getElementById(id);
@@ -32,27 +33,25 @@ try {
 
 let opening = false, revoked = false, attempt = 0;
 let session = null, stream = null, pc = null, sender = null, whipUrl = null, live = false, retry = 0, retryTimer = 0, wake = null, statTimer = 0;
-let pick = {}, lastBytes = 0, lastTs = 0, lastReport = 0, msgKey = '';
+let sharer = null, uploading = false, online = false, views = 0;   // direct views, and whether the server gets a copy
+let pick = {}, measured = null, lastBytes = 0, lastTs = 0, lastReport = 0, msgKey = '';
 
 const setState = k => { ui.state.dataset.state = { live: 'live', connecting: 'warn', reconnecting: 'warn', unavailable: 'error', revokedBadge: 'error' }[k] ?? 'idle'; ui.state.dataset.t = k; ui.state.textContent = t(k); };
 const say = (k, kind = '') => { msgKey = k; ui.msg.textContent = k ? t(k) : ''; ui.msg.dataset.kind = kind; };
 const mobile = matchMedia('(pointer: coarse)').matches;
 
-async function api(path, body) {
-  const r = await fetch(path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit' });
-  return { ok: r.ok, status: r.status, body: r.headers.get('content-type')?.includes('json') ? await r.json() : null };
-}
-
 async function init() {
   applyLang();
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return fatal('noLink');
-  const r = await api('/api/player/session', { token }).catch(() => null);
+  const r = await post('/api/player/session', { token }).catch(() => null);
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
   if (!r?.ok) return fatal(r?.status === 404 ? 'badLink' : 'offline');
   session = r.body;
   ui.who.textContent = session.label ? `${session.label} ${session.name}` : session.name;
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
+  sharer = createSharer({ token, stun: session.stun, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended,
+    onDelivery: follow, onViews: n => { views = n; showDirect(); }, onOnline: up => { online = up; showDirect(); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   await openCamera();
   navigator.mediaDevices.addEventListener?.('devicechange', listCameras);
@@ -88,7 +87,7 @@ async function listCameras() {
   $('camera-f').hidden = devs.length < 2;   // phones with one lens per side: Front/Back is enough
 }
 
-// Open (or switch to) a camera. While live, the new track replaces the old one on the same connection, so the
+// Open (or switch to) a camera. While live, the new track replaces the old one on the same connections, so the
 // PD's feed never drops. The old track is stopped first: iOS Safari can only run one camera at a time.
 function releaseCamera() {
   stream?.getTracks().forEach(tr => tr.stop());
@@ -116,7 +115,7 @@ async function openCamera() {
       stop(); releaseCamera(); fatal('unplugged');
     });
     ui.video.srcObject = stream; ui.hint.hidden = true;
-    if (live && sender) { await sender.replaceTrack(track); await applyEncoding(); }
+    if (live) { await Promise.all(senders().map(s => switchTrack(s, track))); showDirect(); }
     if (!live) setState('idle');
     showPreflight();
   } catch (e) {
@@ -146,13 +145,20 @@ function showPreflight() {
   if (!live && connectionWarning(up ? up * 1000 : undefined, kbps)) say('slow', 'warn');
 }
 
-async function applyEncoding() {
-  if (!sender || !stream) return;
+const senders = () => [sender, ...(sharer?.senders() ?? [])].filter(Boolean);
+
+async function switchTrack(to, track) {
+  try { await to.replaceTrack(track); await applyEncoding(to); }
+  catch { if (to === sender) reconnect(); }   // a direct view that was just closing
+}
+
+async function applyEncoding(to) {
+  if (!stream) return;
   const { kbps, fps } = target();
-  const p = sender.getParameters();
+  const p = to.getParameters();
   p.degradationPreference = 'maintain-resolution';
   if (p.encodings?.[0]) { p.encodings[0].maxBitrate = kbps * 1000; p.encodings[0].maxFramerate = fps; }
-  await sender.setParameters(p).catch(() => {});
+  await to.setParameters(p).catch(() => {});
 }
 
 async function publish() {
@@ -161,32 +167,24 @@ async function publish() {
   const peer = pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
   const tr = peer.addTransceiver(stream.getVideoTracks()[0], { direction: 'sendonly', sendEncodings: [{ maxBitrate: kbps * 1000, maxFramerate: fps }] });
   sender = tr.sender;
-  const caps = RTCRtpSender.getCapabilities?.('video');
-  if (caps && tr.setCodecPreferences) tr.setCodecPreferences(sortCodecs(caps.codecs));
+  preferCodecs(tr, RTCRtpSender);
   peer.addEventListener('connectionstatechange', onPcState);
 
   await peer.setLocalDescription(await peer.createOffer());
   await iceGathered(peer, 2500);
   if (peer !== pc) return;
-  const r = await fetch(session.whip, { method: 'POST', signal: AbortSignal.timeout(12000), redirect: 'error', credentials: 'omit',
-    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: peer.localDescription.sdp });
-  if (r.status !== 201) {
+  let opened;
+  try { opened = await openSession(session.whip, token, peer.localDescription.sdp); }
+  catch (e) {
     // MediaMTX reports auth failures as 400/401; ask the control API whether the link itself is still valid.
-    const chk = await api('/api/player/session', { token }).catch(() => null);
-    if (chk?.status === 404) { const e = new Error('revoked'); e.revoked = true; throw e; }
-    throw new Error(`server said ${r.status}`);
+    const chk = e.status && await post('/api/player/session', { token }).catch(() => null);
+    if (chk?.status === 404) e.revoked = true;
+    throw e;
   }
-  const url = new URL(r.headers.get('location') ?? '', location.href);
-  if (url.origin !== location.origin || !url.pathname.startsWith(session.whip + '/')) throw new Error('Invalid session location');
-  if (peer !== pc) { closeSession(url.href); return; }
-  whipUrl = url.href;
-  await peer.setRemoteDescription({ type: 'answer', sdp: await r.text() });
-  await applyEncoding();
-}
-
-function iceGathered(pc, ms) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise(res => { const tm = setTimeout(res, ms); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(tm); res(); } }); });
+  if (peer !== pc) { endSession(opened.session, token); return; }
+  whipUrl = opened.session;
+  await peer.setRemoteDescription({ type: 'answer', sdp: opened.sdp });
+  await applyEncoding(tr.sender);
 }
 
 function onPcState(event) {
@@ -197,17 +195,13 @@ function onPcState(event) {
   else if (s === 'disconnected') { setState('reconnecting'); clearTimeout(retryTimer); retryTimer = setTimeout(() => pc?.connectionState === 'disconnected' && reconnect(), 4000); }
 }
 
-function closeSession(url) {
-  fetch(url, { method: 'DELETE', redirect: 'error', headers: { authorization: `Bearer ${token}` }, credentials: 'omit', keepalive: true }).catch(() => {});
-}
-
 function teardown() {
   attempt++;
   clearTimeout(retryTimer);
-  if (whipUrl) closeSession(whipUrl);
+  if (whipUrl) endSession(whipUrl, token);
   whipUrl = null;
-  pc?.close(); pc = null; sender = null;
-  lastBytes = lastTs = lastReport = 0;
+  pc?.close(); pc = null; sender = null; uploading = false;
+  measured = null; lastReport = 0;
   $('stats').hidden = true;
   ui.br.textContent = ui.fps.textContent = ui.codec.textContent = '–';
 }
@@ -215,6 +209,7 @@ function teardown() {
 function reconnect(now = false) {
   teardown();
   if (!live) return;
+  uploading = true;
   const current = attempt;
   setState(now ? 'connecting' : 'reconnecting');
   const delay = now ? 0 : Math.min(1000 * 2 ** retry++, 15000);
@@ -222,16 +217,35 @@ function reconnect(now = false) {
     try { await publish(); }
     catch (e) {
       if (!live || current !== attempt) return;
-      if (e.revoked) {
-        revoked = true; stop(); releaseCamera();
-        try { sessionStorage.removeItem(KEY); } catch {}
-        hint('revoked'); setState('revokedBadge'); ui.go.disabled = ui.cam.disabled = ui.quality.disabled = true;
-        ui.facing.hidden = true; ui.pre.textContent = '';
-        return;
-      }
-      reconnect();
+      if (e.revoked) ended('revoked'); else reconnect();
     }
   }, delay);
+}
+
+/** Another device took over, or the link is off. */
+function ended(why) {
+  revoked = why === 'revoked'; stop();
+  if (!revoked) return say('replaced', 'warn');
+  releaseCamera();
+  try { sessionStorage.removeItem(KEY); } catch {}
+  hint('revoked'); setState('revokedBadge'); ui.go.disabled = ui.cam.disabled = ui.quality.disabled = true;
+  ui.facing.hidden = true; ui.pre.textContent = '';
+}
+
+// ---- delivery: upload to the server unless the admin chose direct only ----
+function follow(delivery) {
+  session.delivery = delivery;
+  if (!live) return;
+  if (delivery !== 'direct') { if (!uploading) { say(''); reconnect(true); } return; }
+  if (uploading) { teardown(); retry = 0; say(''); }
+  showDirect();
+}
+
+/** Without an upload, the badge and message come from the direct views. */
+function showDirect() {
+  if (!live || uploading) return;
+  setState(online || views ? 'live' : ui.state.dataset.t === 'connecting' ? 'connecting' : 'reconnecting');
+  if (online && !views) say('waiting'); else if (msgKey === 'waiting') say('');
 }
 
 async function keepAwake() {
@@ -250,11 +264,13 @@ function start() {
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('stop'); ui.quality.disabled = true;
   keepAwake();
   statTimer = setInterval(stats, 2000);
-  reconnect(true);
+  online = false; views = 0;
+  sharer.start();
+  if (session.delivery === 'direct') { say(''); setState('connecting'); } else reconnect(true);
 }
 
 function stop() {
-  live = false; clearInterval(statTimer); teardown();
+  live = false; clearInterval(statTimer); sharer?.stop(); teardown();
   wake?.release?.().catch(() => {}); wake = null;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('stop');
   ui.go.disabled = opening || !stream;
@@ -263,11 +279,21 @@ function stop() {
   if (stream) showPreflight();
 }
 
+/** What the stats describe: the upload, or without one the first direct view. */
+const measurable = () => uploading ? sender : sharer.senders().find(s => s.transport?.state === 'connected');
+
 async function stats() {
-  const peer = pc;
-  if (!peer || !stream) return;
-  const rep = await peer.getStats().catch(() => null);
-  if (!rep || peer !== pc || !stream) return;
+  const from = measurable();
+  if (!stream || (uploading && !from)) return;
+  if (!from) {
+    const { w, h, fps } = target();
+    measured = null;
+    showStats(w, h, fps);
+    if (online) report(w, h, fps, 0);
+    return;
+  }
+  const rep = await from.getStats().catch(() => null);
+  if (!rep || !live || !stream || from !== measurable()) return;
   let out = null, pair = null; const codecs = new Map();
   rep.forEach(r => {
     if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
@@ -275,23 +301,31 @@ async function stats() {
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
   });
   if (!out) return;
-  $('stats').hidden = false;
+  if (measured !== from) { measured = from; lastTs = 0; }
   const kbps = lastTs && out.timestamp > lastTs && out.bytesSent >= lastBytes ? Math.round(((out.bytesSent - lastBytes) * 8) / (out.timestamp - lastTs)) : null;
   lastBytes = out.bytesSent; lastTs = out.timestamp;
-  if (out.frameWidth) ui.res.textContent = `${out.frameWidth}×${out.frameHeight}`;
-  ui.fps.textContent = out.framesPerSecond ? `${Math.round(out.framesPerSecond)} fps` : '–';
-  ui.br.textContent = kbps === null ? '–' : kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`;
-  ui.codec.textContent = (codecs.get(out.codecId) ?? '–').replace('video/', '');
-  if (pc.connectionState === 'connected') {
+  showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codecs.get(out.codecId));
+  if (from.transport?.state === 'connected') {
     const limit = out.qualityLimitationReason === 'cpu' || out.qualityLimitationReason === 'bandwidth' ? out.qualityLimitationReason : '';
     const slow = connectionWarning(pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
     const k = limit || slow;
     if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
-  if (out.frameWidth && Date.now() - lastReport > 5000) {
-    lastReport = Date.now();
-    api('/api/player/stats', { token, width: out.frameWidth, height: out.frameHeight, fps: Math.round(out.framesPerSecond ?? 0) }).catch(() => {});
-  }
+  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps);
+}
+
+function showStats(w, h, fps, kbps = null, codec = '–') {
+  $('stats').hidden = false;
+  if (w) ui.res.textContent = `${w}×${h}`;
+  ui.fps.textContent = fps ? `${Math.round(fps)} fps` : '–';
+  ui.br.textContent = kbps === null ? '–' : kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`;
+  ui.codec.textContent = codec.replace('video/', '');
+}
+
+function report(width, height, fps, kbps) {
+  if (Date.now() - lastReport <= 5000) return;
+  lastReport = Date.now();
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }) }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));

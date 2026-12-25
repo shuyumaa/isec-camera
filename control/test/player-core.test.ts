@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-ignore browser module (plain JS)
-import { QUALITY, ladderFor, bitrateKbps, source, connectionWarning, sortCodecs, acquire, explainLimit } from '../public/player-core.js';
+import { QUALITY, ladderFor, bitrateKbps, source, connectionWarning, sortCodecs, acquire } from '../public/player-core.js';
 
 describe('player-core', () => {
   it('quality presets: 1080p30 ~6 Mbps default, 720p ~2.5 Mbps fallback, 4K opt-in', () => {
@@ -57,11 +57,6 @@ describe('player-core', () => {
   it('sortCodecs prefers H264 High profile over Constrained Baseline', () => {
     const s = sortCodecs([{ mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=42e01f' }, { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=640c1f' }]);
     expect(s[0].sdpFmtpLine).toContain('640c1f');
-  });
-  it('explainLimit gives a player-facing reason', () => {
-    expect(explainLimit('cpu')).toMatch(/computer/i);
-    expect(explainLimit('bandwidth')).toMatch(/upload/i);
-    expect(explainLimit('none')).toBe('');
   });
 });
 
