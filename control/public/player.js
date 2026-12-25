@@ -115,7 +115,12 @@ async function openCamera() {
       stop(); releaseCamera(); fatal('unplugged');
     });
     ui.video.srcObject = stream; ui.hint.hidden = true;
-    if (live) { await Promise.all(senders().map(s => switchTrack(s, track))); showDirect(); }
+    if (live) {
+      // replaceTrack never settles on a connection that closes meanwhile, and the controls must not wait for that.
+      for (const s of sharer.senders()) switchTrack(s, track);
+      if (sender) await Promise.race([switchTrack(sender, track), new Promise(r => setTimeout(r, 2000))]);
+      showDirect();
+    }
     if (!live) setState('idle');
     showPreflight();
   } catch (e) {
@@ -144,8 +149,6 @@ function showPreflight() {
   const up = navigator.connection?.uplink;
   if (!live && connectionWarning(up ? up * 1000 : undefined, kbps)) say('slow', 'warn');
 }
-
-const senders = () => [sender, ...(sharer?.senders() ?? [])].filter(Boolean);
 
 async function switchTrack(to, track) {
   try { await to.replaceTrack(track); await applyEncoding(to); }

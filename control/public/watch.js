@@ -3,9 +3,6 @@ import { endSession, iceGathered, openSession, preferCodecs } from './player-cor
 
 const GATHER_MS = 1500, FIRST_FRAME_MS = 8000, STALL_MS = 5000, LOST_MS = 3000;
 
-/** The path after `current`, wrapping. The first (best) one when `current` is not offered. */
-export const nextPath = (paths, current) => paths[(paths.indexOf(current) + 1) % paths.length];
-
 /** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
 export function parseLink(hash) {
   const m = /^#([\w-]{43})(?:\/([a-z0-9]{12}))?$/.exec(hash);
@@ -19,7 +16,7 @@ export function parseLink(hash) {
 export function watch({ url, token, stun, video, signal, onFail }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] }), request = new AbortController();
     let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
 
     function close() {
@@ -28,6 +25,7 @@ export function watch({ url, token, stun, video, signal, onFail }) {
       clearInterval(timer);
       signal?.removeEventListener('abort', aborted);
       pc.close();
+      request.abort();   // an offer nobody has answered yet gives its place back
       if (media && video.srcObject === media) video.srcObject = null;
       if (session) endSession(session, token);
     }
@@ -63,7 +61,7 @@ export function watch({ url, token, stun, video, signal, onFail }) {
       await iceGathered(pc, GATHER_MS);
       if (closed) return;
       moved = performance.now();
-      const answer = await openSession(url, token, pc.localDescription.sdp);
+      const answer = await openSession(url, token, pc.localDescription.sdp, request.signal);
       if (closed) return endSession(answer.session, token);
       session = answer.session;
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });

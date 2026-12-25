@@ -70,8 +70,8 @@ export function iceGathered(pc, ms) {
 }
 
 /** Posts a WHIP or WHEP offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
-export async function openSession(url, token, offer) {
-  const r = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(12000), redirect: 'error', credentials: 'omit',
+export async function openSession(url, token, offer, signal = AbortSignal.timeout(12000)) {
+  const r = await fetch(url, { method: 'POST', signal, redirect: 'error', credentials: 'omit',
     headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
   if (r.status !== 201) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
   const at = new URL(r.headers.get('location') ?? '', location.href);

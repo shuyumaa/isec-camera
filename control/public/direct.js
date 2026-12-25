@@ -39,7 +39,8 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
     pc.addEventListener('connectionstatechange', () => {
       if (views.get(id) !== view) return;
       if (pc.connectionState === 'failed') return close(id);
-      if (pc.connectionState === 'connected') { view.up = true; count(); }
+      view.up = pc.connectionState === 'connected';
+      count();
     });
     await pc.setRemoteDescription({ type: 'offer', sdp });
     const transceiver = pc.getTransceivers()[0];

@@ -1,8 +1,9 @@
 // The PD's live view: every camera in scope, or one of them full frame. Each camera uses the best path that works.
-import { nextPath, parseLink, watch } from './watch.js';
+import { createFailover } from './failover.js';
+import { parseLink, watch } from './watch.js';
 
 const KEY = 'grid-access', PATHS = { direct: 'Direct', relay: 'Relay', hls: 'HLS' };
-const HLS_START_MS = 10_000, HLS_STALL_MS = 5000, SETTLED_MS = 10_000;
+const HLS_START_MS = 10_000, HLS_STALL_MS = 5000;
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
 const tiles = new Map();
 let hash = location.hash, blocked = 'Open the grid link from PD access.';
@@ -57,61 +58,37 @@ async function playHls({ url, video, signal, onFail }) {
   return playing;
 }
 
+function firstFrame(video) {
+  // Hidden pages present nothing; decoded frames, which watch() waits for, must do.
+  return new Promise(resolve => { if (video.requestVideoFrameCallback && !document.hidden) video.requestVideoFrameCallback(resolve); else resolve(); });
+}
+
 function tile(stream) {
   const el = (tag, ...children) => { const e = document.createElement(tag); e.append(...children); return e; };
-  const video = el('video'), name = el('span'), via = el('small'), message = el('p');
-  const root = el('figure', video, ...(single ? [] : [el('figcaption', name, via)]), message);
-  video.muted = video.playsInline = video.autoplay = true;
-  let paths = [], stun, current, attempt, since = 0, waits = 0, timer = 0;
-  const tried = new Set();   // paths that failed since one last held
-
-  function start() {
-    clearTimeout(timer); timer = 0;
-    do current = nextPath(paths, current); while (tried.has(current));
-    const mine = attempt = new AbortController(), { signal } = mine, { token } = link;
-    const onFail = () => { if (mine === attempt) failed(); };
-    message.textContent = 'Connecting…';
-    const view = current === 'hls'
-      ? playHls({ url: `/hls/${token}/${stream}/index.m3u8`, video, signal, onFail })
-      : watch({ url: current === 'direct' ? `/api/direct/${stream}` : `/live/${stream}/whep`, token, stun, video, signal, onFail });
-    view.then(() => {
-      if (mine !== attempt) return;
-      since = performance.now();
-      message.textContent = notice.textContent = ''; via.textContent = PATHS[current];
-    }, onFail);
-  }
-  function stop() {
-    clearTimeout(timer); timer = 0;
-    attempt?.abort(); attempt = null;
-    via.textContent = '';
-  }
-  function failed() {
-    stop();
-    if (since && performance.now() - since > SETTLED_MS) { tried.clear(); waits = 0; }
-    since = 0;
-    tried.add(current);
-    next();
-  }
-  /** With nothing playing: the next path that has not failed yet, or all of them again after a pause. */
-  function next() {
-    if (!paths.length) {
-      clearTimeout(timer); timer = waits = 0;
-      tried.clear(); current = undefined;
-      message.textContent = 'Offline';
-    } else if (paths.some(p => !tried.has(p))) start();
-    else if (!timer) {
-      message.textContent = 'Retrying…';
-      timer = setTimeout(() => { tried.clear(); current = undefined; start(); }, Math.min(1000 * 2 ** waits++, 5000));
-    }
-  }
-  return {
-    root, stop,
-    playing: () => since > 0,
-    update(feed, servers) {
-      name.textContent = feed.name;
-      paths = feed.paths; stun = servers;
-      if (!attempt) next();   // a view that still plays outlives its path's place in the list
+  const name = el('span'), via = el('small'), message = el('p');
+  const texts = single ? [message] : [el('figcaption', name, via), message];
+  const root = el('figure', ...texts);
+  let stun;
+  const feed = createFailover({
+    open(path, { signal, onFail }) {
+      const video = el('video'), { token } = link;
+      video.muted = video.playsInline = video.autoplay = true;
+      root.insertBefore(video, texts[0]);   // over any older video, under the texts
+      signal.addEventListener('abort', () => video.remove());
+      const playing = path === 'hls'
+        ? playHls({ url: `/hls/${token}/${stream}/index.m3u8`, video, signal, onFail })
+        : watch({ url: path === 'direct' ? `/api/direct/${stream}` : `/live/${stream}/whep`, token, stun, video, signal, onFail });
+      return Promise.all([playing, firstFrame(video)]);
     },
+    onState(state, path) {
+      message.textContent = { offline: 'Offline', connecting: 'Connecting…', retrying: 'Retrying…' }[state] ?? '';
+      via.textContent = PATHS[path] ?? '';
+      if (state === 'playing') notice.textContent = '';
+    },
+  });
+  return {
+    root, stop: feed.stop, playing: feed.playing,
+    update(player, servers) { name.textContent = player.name; stun = servers; feed.update(player.paths); },
   };
 }
 

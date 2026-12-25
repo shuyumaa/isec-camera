@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-ignore browser module (plain JS)
-import { nextPath, parseLink, watch } from '../public/watch.js';
+import { parseLink, watch } from '../public/watch.js';
 // @ts-ignore browser module (plain JS)
 import { createSharer, GRACE_MS } from '../public/direct.js';
 import { createDirect } from '../src/direct.js';
@@ -43,19 +43,6 @@ beforeEach(() => {
   vi.stubGlobal('location', new URL('https://cam.test/grid/'));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-
-describe('next path', () => {
-  it('moves to the next, wraps, and starts at the best when the current one is not offered', () => {
-    const all = ['direct', 'relay', 'hls'];
-    expect(nextPath(all, undefined)).toBe('direct');
-    expect(nextPath(all, 'direct')).toBe('relay');
-    expect(nextPath(all, 'relay')).toBe('hls');
-    expect(nextPath(all, 'hls')).toBe('direct');
-    expect(nextPath(['relay', 'hls'], 'direct')).toBe('relay');
-    expect(nextPath(['direct'], 'direct')).toBe('direct');
-    expect(nextPath([], 'direct')).toBeUndefined();
-  });
-});
 
 describe('live view links', () => {
   it('reads a token, with or without one camera, and nothing else', () => {
@@ -153,7 +140,9 @@ describe('watch', () => {
     const stop = new AbortController();
     const { p, onFail } = start({ signal: stop.signal });
     await flush();
+    expect(posts[0][1].signal.aborted).toBe(false);
     stop.abort();
+    expect(posts[0][1].signal.aborted).toBe(true);   // frees the slot of an offer nobody has answered
     await expect(p).rejects.toThrow();
     expect(pcs[0]!.connectionState).toBe('closed');
     expect(deletes).toEqual([]);
@@ -251,6 +240,24 @@ describe('sharer', () => {
     await last().reply(200, state([], ['a']));
     expect(polls.at(-1)!.have).toEqual(['a']);
     expect(pcs.filter(pc => pc.connectionState !== 'closed')).toHaveLength(1);
+  });
+  it('counts a view only while it is connected', async () => {
+    const s = make();
+    s.start(); await flush();
+    await last().reply(200, state(['a']));
+    for (const c of ['connecting', 'connected', 'disconnected', 'connected', 'failed']) pcs[0]!.become(c);
+    expect(ev.onViews.mock.calls).toEqual([[1], [0], [1], [0]]);
+  });
+  it('a 503 from a server that is shutting down keeps the views', async () => {
+    const s = make();
+    s.start(); await flush();
+    await last().reply(200, state(['a']));
+    pcs[0]!.become('connected');
+    await last().reply(503, { error: 'restarting' });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(pcs[0]!.connectionState).toBe('connected');
+    expect(polls.at(-1)!.have).toEqual(['a']);
+    expect(ev.onEnd).not.toHaveBeenCalled();
   });
   it('uses the camera that is current when it attaches', async () => {
     const s = make();
