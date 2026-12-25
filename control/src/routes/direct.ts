@@ -22,7 +22,7 @@ export function directRoutes(ctx: Ctx) {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
 
     const player = (token: unknown) => isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
-    const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link is not valid. Ask the admin for a new one.' });
+    const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
     const viewer = (req: FastifyRequest) => {
       const token = bearer(req), hash = isToken(token) ? hashToken(token) : undefined;
       return { hash, known: hash !== undefined && ctx.db.viewerScope(hash) !== undefined };

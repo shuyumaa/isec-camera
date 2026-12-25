@@ -2,7 +2,7 @@
 
 The look is **[Astryx](https://github.com/facebook/astryx)**, Meta's open source design system (MIT, public beta), with its **neutral** theme.
 
-Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 50 KB budget each, so we don't load the package. `control/public/style.css` takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
+Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 50 KiB budget each, so we don't load the package. `control/public/style.css` takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
 
 ## Tokens
 

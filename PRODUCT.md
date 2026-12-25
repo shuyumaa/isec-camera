@@ -20,7 +20,7 @@ Video goes straight from the player's browser to the PD's, encrypted between the
 Match-day production: OBS/vMix on the PD machine, players spread across homes or venues on varied networks, Discord for comms. The admin page sits open on a second screen during the show.
 
 ## Capabilities and Constraints
-- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 50 KB per page.
+- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 50 KiB of HTML, CSS and JS per page (fonts excluded).
 - Direct delivery only. No relay, no server video, no choice of delivery.
 - Player page: camera picker, preview, Go live/Stop, the resolution, frame rate, bitrate and codec actually sent, and plain advice when something limits them.
 - Admin: players (status, picture, camera link, replace, remove), PD access (per player, station or all, with optional expiry), and sign-in with a password plus a 6-digit code.
