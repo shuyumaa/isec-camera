@@ -294,4 +294,11 @@ const POSES = {
   },
 };
 window.paint = (canvas, pose) => { g = canvas.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(canvas.width / 1000, canvas.height / 1000); POSES[pose](); };
+/** The face alone, for the browser tab and the header. `back` fills the square, as a phone's home screen needs. */
+window.paintIcon = (canvas, back) => {
+  const s = canvas.width / 1000, k = back ? 1.36 : 1.68;
+  g = canvas.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, 1000, 1000);
+  if (back) fill(box(0, 0, 1000, 1000, 0), back);
+  at(500, back ? 545 : 560, 0, () => head({ x: 0, y: 0, eyes: 'open', mouth: 'smile' }), k);
+};
 window.poseNames = Object.keys(POSES);

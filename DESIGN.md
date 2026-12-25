@@ -47,11 +47,13 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
 - Say it once, and only if someone needs it to act. No intro that repeats a heading, no text explaining a control that is clear by its label.
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
-- No ISEC or Meta logo. The header shows "ISEC Camera" as text.
+- No ISEC or Meta logo. The header shows Tally's face and "ISEC Camera".
 
 ## Tally
 
 A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas and exported as WebP: warm rust fur, cream mask, dark legs, green headset lights. Eight poses, one meaning each: wave (welcome), camera (allow it), place (put it here), check (looking closely), cheer (ready), wait (an admin is looking), oops (try again), sleep (match over). The colour in setup is Tally's; the controls around stay neutral. Shown at 240 px alone and smaller beside the camera picture, so the button stays on screen.
+
+The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 
 ## Invite card
 

@@ -8,15 +8,19 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 <symbol id="i-qr" viewBox="0 0 16 16"><path d="M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h1v1h-1zM14 10v2M10 14h4"/></symbol>
 </defs></svg>`);
 
+/** Tally in the browser tab, and on a phone's home screen. */
+export const ICONS = raw('<link rel="icon" type="image/png" sizes="64x64" href="/static/tally-icon.png"><link rel="apple-touch-icon" href="/static/tally-icon-phone.png">');
+
 export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; styles?: string[]; user?: string; at?: string } = {}): Safe {
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} – ISEC Camera</title>
+${ICONS}
 ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 <link rel="preload" href="/static/figtree-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/figtree-600.woff2" as="font" type="font/woff2" crossorigin>
 ${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/static/${s}.css">`)}
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
-<body>${SPRITE}<header class="bar"><span class="brand">ISEC Camera</span>
+<body>${SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
 ${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}</header>
 ${body}</body></html>`;
 }

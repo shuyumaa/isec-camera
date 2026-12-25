@@ -134,7 +134,7 @@
 
 @layer layout {
   .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-block-size: 3rem; padding: var(--s2) max(var(--s4), (100% - 76rem) / 2); background: var(--surface); border-block-end: 1px solid var(--border); }
-  .brand { font-size: var(--t-large); font-weight: 600; }
+  .brand { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-large); font-weight: 600; }
   .who { display: flex; align-items: center; gap: var(--s2); color: var(--text-2); }
   .who .btn, .lang { margin-inline-end: calc(var(--s3) * -1); }   /* the word, not its padding, meets the page edge */
   .who span { max-inline-size: 32vw; overflow: hidden; text-overflow: ellipsis; }
