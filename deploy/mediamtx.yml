@@ -1,4 +1,4 @@
-# MediaMTX — WebRTC (WHIP) ingest only. Everything else is off or internal-only.
+# MediaMTX — WebRTC ingest (WHIP) and relay viewing (WHEP) only. Everything else is off or internal-only.
 logLevel: info
 logDestinations: [stdout]
 readTimeout: 10s
@@ -27,7 +27,7 @@ hls: no
 srt: no
 
 webrtc: yes
-webrtcAddress: :8889          # WHIP signalling, reached only through Caddy (TLS)
+webrtcAddress: :8889          # WHIP/WHEP signalling, reached only through Caddy (TLS)
 webrtcEncryption: no
 webrtcAllowOrigins: []        # set via MTX_WEBRTCALLOWORIGINS
 webrtcTrustedProxies: [172.30.0.0/24, "fd30:ca3e::/64"]

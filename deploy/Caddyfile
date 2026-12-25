@@ -54,9 +54,9 @@
 		respond 404
 	}
 
-	# WHIP signalling (POST offer, PATCH/DELETE session) → MediaMTX
-	@whip path_regexp ^/live/[a-z0-9]{12}/whip(/[A-Za-z0-9-]{1,64})?$
-	handle @whip {
+	# WHIP (publish) and WHEP (relay view) signalling (POST offer, PATCH/DELETE session) → MediaMTX
+	@webrtc path_regexp ^/live/[a-z0-9]{12}/(whip|whep)(/[A-Za-z0-9-]{1,64})?$
+	handle @webrtc {
 		reverse_proxy mediamtx:8889
 	}
 
