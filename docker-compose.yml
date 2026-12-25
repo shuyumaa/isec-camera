@@ -51,7 +51,7 @@ services:
       - control_data:/data
     tmpfs: [/tmp]
     networks: { edge: { ipv4_address: 172.30.0.12 } }
-    mem_limit: 1g                    # four sign-ins at once take 512 MB
+    mem_limit: 1g                    # five sign-ins at once take 640 MB
     cpus: "${CONTROL_CPUS:-1}"       # must be ≤ the server's cores
     pids_limit: 128
 

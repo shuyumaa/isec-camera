@@ -282,6 +282,7 @@ describe('signalling', () => {
 describe('what a browser may send', () => {
   const X = 'm=video 9 UDP/TLS/RTP/SAVPF 96\r\n';
   it.each([
+    ['a bitrate floor that would override congestion control', sdp('a=fmtp:96 profile-level-id=42e01f;X-Google-Min-Bitrate=40000\r\n')],
     ['simulcast', sdp('a=rid:h recv\r\na=rid:l recv\r\na=simulcast:recv h;l\r\n')],
     ['simulcast after a bare line feed', sdp('a=mid:0\na=simulcast:recv h;l\n')],
     ['a rid alone', sdp('a=rid:h recv\r\n')],

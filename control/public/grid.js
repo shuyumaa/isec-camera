@@ -2,7 +2,7 @@
 import { createFeed } from './feed.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 
-const KEY = 'grid-access';
+const KEY = 'grid-access', GRACE_MS = 60_000;
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
 const tiles = new Map();
 let hash = location.hash, blocked = 'Open a view link from PD access.';
@@ -75,7 +75,7 @@ function show(feeds, stun, text) {
 }
 const clear = text => show([], [], text);
 
-let timer, generation = 0;
+let timer, generation = 0, heard = performance.now();
 async function refresh() {
   const current = ++generation;
   clearTimeout(timer);
@@ -94,10 +94,14 @@ async function refresh() {
     const { feeds, stun } = await response.json();
     if (current !== generation) return;
     const shown = single ? feeds.filter(f => f.stream === link.stream) : feeds;
+    heard = performance.now();
     show(shown, stun, shown.length ? '' : single ? 'This link doesn’t cover this camera.' : 'Waiting for the lineup…');
   } catch {
     if (current !== generation) return;
-    if (![...tiles.values()].some(t => t.playing())) notice.textContent = 'Can’t reach the server. Retrying…';
+    const text = 'Can’t reach the server. Retrying…';
+    // By now nobody can say whether these cameras are still allowed. Player pages stop sending after the same time.
+    if (performance.now() - heard >= GRACE_MS) clear(text);
+    else if (![...tiles.values()].some(t => t.playing())) notice.textContent = text;
   }
   timer = setTimeout(refresh, 4000);
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hashPassword, verifyPassword, totpAt, verifyTotp, base32Decode } from '../src/auth.js';
+import { hashPassword, verifyPassword, totpAt, verifyTotp, base32Decode, newDevice, deviceId, DEVICE_MS } from '../src/auth.js';
 import { setup, login, ORIGIN } from './helpers.js';
 
 const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -93,6 +93,35 @@ describe('admin login', () => {
     }
     expect(codes.slice(0, 5).every(c => c === 401)).toBe(true);
     expect(codes[5]).toBe(429);
+  });
+  it('strangers cannot keep out a browser that has signed in before: not from the same address, not by filling the queue', async () => {
+    const { app, db, secret } = await setup();
+    const { res } = await login(app, secret, '10.9.9.9');
+    const set = (res.headers['set-cookie'] as string[]).find(c => c.startsWith('__Host-isec-device='))!;
+    expect(set).toMatch(/HttpOnly; Secure; SameSite=Strict; Max-Age=\d+$/);
+    const device = set.split(';')[0]!, id = db.adminByUsername('sean')!.id;
+    const attempt = (cookie: string, password: string) => {
+      db.setTotpStep(id, 0);
+      return app.inject({ method: 'POST', url: '/login', remoteAddress: '10.9.9.9', headers: { ...FORM, cookie }, payload: form({ username: 'sean', password, totp: totpAt(secret, Date.now()) }) }).then(r => r.statusCode);
+    };
+    for (let i = 0; i < 6; i++) await attempt('', 'x');
+    expect(await attempt('', 'correct horse battery')).toBe(429);
+    const free: (() => void)[] = [];
+    for (let i = 0; i < 20; i++) app.ctx.login.run(() => new Promise<void>(r => free.push(r)));   // strangers fill the queue
+    expect(await attempt(device, 'correct horse battery')).toBe(303);
+    const flip = device.slice(0, -1) + (device.endsWith('A') ? 'B' : 'A');
+    for (const forged of [flip, device.replace(/=\d+/, '=9999999999999'), '__Host-isec-device=x']) expect(await attempt(forged, 'correct horse battery')).toBe(429);
+    for (let i = 0; i < 5; i++) expect(await attempt(device, 'x')).not.toBe(303);
+    expect(await attempt(device, 'correct horse battery')).toBe(429);   // the device has a limit of its own
+    free.forEach(f => f());
+  }, 20_000);
+  it('a device cookie counts only for its own admin, and only until it expires', () => {
+    const now = Date.now(), cookie = newDevice('k', 'a1', now);
+    expect(deviceId('k', cookie, 'a1', now)).toBeTruthy();
+    expect(deviceId('k', cookie, 'a2', now)).toBeUndefined();
+    expect(deviceId('other', cookie, 'a1', now)).toBeUndefined();
+    expect(deviceId('k', cookie, 'a1', now + DEVICE_MS)).toBeUndefined();
+    for (const bad of [undefined, '', '.', '..', cookie + 'x']) expect(deviceId('k', bad, 'a1', now)).toBeUndefined();
   });
 });
 

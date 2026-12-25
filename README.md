@@ -26,7 +26,7 @@ Read this before relying on it for a show.
 
 - **Some players may not connect.** The two networks have to accept a direct connection, and some don't: strict company or campus networks, some mobile carriers, and any network that blocks UDP. Such a player has no picture, and there is no backup path. Both sides are told. A phone hotspot or another network is the usual way out. [One large measurement](https://arxiv.org/abs/2604.12484) of a different peer-to-peer system saw direct connections succeed about 70% of the time between networks that both sit behind NAT. **Rehearse with every player on the network they will use.**
 - **Each open view costs the player upload.** One view at 1080p uses up to 6 Mbps, two use 12. Every OBS source, grid and browser tab counts.
-- **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player.
+- **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
@@ -39,7 +39,7 @@ Without video, a small server is enough. These figures are estimates, not load t
 | | Needed |
 |---|---|
 | CPU | 1 core or more. `CONTROL_CPUS` in `.env` (default 1) must not exceed the core count |
-| RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and four at a time |
+| RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and up to five at a time |
 | Network | Any. Only pages and short messages pass through |
 | Other | Public IPv4 address, Ubuntu 22.04 or 24.04, Docker CE 27 or newer |
 
@@ -111,8 +111,8 @@ A grid of 36 players takes up to 216 Mbps on the PD's connection and one view fr
 - Only ports 80, 443 and UDP 3478 are published. Docker's published ports bypass UFW, so nothing else is.
 - Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
 - Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
-- Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page.
-- Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check.
+- Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page. A PD's page that can't reach the server drops all pictures after a minute, because it can no longer check who is allowed.
+- Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check. A browser that has signed in before has its own attempt limit for 90 days, so strangers' failed attempts can't lock it out. A new browser shares the limit of its network: if it says there were too many attempts, wait a minute or use another network.
 - Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
 - The ISEC API uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
 - Containers are read-only and drop all capabilities, except that Caddy may bind ports 80 and 443. Control and STUN run without root.

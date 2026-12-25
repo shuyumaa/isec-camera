@@ -19,11 +19,12 @@ export interface Config {
   isecSecret?: string;       // HMAC key shared with isec.net.cn for the provisioning API
 }
 
+type Gate = ReturnType<typeof createGate>;
 export interface Ctx {
   db: Db; cfg: Config; box: ReturnType<typeof createBox>;
   totpUsed: TotpStore;
   limit: ReturnType<typeof makeLimits>;
-  login: { run<T>(fn: () => Promise<T>): Promise<T> };
+  login: Gate; loginKnown: Gate;
   reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
 }
@@ -31,7 +32,7 @@ export interface Ctx {
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
 
 const makeLimits = () => ({
-  login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
+  login: createLimiter(5, 60_000), loginDevice: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
   player: createSplitLimiter(30, 60_000), stats: createSplitLimiter(30, 60_000),
   poll: createSplitLimiter(240, 60_000), answer: createSplitLimiter(240, 60_000),
   // Each offer or hang-up wakes the player's poll, so one viewer must not be able to spend the player's budget.
@@ -46,6 +47,7 @@ export function makeCtx(db: Db, cfg: Config): Ctx {
     db, cfg, box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) },
     reported: new Map(), direct: createDirect(), limit: makeLimits(),
     login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
+    loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
   };
 }
 

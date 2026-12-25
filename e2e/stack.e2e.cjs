@@ -186,9 +186,25 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   console.log(`  replaced camera gone in ${Date.now() - rotatedAt} ms`);
   await sleep(6000);
   assert.equal(await victim.locator('video').count(), 0, 'and stays gone');
+
+  // The same page again, while the PD's page can't reach the server to learn that the link was replaced.
+  const cutOff = await ctx.newPage();
+  await cutOff.addInitScript(() => { const real = performance.now.bind(performance); performance.now = () => real() + (window.skipped ?? 0); });
+  const again = await goLive((await (await page.request.get(`${BASE}/api/players/${d.player.id}/link`)).json()).link);
+  await cutOff.goto(`${BASE}/grid/#${vAll.token}/${d.player.stream}`);
+  await until(() => advancing(cutOff), 30000, 'plays before the cut');
+  await cutOff.route('**/api/grid', route => route.abort());
+  await sleep(5000);
+  assert.ok(await advancing(cutOff), 'a short outage does not stop the picture');
+  await cutOff.evaluate(() => { window.skipped = 60_000; });
+  await until(async () => (await cutOff.locator('video').count()) === 0 && (await connected(cutOff)) === 0, 10000, 'picture ends after a minute without the server');
+  await sleep(5000);
+  assert.equal(await cutOff.locator('video').count(), 0);
+  assert.match(await cutOff.locator('#notice').textContent(), /reach the server/);
+  await cutOff.close(); await again.close();
   await rogue.close(); await victim.close();
   await api(`/api/players/${d.player.id}/revoke`, {});
-  ok('replacing a camera link takes a tampered page off the PD’s screen');
+  ok('replacing a camera link takes a tampered page off the PD’s screen, and no picture outlives a minute without the server');
 
   const takeover = await goLive(a.link);
   await says(cam, '#msg', 'Your link went live on another device', 'replaced text');
