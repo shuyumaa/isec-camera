@@ -34,7 +34,7 @@ describe('checking that it’s the player', () => {
   it('asking for an admin from more browsers doesn’t give the tries back', async () => {
     const m = await matchday([result(.1), result(.1), result(.1), result(.9)]), token = await m.token('M1-A1');
     for (let i = 0; i < 3; i++) await m.check(token, device());
-    for (let i = 0; i < 6; i++) await m.post('/api/player/check/ask', { token, device: device() });
+    for (let i = 0; i < 6; i++) await m.ask(token, device());
     expect((await status(m, token, device())).left).toBe(0);
     expect((await m.check(token, device())).json()).toEqual({ state: 'review' });
     expect(m.asked).toHaveLength(3);
@@ -68,14 +68,29 @@ describe('checking that it’s the player', () => {
     expect(await note(m)).toBe('manual');
     expect(m.asked).toHaveLength(0);
   });
-  it('lets a player ask for an admin without a picture', async () => {
+  it('sends an admin one picture when a player asks for one, and never uses face recognition for it', async () => {
     const m = await matchday(), token = await m.token('M1-A1'), d = device();
-    expect((await m.post('/api/player/check/ask', { token, device: d })).json()).toEqual({ state: 'review' });
-    expect(m.ctx.faces.pending()[0]).toMatchObject({ note: 'asked', picture: false });
+    expect((await m.ask(token, d)).json()).toEqual({ state: 'review' });
+    const [c] = m.ctx.faces.pending();
+    expect(c).toMatchObject({ note: 'asked', picture: true });
+    expect(m.ctx.faces.picture(c!.id)!.length).toBe(54 + FRAME * FRAME * 3);
+    expect(m.asked).toHaveLength(0);
+    expect((await m.post('/api/player/check/ask', { token, device: device() })).statusCode).toBe(404);   // no way to ask without one
+  });
+  it('takes a new picture when the old one is gone, after a restart or two hours, and keeps the tries used', async () => {
+    const m = await matchday([result(.1)]), token = await m.token('M1-A1'), d = device();
+    await m.check(token, d); await m.ask(token, d);
+    expect((await status(m, token, d)).state).toBe('review');
+    m.ctx.faces.sweep(Date.now() + 3 * 3600_000);
+    expect(m.ctx.faces.pending()).toEqual([]);
+    expect(await status(m, token, d)).toMatchObject({ state: 'needed', left: 2 });
+    expect(m.ctx.faces.summary(m.player('M1-A1'))).toBe('needed');
+    await m.ask(token, d);
+    expect(m.ctx.faces.pending()).toHaveLength(1);
   });
   it('a refusal takes the camera off air and leaves no tries for another browser; more tries undo it', async () => {
     const m = await matchday([result(.9)]), token = await m.token('M1-A1'), d = device();
-    await m.post('/api/player/check/ask', { token, device: d });
+    await m.ask(token, d);
     await m.admin('POST', `/api/checks/${m.ctx.faces.pending()[0]!.id}`, { action: 'refuse' });
     expect((await status(m, token, d)).state).toBe('refused');
     expect((await status(m, token, device())).left).toBe(0);

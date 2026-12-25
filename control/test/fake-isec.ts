@@ -53,7 +53,8 @@ export async function matchday(answers: (Result | Error)[] = [], busy = false, l
     if (side === 'right' && answers[0] && !(answers[0] instanceof Error)) answers[0].side.turn *= -1;
     return m.app.inject({ method: 'POST', url: '/api/player/check', headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id }, payload: body });
   };
+  const ask = (token: string, device: string) => check(token, device, Buffer.alloc(FRAME_BYTES, 7));
   const upload = (id: string, body = Buffer.alloc(PHOTO_BYTES, 9), headers: object = { cookie, 'x-csrf': csrf }) =>
     m.app.inject({ method: 'POST', url: `/api/players/${id}/photo`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...headers }, payload: body });
-  return { ...m, isec, asked, upload, admin, post, player, token, poll, check, cookie, csrf };
+  return { ...m, isec, asked, upload, admin, post, player, token, poll, check, ask, cookie, csrf };
 }

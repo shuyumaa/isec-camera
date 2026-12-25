@@ -87,6 +87,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const match = (p: Player) => stationOf(ctx(), p)?.match ?? '';
   /** Someone who isn't on ISEC is checked once an admin has added a photo: before that there is nothing to compare with. */
   const applies = (p: Player) => mode() !== 'off' && (p.ref !== null || ctx().db.photoAt(p.id) !== undefined);
+  /** A request whose picture is gone, after a restart or two hours, is no use to an admin: the page takes a new one. */
+  const settled = (c: Check) => c.state !== 'trying' && (c.state !== 'review' || pictures.has(c.id));
   const fresh = (c: Check, p: Player, now: number) => c.match === match(p) && now - c.at < VALID_MS;
 
   function current(p: Player, device: string, now = Date.now()): Check | undefined {
@@ -110,7 +112,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const save = (p: Player, device: string, c: Partial<Check> & Pick<Check, 'state'>) =>
     ctx().db.saveCheck({ tries: 0, score: null, note: '', ...c, player: p.id, device, match: match(p), at: Date.now() });
 
-  function review(p: Player, device: string, note: string, front?: Uint8Array, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
+  function review(p: Player, device: string, note: string, front: Uint8Array, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
     const db = ctx().db, waiting = db.checks(p.id).filter(c => c.state === 'review' && c.device !== device);
     for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_PENDING + 1))) {
       if (fresh(c, p, Date.now())) tries += c.tries;   // a dropped request takes its place, not its tries: they still count
@@ -118,10 +120,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     }
     const c = save(p, device, { state: 'review', note, score, tries });
     pictures.delete(c.id);
-    if (front) {
-      pictures.set(c.id, { at: Date.now(), rgb: Buffer.from(front) });
-      if (pictures.size > 40) pictures.delete(pictures.keys().next().value!);
-    }
+    pictures.set(c.id, { at: Date.now(), rgb: Buffer.from(front) });
+    if (pictures.size > 100) pictures.delete(pictures.keys().next().value!);
     return { state: 'review' };
   }
 
@@ -131,7 +131,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     status(p: Player, device: string): Reply {
       if (!applies(p)) return { state: 'off' };
       const c = current(p, device);
-      if (c && c.state !== 'trying') return { state: c.state };
+      if (c && settled(c)) return { state: c.state };
       const left = Math.max(0, TRIES - tried(p));
       return { state: 'needed', left };
     },
@@ -146,14 +146,15 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       return { side: s.side, id: s.id };
     },
 
-    /** `pictures`: looking straight ahead, then turned to the side that begin() asked for. */
+    /** `shots`: looking straight ahead, then turned to the side that begin() asked for. The first alone goes straight to an admin. */
     async submit(p: Player, device: string, id: string, shots: Buffer): Promise<Reply | null> {
       const key = p.id + device, asked = sides.get(key), known = this.status(p, device);
       if (known.state !== 'needed') return known;
-      if (shots.length !== 2 * FRAME_BYTES || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
+      if (![FRAME_BYTES, 2 * FRAME_BYTES].includes(shots.length) || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
       sides.delete(key);
       const front = shots.subarray(0, FRAME_BYTES), side = shots.subarray(FRAME_BYTES);
       if (mode() === 'manual') return review(p, device, 'manual', front);
+      if (!side.length) return review(p, device, 'asked', front);
       if (!known.left) return review(p, device, 'tries', front);
       const own = ctx().db.photoAt(p.id), { photo, photoByTeam } = (own === undefined && p.ref && ctx().isec.player(p.ref)) || {};
       if (own === undefined && !photo) return review(p, device, 'nophoto', front);
@@ -188,24 +189,19 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       save(p, device, { state: 'trying', tries, score: r.match });
       return { state: 'needed', left: then.left! - 1 };
     },
-    /** The way in without a face picture. */
-    ask(p: Player, device: string): Reply {
-      const s = this.status(p, device);
-      return s.state === 'needed' ? review(p, device, 'asked') : s;
-    },
 
     // ---- admin ----
     pending() {
       const now = Date.now();
       return ctx().db.checks().flatMap(c => {
         const p = c.state === 'review' ? ctx().db.playerById(c.player) : undefined;
-        return p && applies(p) && fresh(c, p, now) ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: pictures.has(c.id) }] : [];
+        return p && applies(p) && fresh(c, p, now) && pictures.has(c.id) ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: true }] : [];
       });
     },
     /** The player's best standing, for the board. */
     summary(p: Player): Status {
       if (!applies(p)) return 'off';
-      const now = Date.now(), all = ctx().db.checks(p.id).filter(c => fresh(c, p, now)).map(c => c.state);
+      const now = Date.now(), all = ctx().db.checks(p.id).filter(c => fresh(c, p, now) && settled(c)).map(c => c.state);
       return (['passed', 'review', 'refused'] as const).find(s => all.includes(s)) ?? 'needed';
     },
     decide(id: string, action: 'approve' | 'refuse' | 'retry'): boolean {

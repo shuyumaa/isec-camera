@@ -322,7 +322,22 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await kid.check('#setup .consent input'); await press('check');
   await until(async () => /again/.test(await kid.locator('#su-h').textContent()) || (await kid.locator('#su-h').textContent()).includes('admin'), 40000, 'the check answers');
   if (/again/.test(await kid.locator('#su-h').textContent())) await press('check', 1);
-  const waiting = await until(async () => (await (await page.request.get(BASE + '/api/status')).json()).checks[0], 10000, 'the admin is asked');
+  const pending = async () => (await (await page.request.get(BASE + '/api/status')).json()).checks[0];
+  // The camera is off while an admin looks and after a refusal. More tries bring the page back, and the player asks for a person this time.
+  const first = await until(pending, 30000, 'the admin is asked');
+  const face = await (await page.request.get(BASE + `/api/checks/${first.id}/picture`)).body();
+  assert.ok(new Set(face.subarray(54, 60054)).size > 3, 'the admin gets a real picture');
+  const off = () => kid.evaluate(() => [document.querySelector('#preview').srcObject, document.querySelector('.stage').hidden]);
+  await until(async () => (await kid.locator('#su-h').textContent()) === 'An admin is taking a look', 10000, 'the player waits');
+  assert.deepEqual(await off(), [null, true], 'the camera is off while an admin looks');
+  await api(`/api/checks/${first.id}`, { action: 'refuse' });
+  await until(async () => (await kid.locator('#su-h').textContent()) === 'An admin said no', 10000, 'the player is told');
+  assert.deepEqual(await off(), [null, true], 'the camera is off after a refusal');
+  await api(`/api/checks/${first.id}`, { action: 'retry' });
+  await kid.locator('#setup .consent input').waitFor({ timeout: 15000 });
+  await kid.check('#setup .consent input'); await press('check', 1);
+  const waiting = await until(pending, 30000, 'the admin is asked again');
+  assert.deepEqual([waiting.note, waiting.picture], ['asked', true], 'asking for an admin sends a picture');
   await api(`/api/checks/${waiting.id}`, { action: 'approve' });
   await press('welcome'); await press('place'); await press('ready');
   await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');
@@ -333,7 +348,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await until(async () => (await seatView.locator('video').count()) === 0, 10000, 'the PD’s view ends too');
   assert.equal(await kid.evaluate(() => document.querySelector('#preview').srcObject), null, 'the camera is off');
   await seatView.close(); await kid.close();
-  ok('a lineup player is checked first, guided through setup, goes live, and the match’s end stops both sides');
+  ok('a lineup player is checked first, guided through setup, goes live, and the match’s end stops both sides; the camera is off while an admin decides');
 
   // The latency page, with a camera that really sees its box: 80 ms late, as a slow camera would be.
   const f = await api('/api/players', { name: 'Latency Player' });
