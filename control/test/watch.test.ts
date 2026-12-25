@@ -67,7 +67,7 @@ describe('first frame', () => {
 });
 
 describe('watch', () => {
-  const url = `/live/${STREAM}/whep`, session = `https://cam.test${url}/123`;
+  const url = `/api/direct/${STREAM}`, session = `https://cam.test${url}/123`;
   const video = () => ({ srcObject: null as unknown });
   const answer = (status = 201, location = `${url}/123`) => ({ status, headers: new Headers({ location }), text: async () => 'v=0 answer' });
   let deletes: string[], posts: any[];
@@ -128,6 +128,26 @@ describe('watch', () => {
     expect(failed).toHaveBeenCalledOnce();
     expect(deletes).toEqual([session]);
   });
+  it('gives the connection its 8 s from the answer, however long the player took', async () => {
+    const late = deferred<unknown>();
+    serve(() => late.promise);
+    const { p } = start(), failed = vi.fn();
+    p.catch(failed);
+    await vi.advanceTimersByTimeAsync(10_000);            // the server allows the player this long, then says 504
+    expect(failed).not.toHaveBeenCalled();
+    late.resolve(answer());
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(failed).toHaveBeenCalledOnce();
+    // No answer and no error either: the server is out of reach.
+    serve(() => new Promise(() => {}));
+    const lost = vi.fn();
+    start().p.catch(lost);
+    await vi.advanceTimersByTimeAsync(12_600);
+    expect(lost).toHaveBeenCalledOnce();
+    expect(posts[0][1].signal.aborted).toBe(true);
+  });
   it('fails once after 5 s without a new frame, or 3 s disconnected, or at once when the connection fails or the other side hangs up', async () => {
     for (const [ms, stop] of [[5000, () => {}], [3000, (pc: FakePC) => { pc.connectionState = 'disconnected'; }], [0, (pc: FakePC) => { pc.connectionState = 'failed'; }], [0, (pc: FakePC) => { pc.transceivers[0].receiver.transport.state = 'closed'; }]] as [number, (pc: FakePC) => void][]) {
       serve(answer);
@@ -184,14 +204,14 @@ describe('watch', () => {
 });
 
 describe('sharer', () => {
-  type Poll = { token: string; tab: string; start: boolean; delivery: string; have: string[]; stop?: boolean };
+  type Poll = { token: string; tab: string; start: boolean; have: string[]; stop?: boolean };
   /** Every poll waits in `held` until the test answers it, unless `reply` is set. */
   let polls: Poll[], answers: any[], stops: Poll[], held: { reply(status: number, body?: object): Promise<void>; drop(): Promise<void>; signal: AbortSignal }[];
   let down = false, answerStatus = 204;
-  const events = () => ({ onDelivery: vi.fn(), onViews: vi.fn(), onEnd: vi.fn(), onOnline: vi.fn() });
+  const events = () => ({ onViews: vi.fn(), onBlocked: vi.fn(), onEnd: vi.fn(), onOnline: vi.fn() });
   let ev: ReturnType<typeof events>, camera: unknown, tuned: unknown[];
   const res = (status: number, body?: object) => ({ ok: status < 300, status, headers: new Headers(body ? { 'content-type': 'application/json' } : {}), json: async () => body });
-  const state = (offers: string[] = [], keep = offers, delivery = 'both') => ({ delivery, offers: offers.map(id => ({ id, sdp: 'v=0 ' + id })), keep });
+  const state = (offers: string[] = [], keep = offers) => ({ offers: offers.map(id => ({ id, sdp: 'v=0 ' + id })), keep });
   const make = (limit = 4) => createSharer({ token: TOKEN, stun: ['stun:cam.test:3478'], limit, track: () => camera, tune: async (s: unknown) => { tuned.push(s); }, ...ev });
   const last = () => held.at(-1)!;
 
@@ -216,14 +236,13 @@ describe('sharer', () => {
     expect(polls[0]).toMatchObject({ token: TOKEN, start: true });
     await last().reply(200, state(['a']));
     expect(polls).toHaveLength(2);
-    expect(polls[1]).toMatchObject({ start: false, delivery: 'both', have: ['a'], tab: polls[0]!.tab });
+    expect(polls[1]).toMatchObject({ start: false, have: ['a'], tab: polls[0]!.tab });
     expect(answers).toEqual([{ token: TOKEN, id: 'a', sdp: 'v=0 local' }]);
     const tr = pcs[0]!.transceivers[0];
     expect(tr.direction).toBe('sendonly');
     expect(tr.sender.track).toBe('front');
     expect(tuned).toContain(tr.sender);
     expect(s.senders()).toEqual([tr.sender]);
-    expect(ev.onDelivery.mock.calls).toEqual([['both']]);
     pcs[0]!.become('connected');
     expect(ev.onViews).toHaveBeenLastCalledWith(1);
   });
@@ -360,19 +379,28 @@ describe('sharer', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(polls).toHaveLength(n);
   });
-  it('reports the delivery mode at first contact and whenever it changes', async () => {
+  it('says when a viewer could not be reached, but not when one just closed their page', async () => {
     const s = make();
     s.start(); await flush();
-    await last().reply(200, state([], [], 'server'));
-    await last().reply(200, state([], [], 'server'));
-    await last().reply(200, state([], [], 'direct'));
-    expect(ev.onDelivery.mock.calls).toEqual([['server'], ['direct']]);
-    expect(polls.at(-1)!.delivery).toBe('direct');
+    await last().reply(200, state(['a', 'b', 'c']));
+    pcs[1]!.become('connected');
+    await vi.advanceTimersByTimeAsync(2000);
+    await last().reply(200, state([], ['a', 'b']));      // c left before it could have connected
+    await vi.advanceTimersByTimeAsync(4000);
+    await last().reply(200, state([], ['a']));           // b had connected
+    expect(ev.onBlocked).not.toHaveBeenCalled();
+    await last().reply(200, state());                    // a gave up after 6 s without a connection
+    expect(ev.onBlocked).toHaveBeenCalledOnce();
+    await last().reply(200, state(['d']));
+    pcs.at(-1)!.become('failed');
+    expect(ev.onBlocked).toHaveBeenCalledTimes(2);
+    s.stop();
+    expect(ev.onBlocked).toHaveBeenCalledTimes(2);
   });
   it('the first poll is one the server answers without holding it', async () => {
     make().start(); await flush();
     const answered = vi.fn();
-    createDirect().poll({ stream: STREAM, player: 'p', tab: polls[0]!.tab, start: polls[0]!.start, have: polls[0]!.have, changed: () => false }).then(answered);
+    createDirect().poll({ stream: STREAM, player: 'p', tab: polls[0]!.tab, start: polls[0]!.start, have: polls[0]!.have }).then(answered);
     await flush();
     expect(answered).toHaveBeenCalledWith({ offers: [], keep: [] });
   });

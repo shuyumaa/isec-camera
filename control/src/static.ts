@@ -9,8 +9,6 @@ const TYPES: Record<string, string> = { txt: 'text/plain; charset=utf-8', js: 't
 export function registerStatic(app: FastifyInstance) {
   const dir = fileURLToPath(new URL('../public/', import.meta.url));
   const files = new Map<string, { body: Buffer; type: string; etag: string }>();
-  const hls = readFileSync(new URL(import.meta.resolve('hls.js/dist/hls.light.min.mjs')));
-  files.set('hls.js', { body: hls, type: TYPES.js!, etag: '"' + createHash('sha256').update(hls).digest('base64url').slice(0, 16) + '"' });
   for (const f of readdirSync(dir)) {
     const ext = f.split('.').pop()!;
     if (!/^[a-z0-9-]+\.[a-z0-9]+$/.test(f) || !TYPES[ext]) continue;

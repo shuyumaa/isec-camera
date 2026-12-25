@@ -1,12 +1,11 @@
-// The PD's live view: every camera in scope, or one of them full frame. Each camera uses the best path that works.
-import { createFailover } from './failover.js';
+// The PD's live view: every camera in scope, or one of them full frame.
+import { createFeed } from './feed.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 
-const KEY = 'grid-access', PATHS = { direct: 'Direct', relay: 'Relay', hls: 'HLS' };
-const HLS_START_MS = 10_000, HLS_STALL_MS = 5000;
+const KEY = 'grid-access';
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
 const tiles = new Map();
-let hash = location.hash, blocked = 'Open the grid link from PD access.';
+let hash = location.hash, blocked = 'Open a view link from PD access.';
 if (hash) history.replaceState(null, '', location.pathname);
 try {
   if (hash) sessionStorage.setItem(KEY, hash.slice(1));
@@ -28,62 +27,37 @@ function fit() {
 }
 addEventListener('resize', fit);
 
-/** Resolves once HLS plays. Calls onFail when it breaks, before or after that. */
-async function playHls({ url, video, signal, onFail }) {
-  let hls, at = 0, moved = performance.now(), patience = HLS_START_MS;
-  // A playlist that stops growing is not an error to the player, so watch the clock. Browsers pause hidden HLS.
-  const timer = setInterval(() => {
-    if (video.currentTime !== at || document.hidden) { at = video.currentTime; moved = performance.now(); }
-    else if (performance.now() - moved >= patience) onFail();
-  }, 1000);
-  signal.addEventListener('abort', () => {
-    clearInterval(timer);
-    hls?.destroy();
-    video.removeAttribute('src'); video.load();
-  });
-  video.addEventListener('error', onFail, { signal });
-  const playing = new Promise(resolve => video.addEventListener('playing', () => { patience = HLS_STALL_MS; resolve(); }, { once: true, signal }));
-  if (video.canPlayType('application/vnd.apple.mpegurl') && !window.MediaSource) {
-    video.src = url;
-  } else {
-    const { default: Hls } = await import('./hls.js');
-    if (signal.aborted) return;
-    if (!Hls.isSupported()) video.src = url;
-    else {
-      hls = new Hls({ enableWorker: false, backBufferLength: 2, maxBufferLength: 8, maxMaxBufferLength: 12 });
-      hls.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) onFail(); });
-      hls.loadSource(url); hls.attachMedia(video);
-    }
-  }
-  return playing;
-}
+/** Why there is no picture, in words for the PD. */
+const REASONS = {
+  404: 'Offline',
+  503: 'This camera already has all the views it can send. Close one to watch here.',
+  504: 'The player’s page isn’t answering. Retrying…',
+};
+// An error with neither a status nor a network fault is a connection between the two browsers that never opened.
+const because = e => REASONS[e.status] ?? (e.status || e instanceof TypeError ? 'Connecting…' : 'Can’t connect to this player’s network. Retrying…');
 
 function tile(stream) {
   const el = (tag, ...children) => { const e = document.createElement(tag); e.append(...children); return e; };
-  const name = el('span'), via = el('small'), message = el('p');
-  const texts = single ? [message] : [el('figcaption', name, via), message];
+  const name = el('span'), message = el('p');
+  const texts = single ? [message] : [el('figcaption', name), message];
   const root = el('figure', ...texts);
   let stun;
-  const feed = createFailover({
-    open(path, { signal, onFail }) {
-      const video = el('video'), { token } = link;
+  const feed = createFeed({
+    open({ signal, onFail }) {
+      const video = el('video');
       video.muted = video.playsInline = video.autoplay = true;
-      root.insertBefore(video, texts[0]);   // over any older video, under the texts
+      root.insertBefore(video, texts[0]);
       signal.addEventListener('abort', () => video.remove());
-      const playing = path === 'hls'
-        ? playHls({ url: `/hls/${token}/${stream}/index.m3u8`, video, signal, onFail })
-        : watch({ url: path === 'direct' ? `/api/direct/${stream}` : `/live/${stream}/whep`, token, stun, video, signal, onFail });
-      return playing.then(() => firstFrame(video));
+      return watch({ url: `/api/direct/${stream}`, token: link.token, stun, video, signal, onFail }).then(() => firstFrame(video));
     },
-    onState(state, path) {
-      message.textContent = { offline: 'Offline', connecting: 'Connecting…', retrying: 'Retrying…' }[state] ?? '';
-      via.textContent = PATHS[path] ?? '';
+    onState(state, error) {
+      message.textContent = state === 'playing' ? '' : state === 'offline' ? 'Offline' : error ? because(error) : 'Connecting…';
       if (state === 'playing') notice.textContent = '';
     },
   });
   return {
     root, stop: feed.stop, playing: feed.playing,
-    update(player, servers) { name.textContent = player.name; stun = servers; feed.update(player.paths); },
+    update(player, servers) { name.textContent = player.name; stun = servers; feed.update(player); },
   };
 }
 
@@ -114,16 +88,16 @@ async function refresh() {
     if (response.status === 403) {
       try { sessionStorage.removeItem(KEY); } catch {}
       link = null;
-      return clear(blocked = 'Access ended. Ask the camera admin for a new link.');
+      return clear(blocked = 'This access has ended. Ask the ISEC admin for a new link.');
     }
     if (!response.ok) throw new Error();
     const { feeds, stun } = await response.json();
     if (current !== generation) return;
     const shown = single ? feeds.filter(f => f.stream === link.stream) : feeds;
-    show(shown, stun, shown.length ? '' : single ? 'This camera is not available with this link.' : 'Waiting for the lineup');
+    show(shown, stun, shown.length ? '' : single ? 'This link doesn’t cover this camera.' : 'Waiting for the lineup…');
   } catch {
     if (current !== generation) return;
-    if (![...tiles.values()].some(t => t.playing())) notice.textContent = 'Connection lost. Retrying…';
+    if (![...tiles.values()].some(t => t.playing())) notice.textContent = 'Can’t reach the server. Retrying…';
   }
   timer = setTimeout(refresh, 4000);
 }

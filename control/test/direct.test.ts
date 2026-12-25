@@ -6,7 +6,7 @@ const S = 'aaaaaaaaaaaa';
 const mk = (opts = {}) => {
   const d = createDirect({ holdMs: 60, answerMs: 150, ttlMs: 100, ...opts });
   const poll = (o: Partial<Parameters<typeof d.poll>[0]> = {}) =>
-    d.poll({ stream: S, player: 'p1', tab: 't1', start: false, have: [], changed: () => false, ...o });
+    d.poll({ stream: S, player: 'p1', tab: 't1', start: false, have: [], ...o });
   const state = async (o: Parameters<typeof poll>[0] = {}) => {
     const r = await poll(o);
     if (r === 'replaced') throw new Error('replaced');
@@ -53,7 +53,7 @@ describe('direct view broker', () => {
 
   it('times out an unanswered offer and drops it from keep', async () => {
     const { d, state, offered } = mk({ holdMs: 5000, answerMs: 40 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const { id, answer } = await offered();
     const held = state({ have: [id] });
     expect(await code(answer)).toBe(504);
@@ -81,19 +81,16 @@ describe('direct view broker', () => {
 
   it('returns at once when the player holds an id it may not keep', async () => {
     const { state } = mk({ holdMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const poll = state({ have: ['unknown'] });
     expect(await soon(poll)).toBe(true);
     expect((await poll).keep).toEqual([]);
   });
 
-  it('returns at once when delivery changed, and otherwise holds', async () => {
-    const { d, state } = mk();
-    expect(await soon(state({ start: true, changed: () => true }))).toBe(true);
-    const held = state();
-    expect(await soon(held)).toBe(false);
-    d.wake();
-    expect(await soon(held)).toBe(true);
+  it('holds a poll that has nothing to report', async () => {
+    const { state } = mk();
+    await state({ start: true, have: ['start'] });
+    expect(await soon(state())).toBe(false);
   });
 
   it('removes an answered view missing from have, which frees a slot', async () => {
@@ -118,7 +115,7 @@ describe('direct view broker', () => {
 
   it('lets only the viewer that made a view end it', async () => {
     const { d, state, answered } = mk({ holdMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const id = await answered();
     const held = state({ have: [id] });
     expect(d.end(id, 'other')).toBe(false);
@@ -130,7 +127,7 @@ describe('direct view broker', () => {
 
   it('sweeps views that lost permission and stations that lost their player', async () => {
     const { d, state, offered, answered } = mk({ holdMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const a = await answered('gone'), b = await answered('stays', [a]);
     const held = state({ have: [a, b] });
     d.sweep({ station: () => true, view: hash => hash !== 'gone' });
@@ -146,7 +143,7 @@ describe('direct view broker', () => {
 
   it('hands the station to a newer tab', async () => {
     const { d, state, poll, answered } = mk({ holdMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const id = await answered();
     const old = poll({ have: [id] });
     const newer = poll({ tab: 't2', start: true });
@@ -177,7 +174,7 @@ describe('direct view broker', () => {
     expect(d.online(S)).toBeDefined();
     await sleep(70);
     expect(d.online(S)).toBeUndefined();
-    await state({ changed: () => true });   // a poll without start creates a station again
+    await state({ have: ['start'] });   // a poll without start creates a station again
     expect(d.online(S)).toBeDefined();
   });
 
@@ -193,7 +190,7 @@ describe('direct view broker', () => {
 
   it('lets a different player on the same stream take over', async () => {
     const { d, state, poll, offered } = mk({ holdMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const { id, answer } = await offered();
     const old = poll({ have: [id] });
     const next = poll({ player: 'p2', tab: 't2' });
@@ -217,7 +214,7 @@ describe('direct view broker', () => {
 
   it('removes a pending view when its viewer disconnects', async () => {
     const { d, state } = mk({ holdMs: 5000, answerMs: 5000 });
-    await state({ start: true, changed: () => true });
+    await state({ start: true, have: ['start'] });
     const gone = new AbortController();
     const answer = d.offer(S, 'v1', 'v=0', gone.signal);
     const { offers } = await state();

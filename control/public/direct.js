@@ -2,17 +2,17 @@
 import { iceGathered, post } from './player-core.js';
 
 export const GRACE_MS = 60_000;
-const GATHER_MS = 1500, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
+const GATHER_MS = 1500, BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
- * `track()` is the current camera and `tune(sender)` applies its encoding limits. `onDelivery` runs at first contact
- * and on every change, `onViews` with the number of connected views, `onOnline` when the server is reached or lost.
+ * `track()` is the current camera and `tune(sender)` applies its encoding limits. `onViews` gets the number of
+ * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect.
  */
-export function createSharer({ token, stun, limit, track, tune, onDelivery, onViews, onOnline, onEnd }) {
+export function createSharer({ token, stun, limit, track, tune, onViews, onOnline, onBlocked, onEnd }) {
   const tab = crypto.randomUUID();
-  const views = new Map();   // id → { pc, sender, up }. No pc: refused, listed until the server knows.
-  let run = 0, poll, grace, delivery, online, shown = 0;
+  const views = new Map();   // id → { pc, sender, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
+  let run = 0, poll, grace, online, shown = 0;
 
   function count() {
     const n = [...views.values()].filter(v => v.up).length;
@@ -23,7 +23,10 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
     views.delete(id);
     view?.pc?.close();
     count();
+    return view;
   }
+  /** For a view that failed, or that its viewer gave up on after waiting: did it ever connect? */
+  function lost(id, waited) { if (Date.now() - close(id)?.at >= waited) onBlocked?.(); }
   const closeAll = () => { for (const id of [...views.keys()]) close(id); };
   function setOnline(up) { if (up !== online) onOnline?.(online = up); }
 
@@ -38,8 +41,9 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
     const pc = view.pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
     pc.addEventListener('connectionstatechange', () => {
       if (views.get(id) !== view) return;
-      if (pc.connectionState === 'failed') return close(id);
+      if (pc.connectionState === 'failed') return lost(id, 0);
       view.up = pc.connectionState === 'connected';
+      if (view.up) view.at = undefined;
       count();
     });
     await pc.setRemoteDescription({ type: 'offer', sdp });
@@ -65,7 +69,8 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
     if (views.get(id) !== view) return;
     const r = await post('/api/player/direct/answer', { token, id, ...reply }).catch(() => null);
     // Unlisted again, a view whose answer did not get through is offered once more.
-    if (views.get(id) === view && (reply.refuse || !r?.ok)) close(id);
+    if (views.get(id) !== view) return;
+    if (reply.refuse || !r?.ok) close(id); else if (!view.up) view.at = Date.now();
   }
 
   /** How long to wait before the next poll. */
@@ -76,10 +81,9 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
     clearTimeout(grace);
     grace = setTimeout(closeAll, GRACE_MS);   // permission can no longer be checked
     const keep = new Set(r.body.keep);
-    for (const id of [...views.keys()]) if (!keep.has(id)) close(id);
+    for (const id of [...views.keys()]) if (!keep.has(id)) lost(id, BLOCKED_MS);
     for (const offer of r.body.offers) if (!views.has(offer.id)) answer(offer);
     setOnline(true);
-    if (r.body.delivery !== delivery) onDelivery(delivery = r.body.delivery);
     return 0;
   }
 
@@ -89,7 +93,7 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
       const request = poll = new AbortController(), timer = setTimeout(() => request.abort(), POLL_MS);
       // The server answers at once when `have` holds an id it does not know, so the first poll need not be held.
       const have = start ? ['start'] : [...views.keys()];
-      const r = await post('/api/player/direct', { token, tab, start, delivery: delivery ?? 'server', have }, { signal: request.signal }).catch(() => null);
+      const r = await post('/api/player/direct', { token, tab, start, have }, { signal: request.signal }).catch(() => null);
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;
@@ -101,7 +105,7 @@ export function createSharer({ token, stun, limit, track, tune, onDelivery, onVi
   }
 
   return {
-    start() { halt(); delivery = online = undefined; loop(run); },
+    start() { halt(); online = undefined; loop(run); },
     stop() {
       if (!poll) return;
       halt();

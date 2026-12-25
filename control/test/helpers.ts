@@ -1,18 +1,14 @@
 import { openDb } from '../src/db.js';
 import { buildApp, type Config } from '../src/app.js';
 import { hashPassword, totpAt, newTotpSecret } from '../src/auth.js';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 export const ORIGIN = 'https://cam.example.test';
+/** The least a browser sends: one DTLS-SRTP video stream. */
+export const sdp = (extra = '') => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\na=fingerprint:sha-256 ${Array(32).fill('AB').join(':')}\r\n${extra}`;
 
 export function testConfig(over: Partial<Config> = {}): Config {
-  const dir = mkdtempSync(join(tmpdir(), 'isec-'));
   return {
-    publicOrigin: ORIGIN, hookSecret: 'h'.repeat(40), dataKey: 'd'.repeat(40), readUser: 'packager', readPass: 'p'.repeat(40),
-    keysDir: join(dir, 'keys'), hlsDir: join(dir, 'hls'), mtxApi: 'http://127.0.0.1:1', mtxRtsp: 'rtsp://127.0.0.1:1',
-    secureCookies: true, stun: ['stun:cam.example.test:3478'], ...over,
+    publicOrigin: ORIGIN, dataKey: 'd'.repeat(40), secureCookies: true, stun: ['stun:cam.example.test:3478'], ...over,
   };
 }
 
@@ -21,7 +17,7 @@ export async function setup(over: Partial<Config> = {}) {
   const secret = newTotpSecret();
   db.createAdmin('sean', await hashPassword('correct horse battery'), secret);
   const cfg = testConfig(over);
-  const app = await buildApp({ db, cfg, startBackground: false });
+  const app = await buildApp({ db, cfg });
   return { db, app, cfg, secret };
 }
 

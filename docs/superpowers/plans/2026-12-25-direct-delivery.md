@@ -1,5 +1,7 @@
 # Direct Delivery Implementation Plan
 
+> Historical. The server video parts were removed: see [Direct only](../specs/2026-12-25-direct-only-design.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Camera video can go straight from a player's browser to the PD's browser source, with automatic fallback to a low-delay server relay and then HLS, behind one admin setting.

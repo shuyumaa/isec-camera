@@ -69,7 +69,7 @@ export function iceGathered(pc, ms) {
   return new Promise(res => { const tm = setTimeout(res, ms); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(tm); res(); } }); });
 }
 
-/** Posts a WHIP or WHEP offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
+/** Posts a viewer's offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
 export async function openSession(url, token, offer, signal = AbortSignal.timeout(12000)) {
   const r = await fetch(url, { method: 'POST', signal, redirect: 'error', credentials: 'omit',
     headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });

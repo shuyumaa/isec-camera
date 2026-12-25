@@ -9,10 +9,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!stun.every(s => { const m = /^stun:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(s); return m && Number(m[1] ?? 3478) <= 65535; }))
     throw new Error('STUN_URLS must be a comma-separated list of stun:host[:port]');
   return {
-    publicOrigin: origin, stun, hookSecret: need('HOOK_SECRET'), dataKey: need('DATA_KEY'), readUser: 'packager', readPass: need('READ_PASS'),
-    keysDir: env.KEYS_DIR ?? '/data/keys', hlsDir: env.HLS_DIR ?? '/hls',
-    mtxApi: env.MTX_API ?? 'http://mediamtx:9997', mtxRtsp: env.MTX_RTSP ?? 'rtsp://mediamtx:8554',
-    secureCookies: true,
+    publicOrigin: origin, stun, dataKey: need('DATA_KEY'), secureCookies: true,
     // optional: enables the signed ISEC provisioning API
     ...(env.ISEC_SECRET ? { isecSecret: need('ISEC_SECRET') } : {}),
   };

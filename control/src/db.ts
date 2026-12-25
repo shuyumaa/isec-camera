@@ -4,8 +4,6 @@ import { newStreamId } from './tokens.js';
 
 export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
-export const DELIVERIES = ['server', 'both', 'direct'] as const;
-export type Delivery = typeof DELIVERIES[number];
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
 const SCHEMA = `
@@ -16,7 +14,6 @@ CREATE TABLE IF NOT EXISTS viewers (id TEXT PRIMARY KEY, name TEXT NOT NULL, str
 CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, stream TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -39,21 +36,14 @@ export function openDb(path: string) {
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   const q = (sql: string) => db.prepare(sql);
 
-  // Reuse statements on the playlist, segment and key request paths.
+  // Used on every signalling request and in every sweep.
   // Scope is NULL (all), a 12-character stream, or a station code such as M2.
   const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
-  const lineup = q(`SELECT stream,name,seat FROM players WHERE revoked_at IS NULL
+  const lineup = q(`SELECT id,stream,name,seat,rotated_at FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
-  const delivery = q("SELECT value FROM settings WHERE key='delivery'");
   return {
     raw: db,
-    delivery(): Delivery {
-      return (delivery.get() as Row | undefined)?.value ?? 'server';
-    },
-    setDelivery(d: Delivery) {
-      q("INSERT INTO settings (key,value) VALUES ('delivery',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(d);
-    },
     createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null): Player {
       const p = { id: randomUUID(), name, stream: newStreamId(), created_at: Date.now() };
       q('INSERT INTO players (id,name,stream,token_hash,created_at,token_enc) VALUES (?,?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at, tokenEnc);
@@ -98,7 +88,7 @@ export function openDb(path: string) {
       return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
     },
     lineup(allowed: string | null) {
-      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ stream: String(r.stream), name: playerName(r) }));
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), rotatedAt: Number(r.rotated_at ?? 0) }));
     },
     viewerAllows(tokenHash: string, stream: string): boolean {
       const allowed = this.viewerScope(tokenHash);

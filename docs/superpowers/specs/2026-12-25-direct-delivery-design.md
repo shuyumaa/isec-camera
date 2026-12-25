@@ -1,5 +1,7 @@
 # Direct delivery: design
 
+> Superseded in whole or part by [Direct only](2026-12-25-direct-only-design.md): the server no longer carries video.
+
 ## Intent
 Sean asked for camera video that goes "end-to-end, or side-to-side without going through the server, or the server may just be an stun tunnel", with "good, consistent options", and earlier reported delay in the feed. HLS runs 6–10 s behind live because segments are 2 s long and players buffer several. A PD cutting between cameras needs well under a second.
 

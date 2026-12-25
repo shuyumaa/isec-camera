@@ -1,7 +1,7 @@
-// Plays one camera over WebRTC. Direct views and the server relay answer the same WHEP-shaped request.
+// Plays one camera over WebRTC, straight from the player's browser.
 import { endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
 
-const GATHER_MS = 1500, FIRST_FRAME_MS = 8000, STALL_MS = 5000, LOST_MS = 3000;
+const GATHER_MS = 1500, ANSWER_MS = 12_000, FIRST_FRAME_MS = 8000, STALL_MS = 5000, LOST_MS = 3000;
 
 /** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
 export function parseLink(hash) {
@@ -67,10 +67,11 @@ export function watch({ url, token, stun, video, signal, onFail }) {
       await pc.setLocalDescription();
       await iceGathered(pc, GATHER_MS);
       if (closed) return;
-      moved = performance.now();
+      moved = performance.now() + ANSWER_MS - FIRST_FRAME_MS;   // the server gives up first, and says why
       const answer = await openSession(url, token, pc.localDescription.sdp, request.signal);
       if (closed) return endSession(answer.session, token);
       session = answer.session;
+      moved = performance.now();   // connecting gets its full time however long the player took
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
     })().catch(fail);
   });

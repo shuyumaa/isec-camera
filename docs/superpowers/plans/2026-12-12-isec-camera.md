@@ -1,5 +1,7 @@
 # ISEC Camera Implementation Plan
 
+> Historical. The server video parts were removed: see [Direct only](../specs/2026-12-25-direct-only-design.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Browser-only player camera ingest (up to 4K) to one Ubuntu/Docker server, with per-player AES-128 HLS output for the PD, an admin UI, and hardened defaults.

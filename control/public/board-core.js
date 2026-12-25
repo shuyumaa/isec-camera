@@ -1,14 +1,10 @@
-// A camera can be connected to MediaMTX before the PD has a playable feed.
+// Board logic without DOM. Unit-tested in Node.
 export function feedStatus(live, now) {
   if (!live) return { label: 'Offline', kind: 'offline', attention: true };
-  const starting = now - live.since < 15_000;
   const issue = label => ({ label, kind: 'issue', attention: true });
-  // The server never converts video, so HLS exists for H.264 only. The live view still works.
-  if (live.codec && live.codec !== 'H264') return issue(`No HLS (${live.codec})`);
-  if (!live.packaging && !live.direct) return starting ? { label: 'Preparing HLS', kind: 'pending' } : issue('HLS stalled');
   if (live.width && Math.min(live.width, live.height) < 720) return issue('Low resolution');
   if (live.fps > 0 && live.fps < 20) return issue('Low frame rate');
-  if (!starting && !live.width) return issue('Missing stats');
+  if (!live.width && now - live.since >= 15_000) return issue('No picture data');
   return { label: 'Live', kind: 'live' };
 }
 
@@ -25,7 +21,7 @@ export function filterPlayers(players, now, station, search, filter) {
     if (station && station !== stationOf(p)) continue;
     if (query && ![p.name, p.team, p.seat].some(s => s?.toLowerCase().includes(query))) continue;
     const status = feedStatus(p.live, now);
-    const matches = { all: true, live: !!(p.live?.packaging || p.live?.direct || (p.live?.codec && p.live.codec !== 'H264')), offline: !p.live, attention: status.attention };
+    const matches = { all: true, live: !!p.live, offline: !p.live, attention: status.attention };
     for (const key in matches) if (matches[key]) counts[key]++;
     if (matches[filter]) visible.push({ p, status });
   }

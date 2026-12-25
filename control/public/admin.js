@@ -3,12 +3,10 @@ import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
 const csrf = document.querySelector('meta[name=csrf]').content;
 const $ = id => document.getElementById(id);
 const board = $('board'), stale = $('stale'), toastEl = $('toast');
-const pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope'), output = $('output');
-const deliveryDialog = $('delivery-dialog'), delivery = $('delivery-form').elements.delivery;
+const pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
 
 let state = { players: [], viewers: [], now: 0 };
 const rows = new Map();
-const NO_HLS = 'Not available in Direct only';
 let filter = 'all', selectedId = null, visiblePlayers = [];
 const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
 
@@ -47,14 +45,14 @@ const fmtDur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); const hh = 
 
 function makeRow(id) {
   const name = h('strong'), team = h('span'), seat = h('span', { class: 'seat' });
-  const label = h('span'), warning = icon('alert');
-  const status = h('td', { class: 'status' }, warning, label);
-  const values = ['Resolution', 'Frame rate', 'Bitrate', 'Live for'].map(title => h('td', { 'data-title': title }));
-  const qr = h('button', { class: 'btn quiet sm', onclick: () => showLink(id) }, icon('qr'), 'Link & QR');
-  const copyBtn = h('button', { class: 'btn quiet sm', onclick: () => copyLinks(id) }, icon('copy'), 'Copy live');
+  const label = h('span', { class: 'badge' });
+  const status = h('td', { class: 'status' }, label);
+  const values = ['Picture', 'Bitrate', 'Views', 'Live for'].map(title => h('td', { 'data-title': title }));
+  const qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
+  const copyBtn = h('button', { class: 'btn ghost', onclick: () => copyLinks(id) }, icon('copy'), 'Copy view link');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
     status, ...values, h('td', { class: 'actions' }, qr, copyBtn));
-  return { root, name, team, seat, label, warning, values, qr, copyBtn };
+  return { root, name, team, seat, label, values, qr, copyBtn };
 }
 
 function updateRow(row, p, status, access) {
@@ -62,37 +60,22 @@ function updateRow(row, p, status, access) {
   const name = p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
   put(row.name, name); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
   put(row.label, status.label);
-  row.warning.toggleAttribute('hidden', status.kind !== 'issue');
+  row.label.dataset.state = { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
   const values = [
-    live?.width ? `${live.width} × ${live.height}` : '–',
-    live?.fps ? `${live.fps} fps` : '–',
-    live ? fmtRate(live.bitrateKbps) : '–',
-    live ? fmtDur(state.lastPoll - live.since) : '–',
+    live?.width ? `${live.width} × ${live.height}${live.fps ? `, ${live.fps} fps` : ''}` : '–',
+    fmtRate(live?.kbps),
+    live ? String(live.views) : '–',
+    live ? fmtDur(state.now - live.since) : '–',
   ];
   row.values.forEach((cell, i) => put(cell, values[i]));
-  row.qr.title = `Manage camera link for ${p.name}`;
-  row.copyBtn.title = covers(access, p) ? `Copy ${linkKind()} URL for ${p.name}` : 'Choose PD access that covers this player';
+  row.qr.title = `Camera link for ${p.name}`;
+  row.copyBtn.title = covers(access, p) ? `Copy view link for ${p.name}` : 'Choose PD access that covers this player';
   row.copyBtn.disabled = !covers(access, p);
-  put(row.copyBtn.lastChild, `Copy ${linkKind()}`);
-}
-
-const linkKind = () => output.value === 'hls' ? 'HLS' : 'live';
-let savedDelivery;
-function renderDelivery() {
-  const off = state.delivery === 'direct', hls = output.options[1];
-  // An open dialog keeps a choice that is not saved yet; otherwise it follows the setting.
-  if (!deliveryDialog.open || delivery.value === savedDelivery) delivery.value = state.delivery;
-  savedDelivery = state.delivery;
-  $('delivery').disabled = !savedDelivery;
-  if (savedDelivery) put($('delivery'), 'Delivery: ' + $('d-' + savedDelivery).textContent);
-  if (off) output.value = 'live';
-  for (const el of [hls, $('playlist-link'), ...pdList.querySelectorAll('.base')]) { el.disabled = off; el.title = off ? NO_HLS : ''; }
 }
 
 function renderBoard() {
-  renderDelivery();
-  const { counts, visible } = filterPlayers(state.players, state.lastPoll, $('station').value, $('search').value, filter);
+  const { counts, visible } = filterPlayers(state.players, state.now, $('station').value, $('search').value, filter);
   const access = state.viewers.find(v => v.id === pdSelect.value);
   for (const btn of document.querySelectorAll('[data-filter]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.filter === filter));
@@ -108,23 +91,22 @@ function renderBoard() {
     if (board.children[i] !== row.root) board.insertBefore(row.root, board.children[i] ?? null);
   });
   const empty = !state.players.length;
-  $('tools').hidden = empty;
+  $('tools').hidden = $('links').hidden = empty;
   $('lineup').hidden = !visible.length;
   $('empty').hidden = !!visible.length;
   if (!visible.length) {
-    put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No feeds need attention' : 'No matching players');
-    put($('empty-help'), empty ? 'Send a lineup from ISEC or add a player to create a camera link.' : '');
+    put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No cameras need attention' : 'No players match');
+    put($('empty-help'), empty ? 'Send a lineup from ISEC, or add a player to get a camera link.' : '');
     $('clear').hidden = empty;
   }
-  $('outputs').hidden = !access;
-  if (access) put($('coverage'), access.stream === null ? 'Full lineup' : /^M[1-9]$/.test(access.stream) ? 'Station ' + access.stream.slice(1) : 'Single feed');
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
+  $('copy-grid').disabled = !access;
   $('copy-all').disabled = !covered;
-  put($('copy-all').lastChild, `Copy ${covered ? covered + ' ' : ''}${linkKind()} URL${covered === 1 ? '' : 's'}`);
+  put($('copy-all'), `Copy ${covered || ''} view link${covered === 1 ? '' : 's'}`.replace('  ', ' '));
 }
 
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; renderBoard(); };
-$('search').oninput = $('station').onchange = pdSelect.onchange = output.onchange = renderBoard;
+$('search').oninput = $('station').onchange = pdSelect.onchange = renderBoard;
 $('clear').onclick = () => {
   filter = 'all'; $('station').value = ''; $('search').value = ''; renderBoard(); $('search').focus();
 };
@@ -144,70 +126,58 @@ function renderOptions() {
     const stations = choices.filter(s => s !== 'manual');
     pdScope.replaceChildren(new Option('All players', ''), ...stations.map(s => new Option('Station ' + s.slice(1), s)), ...state.players.map(p => new Option(p.name, p.stream)));
     if (scope && !stations.includes(scope) && !state.players.some(p => p.stream === scope)) {
-      const missing = new Option('Choose a feed', scope); missing.disabled = true; pdScope.add(missing);
+      const missing = new Option('Choose players', scope); missing.disabled = true; pdScope.add(missing);
     }
     pdScope.value = scope;
   }
-  const scopeName = v => /^M[1-9]$/.test(v.stream) ? 'Station ' + v.stream.slice(1) : v.stream ? state.players.find(p => p.stream === v.stream)?.name ?? 'Vacant feed' : 'All players';
+  const scopeName = v => /^M[1-9]$/.test(v.stream) ? 'Station ' + v.stream.slice(1) : v.stream ? state.players.find(p => p.stream === v.stream)?.name ?? 'Empty seat' : 'All players';
   const prev = pdSelect.value;
   pdSelect.replaceChildren(new Option('Choose PD access', ''), ...state.viewers.map(v => new Option(v.stream === null ? v.name : `${v.name} (${scopeName(v)})`, v.id)));
   if (state.viewers.some(v => v.id === prev)) pdSelect.value = prev;
   else if (!previousAccess && state.viewers.length === 1) pdSelect.selectedIndex = 1;
-  $('copy-tools').hidden = !state.viewers.length;
+  $('pd-pick').hidden = $('copy-grid').hidden = $('copy-all').hidden = !state.viewers.length;
   $('access-help').hidden = !!state.viewers.length;
   pdList.replaceChildren(...state.viewers.map(v => {
-    const base = h('button', { class: 'btn quiet sm base', onclick: () => copyBase(v.id) }, 'Copy base URL');
-    const revoke = h('button', { class: 'btn danger sm' }, 'Revoke');
+    const grid = h('button', { class: 'btn ghost', onclick: () => copyGrid(v.id) }, 'Copy grid link');
+    const revoke = h('button', { class: 'btn destructive' }, 'Revoke');
     confirmAction(revoke, 'Revoke access?', async () => {
       await api('POST', `/api/viewers/${v.id}/revoke`);
       await refresh(); toast('PD access revoked');
     });
-    const expires = v.expiresAt ? 'Expires ' + new Date(v.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No expiry';
-    return h('li', {}, h('strong', {}, v.name), h('span', {}, scopeName(v)), h('span', {}, expires), h('div', {}, base, revoke));
+    const expires = v.expiresAt ? 'Expires ' + new Date(v.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never expires';
+    return h('li', {}, h('div', {}, h('strong', {}, v.name), h('span', {}, scopeName(v)), h('span', {}, expires)), h('div', {}, grid, revoke));
   }));
   previousRoster = roster; previousAccess = access;
 }
 
-async function copyLineup(grid) {
-  const id = pdSelect.value;
-  if (!id) return;
-  try {
-    const { token } = await api('GET', `/api/viewers/${id}/token`);
-    if (pdSelect.value !== id) return;
-    await copy(grid ? liveUrl(state.origin, token) : `${state.origin}/lineup/${token}/index.m3u`, grid ? 'Live grid URL' : 'Playlist URL');
-  } catch { toast('Access unavailable. Check PD access.'); }
+const noAccess = 'Couldn’t copy. This access may have ended.';
+async function copyGrid(id) {
+  try { await copy(liveUrl(state.origin, (await api('GET', `/api/viewers/${id}/token`)).token), 'Grid link'); }
+  catch { toast(noAccess); }
 }
-$('grid-link').onclick = () => copyLineup(true);
-$('playlist-link').onclick = () => copyLineup(false);
+$('copy-grid').onclick = () => copyGrid(pdSelect.value);
 
-async function copyBase(id) {
-  try { await copy((await api('GET', `/api/viewers/${id}/token`)).base, 'Base URL'); }
-  catch { toast('Access unavailable. Check PD access.'); }
-}
 async function copyLinks(id) {
-  const kind = linkKind();
   const v = state.viewers.find(x => x.id === pdSelect.value);
   const players = visiblePlayers.filter(p => (!id || p.id === id) && covers(v, p));
   if (!players.length) return;
   try {
-    const { base, token } = await api('GET', `/api/viewers/${v.id}/token`);
+    const { token } = await api('GET', `/api/viewers/${v.id}/token`);
     if (v.id !== pdSelect.value) return;
-    const lines = players.map(p => (id ? '' : p.name + '\t') + (kind === 'HLS' ? base + p.stream + '/index.m3u8' : liveUrl(state.origin, token, p.stream)));
-    await copy(lines.join('\n'), lines.length === 1 ? `${kind === 'HLS' ? kind : 'Live'} URL` : `${lines.length} ${kind} URLs`);
-  } catch { toast('Access unavailable. Check PD access.'); }
+    const lines = players.map(p => (id ? '' : p.name + '\t') + liveUrl(state.origin, token, p.stream));
+    await copy(lines.join('\n'), lines.length === 1 ? 'View link' : `${lines.length} view links`);
+  } catch { toast(noAccess); }
 }
 $('copy-all').onclick = () => copyLinks();
 
-// `prompt` may be a function; when it returns nothing, there is nothing to confirm.
 function confirmAction(btn, prompt, run) {
   const label = btn.textContent;
   let timeout;
   function reset() { clearTimeout(timeout); delete btn.dataset.armed; btn.textContent = label; }
   btn.onblur = reset;
   btn.onclick = async () => {
-    const ask = typeof prompt === 'function' ? prompt() : prompt;
-    if (ask && !btn.hasAttribute('data-armed')) {
-      btn.focus(); btn.dataset.armed = ''; btn.textContent = ask; timeout = setTimeout(reset, 5000);
+    if (!btn.hasAttribute('data-armed')) {
+      btn.focus(); btn.dataset.armed = ''; btn.textContent = prompt; timeout = setTimeout(reset, 5000);
       return;
     }
     reset();
@@ -250,12 +220,12 @@ async function showLink(id, data) {
     linkDialog.dataset.rotation = String(p.rotatedAt);
     const img = h('img', { alt: 'Camera link QR code', width: 208, height: 208, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.qr) });
     const button = h('button', { class: 'btn', onclick: () => copy(r.link, 'Camera link') }, icon('copy'), 'Copy camera link');
-    $('secret').replaceChildren(img, h('p', { class: 'muted' }, 'Share only with this player.'), button);
+    $('secret').replaceChildren(img, h('p', { class: 'muted' }, 'Anyone with this link can go live as this player.'), button);
   } catch {
-    if (request === requestId) $('secret').textContent = 'Couldn’t load the camera link. Try again or issue a new link.';
+    if (request === requestId) $('secret').textContent = 'Couldn’t load the camera link. Close this and try again, or replace the link.';
   }
 }
-confirmAction($('rotate'), 'Replace link and disconnect?', async () => {
+confirmAction($('rotate'), 'Replace and disconnect?', async () => {
   const id = selectedId;
   const data = await api('POST', `/api/players/${id}/rotate`);
   if (selectedId === id && linkDialog.open) await showLink(id, data);
@@ -269,26 +239,6 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
 });
 $('add').onclick = () => $('create').showModal();
 $('access').onclick = () => $('pd').showModal();
-$('delivery').onclick = () => {
-  delivery.value = savedDelivery;
-  deliveryDialog.showModal();
-  deliveryDialog.querySelector(':checked').focus();
-};
-$('delivery-form').onsubmit = e => e.preventDefault();   // the button below saves
-confirmAction($('delivery-save'), () => {
-  // Every connected camera switches, including one whose HLS is not ready.
-  const n = delivery.value === savedDelivery ? 0 : state.players.filter(p => p.live).length;
-  return n && `Switch ${n} live camera${n === 1 ? '' : 's'}?`;
-}, async () => {
-  const choice = delivery.value, changed = choice !== savedDelivery;
-  if (changed) {
-    try { await api('POST', '/api/delivery', { delivery: choice }); }
-    catch { throw new Error('Couldn’t save delivery. Try again.'); }
-    state.delivery = choice;
-  }
-  deliveryDialog.close();
-  if (changed) { renderBoard(); toast('Delivery saved'); refresh(); }
-});
 function submit(id, run) {
   const form = $(id);
   form.onsubmit = async e => {
@@ -307,7 +257,7 @@ submit('add-player', async ({ name }) => {
   await refresh();
 });
 submit('add-pd', async ({ name, stream, hours }) => {
-  if (stream === undefined) throw new Error('Choose a feed.');
+  if (stream === undefined) throw new Error('Choose players.');
   const data = await api('POST', '/api/viewers', { name, stream: stream || null, hours: Number(hours) });
   $('pd').close(); await refresh(); pdSelect.value = data.viewer.id; renderBoard(); toast('PD access created');
 });
@@ -322,12 +272,11 @@ async function refresh() {
     state = data;
     const selected = state.players.find(p => p.id === selectedId);
     if (selectedId && (!selected || (linkDialog.dataset.rotation && Number(linkDialog.dataset.rotation) !== selected.rotatedAt))) linkDialog.close();
-    $('stale').hidden = state.lastPoll !== null && state.now - state.lastPoll < 5000;
-    put($('stale'), state.lastPoll === null ? 'Waiting for camera status…' : 'Camera updates paused. Showing the last known feeds.');
+    $('stale').hidden = true;
     renderOptions(); renderBoard();
   } catch {
     if (current !== generation) return;
-    $('stale').hidden = false; put($('stale'), 'Can’t update the lineup. Retrying…');
+    $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Showing the last known status.');
   } finally {
     if (current === generation && !document.hidden) timer = setTimeout(refresh, 2000);
   }

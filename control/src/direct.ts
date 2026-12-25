@@ -59,7 +59,7 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
   }
 
   return {
-    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; changed(): boolean; signal?: AbortSignal }): Promise<State | Why> {
+    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; signal?: AbortSignal }): Promise<State | Why> {
       if (closed) return Promise.resolve('closed');
       let st = current(p.stream);
       if (st && st.player !== p.player) { drop(p.stream); st = undefined; }
@@ -78,7 +78,7 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       // The page no longer has an answered view: it ended. One still waiting for its answer may not have arrived yet.
       for (const [id, v] of station.views) if (!v.settle && !have.has(id)) remove(station, id);
       const state = snapshot(station, have);
-      if (p.signal?.aborted || state.offers.length || p.have.some(id => !station.views.has(id)) || p.changed()) return Promise.resolve(state);
+      if (p.signal?.aborted || state.offers.length || p.have.some(id => !station.views.has(id))) return Promise.resolve(state);
       return new Promise(resolve => {
         const done = (why?: Why) => {
           clearTimeout(timer);
@@ -146,20 +146,18 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       const st = current(stream);
       if (st?.player === player) see(st);
     },
-    /** Enforcement: forget long-silent stations, then drop whatever is no longer permitted. `lost` is what a waiting viewer is told. */
-    sweep(ok: { station(stream: string, player: string, since: number): boolean; view(viewerHash: string, stream: string): boolean; lost?: 403 | 404 }, now = Date.now()) {
+    /** Enforcement: forget long-silent stations, then drop whatever is no longer permitted. */
+    sweep(ok: { station(stream: string, player: string, since: number): boolean; view(viewerHash: string, stream: string): boolean }, now = Date.now()) {
       for (const stream of [...stations.keys()]) {
         const st = current(stream, now);
         if (!st) continue;
         if (!ok.station(stream, st.player, st.since)) { drop(stream); continue; }
         const lost = [...st.views].filter(([, v]) => !ok.view(v.hash, stream));
-        for (const [id] of lost) remove(st, id, ok.lost ?? 403);
+        for (const [id] of lost) remove(st, id, 403);
         if (lost.length) st.held?.();
       }
     },
     drop: (stream: string) => drop(stream),
-    /** Re-evaluate every held poll (delivery changed). */
-    wake() { for (const st of stations.values()) st.held?.(); },
     close() { closed = true; for (const stream of [...stations.keys()]) drop(stream, 'closed'); },
   };
 }

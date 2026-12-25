@@ -1,12 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { buildInternal } from '../src/internal.js';
 import { makeCtx } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { newToken } from '../src/tokens.js';
 import { totpAt } from '../src/auth.js';
-import { ipKey, createGate } from '../src/ratelimit.js';
-import { createPackager } from '../src/packager.js';
-import { pollOnce } from '../src/live.js';
+import { ipKey, createGate, createLimiter, createSplitLimiter } from '../src/ratelimit.js';
 import { setup, testConfig, ORIGIN } from './helpers.js';
 
 const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -21,14 +18,6 @@ describe('security review fixes', () => {
     }
     const s = await app.inject({ method: 'POST', url: '/api/player/session', remoteAddress: '9.9.9.9', headers: { origin: ORIGIN }, payload: { token: toks[0] } });
     expect(s.statusCode).toBe(200);
-  });
-
-  it('#2 junk WHIP attempts from a shared IP do not block a valid player token', async () => {
-    const db = openDb(':memory:'); const ctx = makeCtx(db, testConfig()); const app = await buildInternal(ctx);
-    const t = newToken(); const p = db.createPlayer('a', t.hash);
-    const auth = (token: string) => app.inject({ method: 'POST', url: '/internal/mtx-auth', payload: { ip: '5.5.5.5', action: 'publish', path: `live/${p.stream}`, protocol: 'webrtc', token } });
-    for (let i = 0; i < 30; i++) await auth(newToken().token);
-    expect((await auth(t.token)).statusCode).toBe(200);
   });
 
   it('#3/#6 IPv6 clients are limited per /64 and IPv4 per address', () => {
@@ -64,42 +53,19 @@ describe('security review fixes', () => {
     expect(b.totpUsed.get(adm.id)).toBe(123);
   });
 
-  it('#4 HLS numbering survives packager restarts', () => {
-    const pk = createPackager({ cfg: testConfig(), keyring: { keyInfoPath: () => '/k', rotate() {}, get: () => undefined, remove() {} } as any });
-    const a = pk.args('abcdefghijkl');
-    expect(a.join(' ')).toMatch(/-hls_start_number_source epoch/);
-    expect(a[a.indexOf('-hls_flags') + 1]).toMatch(/discont_start/);
+  it('floods of unknown callers cannot use up the room kept for real players', () => {
+    const l = createSplitLimiter(5, 60_000, 10);
+    for (let i = 0; i < 50; i++) l.hit(undefined, `10.0.0.${i}`);
+    expect(l.hit(undefined, '10.0.1.1')).toBe(false);
+    expect(l.hit('player', '10.0.1.1')).toBe(true);
   });
 
-  it('#7/#8 the poller kicks revoked, rotated-after-start and over-bitrate publishers', async () => {
-    const db = openDb(':memory:'); const ctx = makeCtx(db, testConfig());
-    const ok = db.createPlayer('ok', newToken().hash);
-    const rotated = db.createPlayer('rot', newToken().hash);
-    const hog = db.createPlayer('hog', newToken().hash);
-    const kicked: string[] = [];
-    let bytes = 0;
-    const mtx = {
-      livePaths: async () => [ok, rotated, hog].map(p => ({ stream: p.stream, since: 1000, bytesReceived: p === hog ? bytes : 0, codec: 'H264' })),
-      kick: async (s: string) => { kicked.push(s); return true; },
-    };
-    const pk = { reconcile: async () => {}, running: () => true, playlistFresh: () => true, dirBytes: () => 0 };
-    await pollOnce(ctx, mtx as any, pk as any, 2000);
-    db.rotatePlayerToken(rotated.id, newToken().hash);         // rotated after the session began
-    bytes = 10_000_000;                                        // 80 Mbit in one second
-    await pollOnce(ctx, mtx as any, pk as any, 3000);
-    bytes = 20_000_000;
-    await pollOnce(ctx, mtx as any, pk as any, 4000);
-    expect(kicked).toContain(rotated.stream);
-    expect(kicked).toContain(hog.stream);
-    expect(kicked).not.toContain(ok.stream);
-  });
-
-  it('#7 the poller kicks a stream whose HLS output grows past the cap (no keyframes)', async () => {
-    const db = openDb(':memory:'); const ctx = makeCtx(db, testConfig());
-    const p = db.createPlayer('p', newToken().hash);
-    const kicked: string[] = [];
-    const mtx = { livePaths: async () => [{ stream: p.stream, since: 1000, bytesReceived: 0, codec: 'H264' }], kick: async (s: string) => { kicked.push(s); return true; } };
-    await pollOnce(ctx, mtx as any, { reconcile: async () => {}, running: () => true, playlistFresh: () => true, dirBytes: () => 400 * 1024 * 1024 } as any, 2000);
-    expect(kicked).toEqual([p.stream]);
+  it('a full limiter looks for expired entries at most once a second', () => {
+    const l = createLimiter(5, 1000, 2);
+    l.hit('a', 0); l.hit('b', 500);
+    expect(l.hit('c', 900)).toBe(false);          // looked, found nothing
+    expect(l.hit('c', 1100)).toBe(false);         // 'a' has expired, but the next look is not due
+    expect(l.hit('c', 1900)).toBe(true);
+    expect(l.hit('b', 1901)).toBe(true);
   });
 });

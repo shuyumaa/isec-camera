@@ -20,8 +20,8 @@ services:
       - "443:443/udp"
     environment:
       # Keep internal service traffic, including credentials, on the Compose network.
-      NO_PROXY: "control,mediamtx,localhost,127.0.0.1,${NO_PROXY:-}"
-      no_proxy: "control,mediamtx,localhost,127.0.0.1,${no_proxy:-}"
+      NO_PROXY: "control,localhost,127.0.0.1,${NO_PROXY:-}"
+      no_proxy: "control,localhost,127.0.0.1,${no_proxy:-}"
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
     volumes:
@@ -29,32 +29,12 @@ services:
       - ./deploy/${TLS_FILE:-tls.caddy}:/etc/caddy/tls.caddy:ro
       - caddy_data:/data
       - caddy_config:/config
-      - hls:/srv/hls:ro
       - ./certs:/certs:ro            # only read when TLS_FILE=tls.own.caddy
     tmpfs: [/tmp]
-    depends_on: [control, mediamtx]
+    depends_on: [control]
     networks: { edge: { ipv4_address: 172.30.0.10 } }
     mem_limit: 512m
     pids_limit: 256
-
-  mediamtx:
-    <<: *hardening
-    image: bluenviron/mediamtx:1.15.5
-    user: "65534:65534"
-    ports:
-      - "8189:8189/udp"
-      - "8189:8189/tcp"
-    environment:
-      NO_PROXY: "control,mediamtx,localhost,127.0.0.1,${NO_PROXY:-}"
-      no_proxy: "control,mediamtx,localhost,127.0.0.1,${no_proxy:-}"
-      MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST (server public IP or hostname)}
-      MTX_WEBRTCALLOWORIGINS: https://${DOMAIN}
-    volumes:
-      - ./deploy/mediamtx.yml:/mediamtx.yml:ro
-    depends_on: [control]
-    networks: { edge: { ipv4_address: 172.30.0.11 } }
-    mem_limit: 2g
-    pids_limit: 512
 
   control:
     <<: *hardening
@@ -62,24 +42,18 @@ services:
     image: isec-camera-control:local
     environment:
       PUBLIC_ORIGIN: https://${DOMAIN}
-      HOOK_SECRET: ${HOOK_SECRET:?run deploy/init.sh}
-      READ_PASS: ${READ_PASS:?run deploy/init.sh}
       DATA_KEY: ${DATA_KEY:?run deploy/init.sh}
       ISEC_SECRET: ${ISEC_SECRET:-}      # optional: enables the signed ISEC lineup API
       STUN_URLS: ${STUN_URLS:-}          # optional: overrides stun:<DOMAIN>:3478 (the stun service below)
       TRUST_PROXY: "172.30.0.10,fd30:ca3e::10"
       DB_PATH: /data/isec-camera.db
-      KEYS_DIR: /keys                 # tmpfs: HLS keys never touch disk or backups
-      UV_THREADPOOL_SIZE: "8"          # scrypt logins must not starve DNS for the MediaMTX poller
-      HLS_DIR: /hls
     volumes:
       - control_data:/data
-      - hls:/hls
-    tmpfs: [/tmp, "/keys:uid=1000,gid=1000,mode=0700,size=16m"]
+    tmpfs: [/tmp]
     networks: { edge: { ipv4_address: 172.30.0.12 } }
-    mem_limit: 2g
-    cpus: "${CONTROL_CPUS:-1.5}"     # must be ≤ the server's cores
-    pids_limit: 512
+    mem_limit: 1g                    # four sign-ins at once take 512 MB
+    cpus: "${CONTROL_CPUS:-1}"       # must be ≤ the server's cores
+    pids_limit: 128
 
   # Tells each side of a direct view its public address. Binding requests only; no secrets, no state.
   stun:
@@ -100,9 +74,6 @@ volumes:
   caddy_data:
   caddy_config:
   control_data:
-  hls:
-    driver: local
-    driver_opts: { type: tmpfs, device: tmpfs, o: "size=${HLS_TMPFS:-1g},uid=1000,gid=1000,mode=0755" }
 
 networks:
   edge:
