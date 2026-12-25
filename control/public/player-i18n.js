@@ -3,7 +3,7 @@ export const STRINGS = {
   en: {
     idle: 'Not live', live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', unavailable: 'Unavailable', revokedBadge: 'Link revoked',
     checking: 'Checking your link…', camera: 'Camera', lens: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',
-    'q-ld': '480p (recommended)', 'q-sd': '720p', 'q-hd': '1080p', 'q-uhd': '4K', retry: 'Try again',
+    'q-low': '360p', 'q-ld': '480p (recommended)', 'q-sd': '720p', retry: 'Try again',
     go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Bitrate', codec: 'Codec',
     allow: 'Allow camera access when your browser asks.',
     noLink: 'Open this page from your camera link or QR code.',
@@ -44,7 +44,7 @@ export const STRINGS = {
   'zh-CN': {
     idle: '未直播', live: '直播中', connecting: '正在连接', reconnecting: '正在重连', unavailable: '不可用', revokedBadge: '链接已停用',
     checking: '正在验证你的链接…', camera: '摄像头', lens: '镜头', front: '前置', back: '后置', quality: '画质',
-    'q-ld': '480p（推荐）', 'q-sd': '720p', 'q-hd': '1080p', 'q-uhd': '4K', retry: '重试',
+    'q-low': '360p', 'q-ld': '480p（推荐）', 'q-sd': '720p', retry: '重试',
     go: '开始直播', stop: '停止', res: '分辨率', fps: '帧率', br: '码率', codec: '编码',
     allow: '浏览器询问时，请允许使用摄像头。',
     noLink: '请通过你的摄像头链接或二维码打开此页面。',

@@ -1,4 +1,4 @@
-import { acquire, bitrateKbps, connectionWarning, post, QUALITY } from './player-core.js';
+import { acquire, createEaser, connectionWarning, limitEncoding, post, sending, sendingAdvice } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS, pickLang } from './player-i18n.js';
 import { createSetup } from './setup.js';
@@ -52,7 +52,7 @@ try {
 
 let setup = null, endAt = 0;
 let opening = false, revoked = false, live = false;
-let session = null, stream = null, sharer = null, wake = null, statTimer = 0;
+let session = null, stream = null, sharer = null, easeTimer = 0, wake = null, statTimer = 0;
 let online = false, views = 0;   // whether the server is reached, and how many viewers are connected
 let pick = {}, measured = null, lastBytes = 0, lastTs = 0, lastReport = 0, msgKey = '';
 
@@ -127,7 +127,7 @@ async function openCamera() {
   say('');
   releaseCamera();
   try {
-    stream = (await acquire(c => navigator.mediaDevices.getUserMedia(c), pick, ui.quality.value)).stream;
+    stream = await acquire(c => navigator.mediaDevices.getUserMedia(c), pick, ui.quality.value);
     if (revoked) { releaseCamera(); return; }
     const track = stream.getVideoTracks()[0];
     track.contentHint = 'motion';
@@ -156,11 +156,7 @@ async function openCamera() {
   }
 }
 
-function target() {
-  const s = stream.getVideoTracks()[0].getSettings();
-  const w = s.width ?? 854, h = s.height ?? 480;
-  return { w, h, kbps: Math.min(bitrateKbps(w, h), QUALITY[ui.quality.value]?.kbps ?? QUALITY.ld.kbps), fps: Math.min(30, Math.round(s.frameRate ?? 30)) };
-}
+const target = () => sending(stream.getVideoTracks()[0].getSettings(), ui.quality.value);
 
 function showPreflight() {
   const { w, h, kbps, fps } = target();
@@ -177,11 +173,19 @@ async function switchTrack(to, track) {
 
 async function applyEncoding(to) {
   if (!stream) return;
-  const { kbps, fps } = target();
-  const p = to.getParameters();
-  p.degradationPreference = 'maintain-resolution';
-  for (const e of p.encodings ?? []) { e.maxBitrate = kbps * 1000; e.maxFramerate = fps; }
-  await to.setParameters(p).catch(() => {});
+  const limits = target();
+  limits.scale *= easers.get(to)?.scale ?? 1;
+  await to.setParameters(limitEncoding(to.getParameters(), limits)).catch(() => {});
+}
+
+const easers = new WeakMap();   // by view: each has its own encoder
+async function ease() {
+  for (const to of sharer.senders()) {
+    if (!easers.has(to)) easers.set(to, createEaser());
+    let out, camera;
+    (await to.getStats().catch(() => null))?.forEach(r => { if (r.type === 'outbound-rtp') out = r; else if (r.type === 'media-source') camera = r.framesPerSecond; });
+    if (live && out && easers.get(to).step({ frames: out.framesEncoded ?? 0, camera, at: out.timestamp })) applyEncoding(to);
+  }
 }
 
 /** Another device took over, or the link is off. */
@@ -231,14 +235,14 @@ function start() {
   live = true;
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
   keepAwake();
-  statTimer = setInterval(stats, 2000);
+  statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 1000);
   online = false; views = 0;
   say(''); setState('connecting');
   sharer.start();
 }
 
 function stop() {
-  live = false; endAt = 0; clearInterval(statTimer); sharer?.stop();
+  live = false; endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
   measured = null; lastReport = 0; $('stats').hidden = true;
   wake?.release?.().catch(() => {}); wake = null;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
@@ -270,14 +274,13 @@ async function stats() {
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
   });
   if (!out) return;
-  if (measured !== from) { measured = from; lastTs = 0; }
+  // A new view starts small for a few seconds while the browser finds out what the network can carry: no news for admins.
+  if (measured !== from) { measured = from; lastTs = 0; lastReport = Date.now(); }
   const kbps = lastTs && out.timestamp > lastTs && out.bytesSent >= lastBytes ? Math.round(((out.bytesSent - lastBytes) * 8) / (out.timestamp - lastTs)) : null;
   lastBytes = out.bytesSent; lastTs = out.timestamp;
   showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codecs.get(out.codecId));
   if (from.transport?.state === 'connected') {
-    const limit = out.qualityLimitationReason === 'cpu' || out.qualityLimitationReason === 'bandwidth' ? out.qualityLimitationReason : '';
-    const slow = connectionWarning(pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
-    const k = limit || slow;
+    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
     if (msgKey === 'ending') { /* the countdown matters more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
   if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps);

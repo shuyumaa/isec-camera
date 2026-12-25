@@ -1,4 +1,4 @@
-// End-to-end: real Compose stack (Caddy tls internal + control + coturn), Chromium with a fake 4K camera.
+// End-to-end: real Compose stack (Caddy tls internal + control + coturn), Chromium with a fake camera that can do 4K.
 // Run: node e2e/stack.e2e.cjs   (stack must be up: see e2e/run.sh)
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');

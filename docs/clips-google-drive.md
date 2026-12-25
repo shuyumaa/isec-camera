@@ -29,5 +29,5 @@ rclone copy "ISEC clips" "isec:Clips" --min-age 2m
 
 - **Mainland China.** Google is generally blocked there, so a PD in the mainland can't upload directly. Upload from Hong Kong or later from elsewhere, or use a service that works there.
 - **A server-side upload wouldn't help.** Besides having no video, a Google service account has [no storage of its own](https://developers.google.com/workspace/drive/api/guides/quotas). It has to write to a shared drive, which needs Google Workspace.
-- **Limits.** Google allows [750 GB of uploads per user per day](https://knowledge.workspace.google.com/admin/drive/storage-and-upload-limits-for-google-workspace). An hour of one camera is about 0.5 GB at 480p and 2.7 GB at 1080p.
+- **Limits.** Google allows [750 GB of uploads per user per day](https://knowledge.workspace.google.com/admin/drive/storage-and-upload-limits-for-google-workspace). An hour of one camera is about 0.5 GB at 480p and 1.1 GB at 720p.
 - **Consent.** Many players are minors. Decide who can open the folder and when clips are deleted, and tell players.
