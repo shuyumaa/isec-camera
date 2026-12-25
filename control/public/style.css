@@ -1,5 +1,4 @@
-/* ISEC Camera — see DESIGN.md. Meta-derived, stripped back: Noto Sans, neutral surfaces,
-   one action colour (Meta blue #0064E0) and one state colour (live red #E41E3F). */
+/* ISEC Camera. Tokens and rules: DESIGN.md. */
 @layer reset, tokens, base, components, layout, utilities;
 
 @font-face { font-family: "Noto Sans"; font-weight: 400; font-display: swap; src: url(/static/noto-400.woff2) format("woff2"); }
@@ -42,7 +41,6 @@
   h1, h2 { line-height: 1.25; font-weight: 700; text-wrap: balance; }
   h1 { font-size: var(--t-xl); letter-spacing: -.01em; }
   h2 { font-size: var(--t-lg); }
-  a { color: var(--link); text-underline-offset: .2em; }
   ::selection { background: var(--action); color: #fff; }
   :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
   input, select { accent-color: var(--action); caret-color: var(--link); }
@@ -50,21 +48,20 @@
 }
 
 @layer components {
-  /* Buttons: primary = blue pill; secondary = outlined pill; danger = outlined, red text, arms to red fill. */
+  /* Buttons: primary = blue pill; secondary = outlined pill; danger = red text. An armed button turns red. */
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-block-size: 2.75rem; padding: 0 var(--s5);
     border: 1px solid transparent; border-radius: var(--r-pill); background: var(--action); color: #fff; font-size: var(--t-sm); font-weight: 500;
     white-space: nowrap; cursor: pointer; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
   .btn:hover:not(:disabled) { background: var(--action-hover); }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
-  .btn[aria-busy="true"] { cursor: progress; opacity: .7; }
   .btn.stop { background: transparent; border-color: var(--line-strong); color: var(--text); }
   .btn.stop:hover:not(:disabled) { background: var(--tint); }
   .btn.ghost, .btn.quiet, .btn.danger { background: var(--tint); color: var(--text); }
   .btn.quiet, .btn.danger { background: transparent; }
   .btn.danger { color: var(--err); }
   .btn:is(.ghost,.quiet,.danger):hover:not(:disabled) { background: var(--line); }
-  .btn.danger[data-armed]:hover:not(:disabled),
-  .btn.danger[data-armed] { background: var(--live); border-color: var(--live); color: #fff; }
+  .btn[data-armed]:hover:not(:disabled),
+  .btn[data-armed] { background: var(--live); border-color: var(--live); color: #fff; }
   .btn:active:not(:disabled) { opacity: .8; }
   .btn.sm { min-block-size: 2.25rem; padding-inline: var(--s4); }
   .btn.lg { min-block-size: 3.25rem; font-size: var(--t-md); padding-inline: var(--s6); }
@@ -73,9 +70,9 @@
   /* Status: the word always carries the meaning; red fill is reserved for Live. */
   .badge { padding: var(--s1) var(--s2); border-radius: var(--s2);
     color: var(--text-2); font-size: var(--t-sm); font-weight: 500; white-space: nowrap; }
-  .badge.live, .badge[data-state="live"] { background: var(--live); border-color: var(--live); color: #fff; font-weight: 700; }
-  .badge[data-state="warn"] { color: var(--warn); border-color: currentColor; }
-  .badge[data-state="error"] { color: var(--err); border-color: currentColor; }
+  .badge[data-state="live"] { background: var(--live); color: #fff; font-weight: 700; }
+  .badge[data-state="warn"] { color: var(--warn); }
+  .badge[data-state="error"] { color: var(--err); }
 
   /* Forms */
   .field { display: grid; gap: var(--s1); font-size: var(--t-sm); font-weight: 500; }
@@ -100,7 +97,7 @@
 
   .seg { display: flex; align-items: center; gap: var(--s1); padding: var(--s1); background: var(--tint); border-radius: var(--r-pill); }
   .seg-l { font-size: var(--t-sm); font-weight: 500; padding-inline: var(--s3) var(--s1); white-space: nowrap; }
-  .seg .btn.ghost { flex: 1; min-inline-size: 0; border-color: transparent; background: transparent; }
+  .seg .btn.ghost { flex: 1; min-inline-size: 0; background: transparent; }
   .seg .btn.ghost:hover:not(:disabled) { background: var(--bg); }
   .seg .btn.ghost[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: 700; }
   .pre { color: var(--text-2); font-size: var(--t-sm); }
@@ -139,7 +136,7 @@
   .search input { padding-inline-start: 2.25rem; }
   ::placeholder { color: var(--text-2); opacity: 1; }
   #pd-select { max-inline-size: 15rem; }
-  #station { inline-size: auto; }
+  #station, #output { flex: none; inline-size: auto; }
   .filters { display: flex; gap: var(--s5); box-shadow: inset 0 -1px var(--line); margin-block-start: var(--s4); }
   .filters button { background: none; color: var(--text-2); padding: var(--s3) var(--s1); font-size: var(--t-sm); font-weight: 500; border: 0; border-block-end: 3px solid transparent; cursor: pointer; }
   .filters span { margin-inline-start: var(--s1); font-weight: 700; }
@@ -204,12 +201,19 @@
     .actions .btn + .btn { margin: var(--s1) 0 0; }
     [data-kind=offline] .actions { grid-row: 1; }
   }
+  @media (max-width: 46rem) {
+    .board-head { flex-wrap: wrap; }
+    #delivery { order: 1; flex: 1 0 100%; }
+  }
   @media (max-width: 36rem) {
+    .copy-tools { flex-wrap: wrap; }
+    #pd-select { flex: 1 0 100%; }
+    #output { flex: 1; }
     .shell { padding-block-start: var(--s4); }
     .who span { display: none; }
     .board-head .btn, .copy-tools .btn { padding-inline: var(--s3); }
-    .filters { gap: var(--s1); justify-content: space-between; }
-    .filters button { display: grid; justify-items: center; align-content: end; padding-inline: 0; }
+    .filters { gap: var(--s1); justify-content: space-between; margin-block-start: var(--s2); }
+    .filters button { display: grid; justify-items: center; align-content: end; padding: var(--s2) 0; }
     .filters span { margin: 0; }
     .copy-tools .icon { display: none; }
     .toolbar :is(input, select) { font-size: var(--t-md); }
@@ -217,8 +221,6 @@
     #station { padding-inline: var(--s2); }
     .board-head h1 { font-size: 1.375rem; }
     .outputs { justify-content: flex-start; }
-    .filters { margin-block-start: var(--s2); }
-    .filters button { padding-block: var(--s2); }
     td[data-title] { grid-column: span 2; }
     td[data-title]::before { display: inline; margin-inline-end: var(--s1); }
     .identity { flex-wrap: wrap; }
@@ -245,10 +247,14 @@
   #secret img { justify-self: center; background: white; padding: var(--s3); }
   .manage { margin-block-start: var(--s3); flex-wrap: wrap; justify-content: space-evenly; }
   .manage .btn { padding-inline: var(--s3); }
-  .manage .btn[data-armed], .manage .btn[data-armed]:hover:not(:disabled) { color: white; background: var(--live); white-space: normal; }
+  .manage .btn[data-armed] { white-space: normal; }
   .list { padding: 0; margin-block: var(--s4); }
-  .list li { display: grid; padding-block: var(--s3); border-block-end: 1px solid var(--line); overflow-wrap: anywhere; }
-  .list span { color: var(--text-2); font-size: var(--t-sm); }
+  .list li, .option { display: grid; padding-block: var(--s3); border-block-end: 1px solid var(--line); overflow-wrap: anywhere; }
+  fieldset { border: 0; padding: 0; }
+  .option { grid-template-columns: auto 1fr; gap: var(--s3); cursor: pointer; }
+  .option input { inline-size: 1.25rem; block-size: 1.25rem; margin-block-start: .125rem; }
+  .option :is(strong, span span) { display: block; }
+  .option span span, .list span { color: var(--text-2); font-size: var(--t-sm); }
   .list .btn { padding-inline: var(--s2); }
   textarea { margin-block-start: var(--s3); padding: var(--s3); overflow-wrap: anywhere; }
   .player-wrap { container-type: inline-size; }

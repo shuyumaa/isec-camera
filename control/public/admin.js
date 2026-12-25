@@ -1,12 +1,14 @@
-import { filterPlayers, stationOf, covers } from './board-core.js';
+import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
 // ISEC Camera admin board. All data is rendered with textContent (never innerHTML).
 const csrf = document.querySelector('meta[name=csrf]').content;
 const $ = id => document.getElementById(id);
 const board = $('board'), stale = $('stale'), toastEl = $('toast');
-const pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
+const pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope'), output = $('output');
+const deliveryDialog = $('delivery-dialog'), delivery = $('delivery-form').elements.delivery;
 
 let state = { players: [], viewers: [], now: 0 };
 const rows = new Map();
+const NO_HLS = 'Not available in Direct only';
 let filter = 'all', selectedId = null, visiblePlayers = [];
 const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
 
@@ -49,7 +51,7 @@ function makeRow(id) {
   const status = h('td', { class: 'status' }, warning, label);
   const values = ['Resolution', 'Frame rate', 'Bitrate', 'Live for'].map(title => h('td', { 'data-title': title }));
   const qr = h('button', { class: 'btn quiet sm', onclick: () => showLink(id) }, icon('qr'), 'Link & QR');
-  const copyBtn = h('button', { class: 'btn quiet sm', onclick: () => copyHls(id) }, icon('copy'), 'Copy HLS');
+  const copyBtn = h('button', { class: 'btn quiet sm', onclick: () => copyLinks(id) }, icon('copy'), 'Copy live');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
     status, ...values, h('td', { class: 'actions' }, qr, copyBtn));
   return { root, name, team, seat, label, warning, values, qr, copyBtn };
@@ -70,11 +72,26 @@ function updateRow(row, p, status, access) {
   ];
   row.values.forEach((cell, i) => put(cell, values[i]));
   row.qr.title = `Manage camera link for ${p.name}`;
-  row.copyBtn.title = covers(access, p) ? `Copy HLS URL for ${p.name}` : 'Choose PD access that covers this player';
+  row.copyBtn.title = covers(access, p) ? `Copy ${linkKind()} URL for ${p.name}` : 'Choose PD access that covers this player';
   row.copyBtn.disabled = !covers(access, p);
+  put(row.copyBtn.lastChild, `Copy ${linkKind()}`);
+}
+
+const linkKind = () => output.value === 'hls' ? 'HLS' : 'live';
+let savedDelivery;
+function renderDelivery() {
+  const off = state.delivery === 'direct', hls = output.options[1];
+  // An open dialog keeps a choice that is not saved yet; otherwise it follows the setting.
+  if (!deliveryDialog.open || delivery.value === savedDelivery) delivery.value = state.delivery;
+  savedDelivery = state.delivery;
+  $('delivery').disabled = !savedDelivery;
+  if (savedDelivery) put($('delivery'), 'Delivery: ' + $('d-' + savedDelivery).textContent);
+  if (off) output.value = 'live';
+  for (const el of [hls, $('playlist-link'), ...pdList.querySelectorAll('.base')]) { el.disabled = off; el.title = off ? NO_HLS : ''; }
 }
 
 function renderBoard() {
+  renderDelivery();
   const { counts, visible } = filterPlayers(state.players, state.lastPoll, $('station').value, $('search').value, filter);
   const access = state.viewers.find(v => v.id === pdSelect.value);
   for (const btn of document.querySelectorAll('[data-filter]')) {
@@ -103,11 +120,11 @@ function renderBoard() {
   if (access) put($('coverage'), access.stream === null ? 'Full lineup' : /^M[1-9]$/.test(access.stream) ? 'Station ' + access.stream.slice(1) : 'Single feed');
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
   $('copy-all').disabled = !covered;
-  put($('copy-all').lastChild, covered ? `Copy ${covered} HLS URL${covered === 1 ? '' : 's'}` : 'Copy HLS URLs');
+  put($('copy-all').lastChild, `Copy ${covered ? covered + ' ' : ''}${linkKind()} URL${covered === 1 ? '' : 's'}`);
 }
 
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; renderBoard(); };
-$('search').oninput = $('station').onchange = pdSelect.onchange = renderBoard;
+$('search').oninput = $('station').onchange = pdSelect.onchange = output.onchange = renderBoard;
 $('clear').onclick = () => {
   filter = 'all'; $('station').value = ''; $('search').value = ''; renderBoard(); $('search').focus();
 };
@@ -139,7 +156,7 @@ function renderOptions() {
   $('copy-tools').hidden = !state.viewers.length;
   $('access-help').hidden = !!state.viewers.length;
   pdList.replaceChildren(...state.viewers.map(v => {
-    const base = h('button', { class: 'btn quiet sm', onclick: () => copyBase(v.id) }, 'Copy base URL');
+    const base = h('button', { class: 'btn quiet sm base', onclick: () => copyBase(v.id) }, 'Copy base URL');
     const revoke = h('button', { class: 'btn danger sm' }, 'Revoke');
     confirmAction(revoke, 'Revoke access?', async () => {
       await api('POST', `/api/viewers/${v.id}/revoke`);
@@ -157,8 +174,7 @@ async function copyLineup(grid) {
   try {
     const { token } = await api('GET', `/api/viewers/${id}/token`);
     if (pdSelect.value !== id) return;
-    const path = grid ? `/grid/#${token}` : `/lineup/${token}/index.m3u`;
-    await copy(state.origin + path, grid ? 'Live grid URL' : 'Playlist URL');
+    await copy(grid ? liveUrl(state.origin, token) : `${state.origin}/lineup/${token}/index.m3u`, grid ? 'Live grid URL' : 'Playlist URL');
   } catch { toast('Access unavailable. Check PD access.'); }
 }
 $('grid-link').onclick = () => copyLineup(true);
@@ -168,34 +184,40 @@ async function copyBase(id) {
   try { await copy((await api('GET', `/api/viewers/${id}/token`)).base, 'Base URL'); }
   catch { toast('Access unavailable. Check PD access.'); }
 }
-async function copyHls(id) {
+async function copyLinks(id) {
+  const kind = linkKind();
   const v = state.viewers.find(x => x.id === pdSelect.value);
   const players = visiblePlayers.filter(p => (!id || p.id === id) && covers(v, p));
   if (!players.length) return;
   try {
-    const { base } = await api('GET', `/api/viewers/${v.id}/token`);
+    const { base, token } = await api('GET', `/api/viewers/${v.id}/token`);
     if (v.id !== pdSelect.value) return;
-    const lines = players.map(p => (id ? '' : p.name + '\t') + base + p.stream + '/index.m3u8');
-    await copy(lines.join('\n'), lines.length === 1 ? 'HLS URL' : `${lines.length} HLS URLs`);
+    const lines = players.map(p => (id ? '' : p.name + '\t') + (kind === 'HLS' ? base + p.stream + '/index.m3u8' : liveUrl(state.origin, token, p.stream)));
+    await copy(lines.join('\n'), lines.length === 1 ? `${kind === 'HLS' ? kind : 'Live'} URL` : `${lines.length} ${kind} URLs`);
   } catch { toast('Access unavailable. Check PD access.'); }
 }
-$('copy-all').onclick = () => copyHls();
+$('copy-all').onclick = () => copyLinks();
 
+// `prompt` may be a function; when it returns nothing, there is nothing to confirm.
 function confirmAction(btn, prompt, run) {
   const label = btn.textContent;
   let timeout;
   function reset() { clearTimeout(timeout); delete btn.dataset.armed; btn.textContent = label; }
   btn.onblur = reset;
   btn.onclick = async () => {
-    if (!btn.hasAttribute('data-armed')) {
-      btn.focus(); btn.dataset.armed = ''; btn.textContent = prompt; timeout = setTimeout(reset, 5000);
+    const ask = typeof prompt === 'function' ? prompt() : prompt;
+    if (ask && !btn.hasAttribute('data-armed')) {
+      btn.focus(); btn.dataset.armed = ''; btn.textContent = ask; timeout = setTimeout(reset, 5000);
       return;
     }
     reset();
     const controls = btn.closest('.manage')?.querySelectorAll('button') ?? [btn];
     controls.forEach(b => b.disabled = true);
     try { await run(); } catch (e) { toast(e.message); }
-    finally { controls.forEach(b => b.disabled = false); }
+    finally {
+      controls.forEach(b => b.disabled = false);
+      if (document.activeElement === document.body) btn.focus();   // disabling it dropped the focus
+    }
   };
 }
 
@@ -247,6 +269,26 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
 });
 $('add').onclick = () => $('create').showModal();
 $('access').onclick = () => $('pd').showModal();
+$('delivery').onclick = () => {
+  delivery.value = savedDelivery;
+  deliveryDialog.showModal();
+  deliveryDialog.querySelector(':checked').focus();
+};
+$('delivery-form').onsubmit = e => e.preventDefault();   // the button below saves
+confirmAction($('delivery-save'), () => {
+  // Every connected camera switches, including one whose HLS is not ready.
+  const n = delivery.value === savedDelivery ? 0 : state.players.filter(p => p.live).length;
+  return n && `Switch ${n} live camera${n === 1 ? '' : 's'}?`;
+}, async () => {
+  const choice = delivery.value, changed = choice !== savedDelivery;
+  if (changed) {
+    try { await api('POST', '/api/delivery', { delivery: choice }); }
+    catch { throw new Error('Couldn’t save delivery. Try again.'); }
+    state.delivery = choice;
+  }
+  deliveryDialog.close();
+  if (changed) { renderBoard(); toast('Delivery saved'); refresh(); }
+});
 function submit(id, run) {
   const form = $(id);
   form.onsubmit = async e => {

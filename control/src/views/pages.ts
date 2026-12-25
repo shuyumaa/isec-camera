@@ -1,4 +1,5 @@
 import { html, raw, type Safe } from '../html.js';
+import type { Delivery } from '../db.js';
 
 const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
 <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
@@ -36,9 +37,16 @@ ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
 
 const closeButton = raw(`<button class="btn quiet close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`);
 
+const DELIVERY_OPTIONS: [Delivery, string, string][] = [
+  ['server', 'Through the server', 'Works on every network. Players upload once.'],
+  ['both', 'Direct, with server backup', 'Lowest delay. Video goes straight from the player to the PD, and the server takes over if that fails. Players upload twice or more while a live view is open.'],
+  ['direct', 'Direct only', 'Video never reaches the server. HLS links and playlists stop working, and there is no picture if two networks can’t connect directly.'],
+];
+
 export function dashboardPage(o: { csrf: string; user: string }): Safe {
   return layout('Players', html`<main class="shell">
 <div class="board-head"><h1>Players</h1>
+<button id="delivery" class="btn ghost" disabled>Delivery</button>
 <button id="access" class="btn ghost">PD access</button>
 <button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add player</button></div>
 <p id="stale" role="alert" hidden></p>
@@ -52,10 +60,11 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 <div class="toolbar">
 <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Find a player" aria-label="Search players, teams or seats" autocomplete="off"></label>
 <select id="station" aria-label="Station" hidden></select>
-<p class="muted" id="access-help" hidden>Create PD access for the grid, playlist and HLS links.</p>
+<p class="muted" id="access-help" hidden>Create PD access to copy links for OBS or vMix.</p>
 <div class="copy-tools" id="copy-tools">
-<select id="pd-select" aria-label="PD access for HLS links"></select>
-<button id="copy-all" class="btn ghost"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy all HLS URLs</button>
+<select id="pd-select" aria-label="PD access for links"></select>
+<select id="output" aria-label="Link type" autocomplete="off"><option value="live">Live view</option><option value="hls">HLS</option></select>
+<button id="copy-all" class="btn ghost"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy live URLs</button>
 </div></div>
 <div class="outputs" id="outputs" hidden>
 <span id="coverage"></span><button class="btn quiet sm" id="grid-link">Copy live grid</button>
@@ -84,6 +93,14 @@ export function dashboardPage(o: { csrf: string; user: string }): Safe {
 <label class="field">Feeds<select name="stream" id="pd-scope"><option value="">All players</option></select></label>
 <label class="field">Expires<select name="hours"><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option><option value="0">Never</option></select></label>
 <p class="err" role="alert"></p><button class="btn" type="submit">Create access</button></form>
+</dialog>
+<dialog id="delivery-dialog" aria-labelledby="delivery-title">
+<header><h2 id="delivery-title">Delivery</h2>${closeButton}</header>
+<form id="delivery-form"><fieldset><legend class="sr-only">How video reaches the PD</legend>
+${DELIVERY_OPTIONS.map(([value, name, help]) => html`<label class="option"><input type="radio" name="delivery" value="${value}" aria-labelledby="d-${value}" aria-describedby="d-${value}-help">
+<span><strong id="d-${value}">${name}</strong><span id="d-${value}-help">${help}</span></span></label>`)}</fieldset>
+<p class="muted">Direct delivery shows a player’s IP address to anyone with PD access to that player.</p>
+<button class="btn" id="delivery-save" type="submit">Save delivery</button></form>
 </dialog>
 <dialog id="manual" aria-labelledby="manual-title">
 <header><h2 id="manual-title">Copy manually</h2>${closeButton}</header>

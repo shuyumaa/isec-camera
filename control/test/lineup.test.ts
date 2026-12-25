@@ -5,7 +5,8 @@ import { buildInternal } from '../src/internal.js';
 import { createPackager } from '../src/packager.js';
 import { newToken } from '../src/tokens.js';
 import { ORIGIN, login, setup } from './helpers.js';
-import { feedStatus, filterPlayers, covers } from '../public/board-core.js';
+import { feedStatus, filterPlayers, covers, liveUrl } from '../public/board-core.js';
+import { parseLink } from '../public/watch.js';
 import { acquire, ladderFor, QUALITY } from '../public/player-core.js';
 
 describe('PD access', () => {
@@ -115,6 +116,28 @@ describe('match day monitoring', () => {
     const result = filterPlayers(players,now,'M1','ICE','attention');
     expect(result.counts).toEqual({ all: 3, live: 2, offline: 1, attention: 2 });
     expect(result.visible.map(({p}) => p.seat)).toEqual(['M1-A2','M1-A3']);
+  });
+
+  it('judges a direct camera by its picture, never by HLS it does not have', () => {
+    const live = { since: 0, bitrateKbps: 5200, codec: '', packaging: false, direct: true, width: 1920, height: 1080, fps: 30 };
+    const now = 20_000;
+    expect(feedStatus(live,now)).toEqual({ label: 'Live', kind: 'live' });
+    expect(feedStatus({ ...live, width: 640, height: 480 },now).label).toBe('Low resolution');
+    expect(feedStatus({ ...live, fps: 12 },now).label).toBe('Low frame rate');
+    const { width, height, fps, ...silent } = live;
+    expect(feedStatus(silent,1000).label).toBe('Live');
+    expect(feedStatus(silent,now).label).toBe('Missing stats');
+    const players = [live,{ ...live, height: 480 },{ ...live, direct: undefined },null].map((info,i) => ({ name: 'Player ' + i, live: info }));
+    const result = filterPlayers(players,now,'','','live');
+    expect(result.counts).toEqual({ all: 4, live: 2, offline: 1, attention: 3 });
+    expect(result.visible.map(({p}) => p.name)).toEqual(['Player 0','Player 1']);
+  });
+
+  it('links one camera in the format the live view reads', () => {
+    const { token } = newToken();
+    const url = liveUrl(ORIGIN,token,'abcdefghijkl');
+    expect(url).toBe(`${ORIGIN}/grid/#${token}/abcdefghijkl`);
+    expect(parseLink(new URL(url).hash)).toEqual({ token, stream: 'abcdefghijkl' });
   });
 
   it('respects an explicit 720p selection through camera fallback', async () => {

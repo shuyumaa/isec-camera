@@ -3,7 +3,7 @@ export function feedStatus(live, now) {
   if (!live) return { label: 'Offline', kind: 'offline', attention: true };
   const starting = now - live.since < 15_000;
   const issue = label => ({ label, kind: 'issue', attention: true });
-  if (!live.packaging) return starting ? { label: 'Preparing HLS', kind: 'pending' } : issue('HLS stalled');
+  if (!live.packaging && !live.direct) return starting ? { label: 'Preparing HLS', kind: 'pending' } : issue('HLS stalled');
   if (live.width && Math.min(live.width, live.height) < 720) return issue('Low resolution');
   if (live.fps > 0 && live.fps < 20) return issue('Low frame rate');
   if (live.codec && live.codec !== 'H264') return issue(`Converting ${live.codec}`);
@@ -12,6 +12,8 @@ export function feedStatus(live, now) {
 }
 
 export const stationOf = p => p.seat ? p.seat.split('-')[0] : 'manual';
+// The live view reads this hash: a PD token, then the camera to show on its own.
+export const liveUrl = (origin, token, stream = '') => `${origin}/grid/#${token}${stream && '/' + stream}`;
 export const covers = (v, p) => !!v && (v.stream === null || v.stream === p.stream || (!!p.seat && v.stream === stationOf(p)));
 
 export function filterPlayers(players, now, station, search, filter) {
@@ -22,7 +24,7 @@ export function filterPlayers(players, now, station, search, filter) {
     if (station && station !== stationOf(p)) continue;
     if (query && ![p.name, p.team, p.seat].some(s => s?.toLowerCase().includes(query))) continue;
     const status = feedStatus(p.live, now);
-    const matches = { all: true, live: !!p.live?.packaging, offline: !p.live, attention: status.attention };
+    const matches = { all: true, live: !!(p.live?.packaging || p.live?.direct), offline: !p.live, attention: status.attention };
     for (const key in matches) if (matches[key]) counts[key]++;
     if (matches[filter]) visible.push({ p, status });
   }
