@@ -1,16 +1,18 @@
 // Shared by the player page and the live view (no DOM). Unit-tested in Node.
-// Broadcast default is 1080p30 at ~6 Mbps; 720p is the fallback; 4K is opt-in only.
+// The default is 480p: a face-cam is shown small, and 1080p can use up a player's upload while they play.
 export const QUALITY = {
   uhd: { label: '4K', width: 3840, height: 2160, fps: 30, kbps: 20000 },
   hd: { label: '1080p', width: 1920, height: 1080, fps: 30, kbps: 6000 },
   sd: { label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 },
+  ld: { label: '480p', width: 854, height: 480, fps: 30, kbps: 1200 },
 };
 
-export const ladderFor = q => q === 'sd' ? [QUALITY.sd] : q === 'uhd' ? [QUALITY.uhd, QUALITY.hd, QUALITY.sd] : [QUALITY.hd, QUALITY.sd];
+const LADDERS = { uhd: ['uhd', 'hd', 'sd'], hd: ['hd', 'sd'], sd: ['sd'], ld: ['ld'] };
+export const ladderFor = q => (LADDERS[q] ?? LADDERS.ld).map(k => QUALITY[k]);
 
 export function bitrateKbps(w, h) {
   const short = Math.min(w, h);
-  return short >= 2160 ? QUALITY.uhd.kbps : short >= 1080 ? QUALITY.hd.kbps : QUALITY.sd.kbps;
+  return short >= 2160 ? QUALITY.uhd.kbps : short >= 1080 ? QUALITY.hd.kbps : short >= 720 ? QUALITY.sd.kbps : QUALITY.ld.kbps;
 }
 
 /** Camera choice: an exact device (desktop list / extra lenses) or front/back on phones. */
@@ -53,7 +55,7 @@ export async function acquire(getUserMedia, pick, quality) {
       if (!DOWNGRADE.has(e?.name)) throw e;
     }
   }
-  const fallback = quality === 'sd' ? QUALITY.sd : QUALITY.hd;
+  const fallback = quality === 'uhd' ? QUALITY.hd : ladderFor(quality)[0];
   const stream = await getUserMedia({ audio: false, video: { ...src, width: { ideal: fallback.width }, height: { ideal: fallback.height }, frameRate } });
   return { stream, rung: null };
 }

@@ -8,7 +8,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const stun = env.STUN_URLS ? env.STUN_URLS.split(',').map(s => s.trim()) : [`stun:${u.hostname}:3478`];
   if (!stun.every(s => { const m = /^stun:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(s); return m && Number(m[1] ?? 3478) <= 65535; }))
     throw new Error('STUN_URLS must be a comma-separated list of stun:host[:port]');
+  const isecOrigin = env.ISEC_ORIGIN || 'https://isec.net.cn';
+  let site: URL | undefined; try { site = new URL(isecOrigin); } catch { /* handled below */ }
+  // Plain http only for a site on the same machine or Compose network, as in the end-to-end test.
+  if (!site || site.origin !== isecOrigin || (site.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|isec-test)$/.test(site.hostname)))
+    throw new Error('ISEC_ORIGIN must be an https origin like https://isec.net.cn');
   return {
+    isecOrigin, opsDir: env.OPS_DIR || '/ops',
     publicOrigin: origin, stun, dataKey: need('DATA_KEY'), secureCookies: true,
     // optional: enables the signed ISEC provisioning API
     ...(env.ISEC_SECRET ? { isecSecret: need('ISEC_SECRET') } : {}),

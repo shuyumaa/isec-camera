@@ -1,8 +1,10 @@
 // Board logic without DOM. Unit-tested in Node.
-export function feedStatus(live, now) {
+export function feedStatus(live, now, check) {
+  if (!live && check === 'review') return { label: 'Needs a check', kind: 'offline', attention: true, warn: true };
+  if (!live && check === 'refused') return { label: 'Refused', kind: 'offline', attention: true, warn: true };
   if (!live) return { label: 'Offline', kind: 'offline', attention: true };
   const issue = label => ({ label, kind: 'issue', attention: true });
-  if (live.width && Math.min(live.width, live.height) < 720) return issue('Low resolution');
+  if (live.width && Math.min(live.width, live.height) < 480) return issue('Low resolution');
   if (live.fps > 0 && live.fps < 20) return issue('Low frame rate');
   if (!live.width && now - live.since >= 15_000) return issue('No picture data');
   return { label: 'Live', kind: 'live' };
@@ -20,7 +22,7 @@ export function filterPlayers(players, now, station, search, filter) {
   for (const p of players) {
     if (station && station !== stationOf(p)) continue;
     if (query && ![p.name, p.team, p.seat].some(s => s?.toLowerCase().includes(query))) continue;
-    const status = feedStatus(p.live, now);
+    const status = feedStatus(p.live, now, p.check);
     const matches = { all: true, live: !!p.live, offline: !p.live, attention: status.attention };
     for (const key in matches) if (matches[key]) counts[key]++;
     if (matches[filter]) visible.push({ p, status });

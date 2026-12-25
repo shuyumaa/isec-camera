@@ -4,6 +4,11 @@ import { newStreamId } from './tokens.js';
 
 export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
+/** A camera station and the ISEC match on it. `endsAt`: when its cameras stop. `keep`: an admin chose to leave them on. */
+export interface Station { n: number; match: string; status: string; endsAt: number | null; keep: boolean }
+export type CheckState = 'trying' | 'passed' | 'review' | 'refused';
+/** Whether the person at one device is the player. `device` is '' until an admin's go-ahead is first used. */
+export interface Check { id: string; player: string; device: string; match: string; state: CheckState; tries: number; score: number | null; note: string; at: number }
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
 const SCHEMA = `
@@ -14,6 +19,11 @@ CREATE TABLE IF NOT EXISTS viewers (id TEXT PRIMARY KEY, name TEXT NOT NULL, str
 CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, stream TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS invites (token_hash TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, totp_enc TEXT NOT NULL, invited_by TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stations (n INTEGER PRIMARY KEY, match_id TEXT NOT NULL, status TEXT NOT NULL, ends_at INTEGER, keep INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, player_id TEXT NOT NULL, device TEXT NOT NULL, match_id TEXT NOT NULL, state TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0, score REAL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, UNIQUE (player_id, device));
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -21,6 +31,8 @@ type Row = Record<string, any>;
 // Normalize the seat separator on older installations without rewriting credentials.
 const playerName = (r: Row): string => r.seat ? r.name.replace(/^(M[1-9]-[AB][1-6]) · /, '$1 ') : r.name;
 const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null });
+const toStation = (r: Row): Station => ({ n: r.n, match: r.match_id, status: r.status, endsAt: r.ends_at, keep: !!r.keep });
+const toCheck = (r: Row): Check => ({ id: r.id, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -40,6 +52,8 @@ export function openDb(path: string) {
   // Scope is NULL (all), a 12-character stream, or a station code such as M2.
   const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
+  const oneStation = q('SELECT * FROM stations WHERE n=?');
+  const oneCheck = q('SELECT * FROM checks WHERE player_id=? AND device=?');
   const lineup = q(`SELECT id,stream,name,seat,rotated_at FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
   return {
@@ -61,11 +75,13 @@ export function openDb(path: string) {
       return r && toPlayer(r);
     },
     rotatePlayerToken(id: string, tokenHash: string, tokenEnc: string | null = null): boolean {
+      q('DELETE FROM checks WHERE player_id=?').run(id);   // the new link may go to someone else
       return Number(q('UPDATE players SET token_hash=?, token_enc=?, rotated_at=? WHERE id=? AND revoked_at IS NULL').run(tokenHash, tokenEnc, Date.now(), id).changes) === 1;
     },
     revokePlayer(id: string): Player | undefined {
       const p = this.playerById(id);
       // free the stream id so a seat's stable stream can be given to the next player
+      if (p) q('DELETE FROM checks WHERE player_id=?').run(id);
       if (p) q("UPDATE players SET revoked_at=?, stream=stream || '~' || substr(id,1,8), token_enc=NULL WHERE id=?").run(Date.now(), id);
       return p;
     },
@@ -88,7 +104,7 @@ export function openDb(path: string) {
       return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
     },
     lineup(allowed: string | null) {
-      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), rotatedAt: Number(r.rotated_at ?? 0) }));
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), seat: r.seat as string | null, rotatedAt: Number(r.rotated_at ?? 0) }));
     },
     viewerAllows(tokenHash: string, stream: string): boolean {
       const allowed = this.viewerScope(tokenHash);
@@ -131,7 +147,52 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM players WHERE stream=? AND revoked_at IS NULL').get(stream) as Row | undefined;
       return r && toPlayer(r);
     },
+    setting(name: string): string | undefined { return (q('SELECT value FROM settings WHERE name=?').get(name) as Row | undefined)?.value; },
+    setSetting(name: string, value: string) { q('INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name, value); },
+    // stations
+    station(n: number): Station | undefined { const r = oneStation.get(n) as Row | undefined; return r && toStation(r); },
+    stations(): Station[] { return (q('SELECT * FROM stations ORDER BY n').all() as Row[]).map(toStation); },
+    saveStation(s: Station) {
+      q('INSERT INTO stations (n,match_id,status,ends_at,keep) VALUES (?,?,?,?,?) ON CONFLICT(n) DO UPDATE SET match_id=excluded.match_id,status=excluded.status,ends_at=excluded.ends_at,keep=excluded.keep')
+        .run(s.n, s.match, s.status, s.endsAt, s.keep ? 1 : 0);
+    },
+    deleteStation(n: number) { q('DELETE FROM stations WHERE n=?').run(n); },
+    // face checks
+    check(player: string, device: string): Check | undefined { const r = oneCheck.get(player, device) as Row | undefined; return r && toCheck(r); },
+    checkById(id: string): Check | undefined { const r = q('SELECT * FROM checks WHERE id=?').get(id) as Row | undefined; return r && toCheck(r); },
+    checks(player?: string): Check[] { return (q('SELECT * FROM checks WHERE ? IS NULL OR player_id=? ORDER BY at').all(player ?? null, player ?? null) as Row[]).map(toCheck); },
+    saveCheck(c: Omit<Check, 'id'>): Check {
+      q(`INSERT INTO checks (id,player_id,device,match_id,state,tries,score,note,at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(player_id,device) DO UPDATE SET
+        match_id=excluded.match_id,state=excluded.state,tries=excluded.tries,score=excluded.score,note=excluded.note,at=excluded.at`)
+        .run(randomUUID(), c.player, c.device, c.match, c.state, c.tries, c.score, c.note, c.at);
+      return this.check(c.player, c.device)!;
+    },
+    bindCheck(id: string, device: string) { q('UPDATE checks SET device=? WHERE id=?').run(device, id); },
+    deleteCheck(id: string) { q('DELETE FROM checks WHERE id=?').run(id); },
     // admins & sessions
+    listAdmins(): { id: string; username: string }[] { return (q('SELECT id,username FROM admins ORDER BY username').all() as Row[]).map(r => ({ id: r.id, username: r.username })); },
+    /** Signs the person out everywhere and cancels the invites they made. The last admin stays. */
+    deleteAdmin(id: string): boolean {
+      const name = this.adminById(id)?.username;
+      if (!name || Number(q('DELETE FROM admins WHERE id=? AND (SELECT COUNT(*) FROM admins)>1').run(id).changes) !== 1) return false;
+      q('DELETE FROM invites WHERE invited_by=?').run(name);   // or they could let themselves back in
+      q('DELETE FROM sessions WHERE admin_id=?').run(id);
+      return true;
+    },
+    createInvite(i: { tokenHash: string; username: string; totpEnc: string; invitedBy: string; expiresAt: number }) {
+      q('DELETE FROM invites WHERE expires_at<=? OR username=?').run(Date.now(), i.username);
+      q('INSERT INTO invites (token_hash,username,totp_enc,invited_by,expires_at) VALUES (?,?,?,?,?)').run(i.tokenHash, i.username, i.totpEnc, i.invitedBy, i.expiresAt);
+    },
+    invite(tokenHash: string): { username: string; totpEnc: string } | undefined {
+      const r = q('SELECT * FROM invites WHERE token_hash=? AND expires_at>?').get(tokenHash, Date.now()) as Row | undefined;
+      return r && { username: r.username, totpEnc: r.totp_enc };
+    },
+    listInvites(): { username: string; expiresAt: number }[] {
+      return (q('SELECT username,expires_at FROM invites WHERE expires_at>? ORDER BY username').all(Date.now()) as Row[]).map(r => ({ username: r.username, expiresAt: r.expires_at }));
+    },
+    /** True once: whoever takes the invite gets the account. */
+    takeInvite(tokenHash: string): boolean { return Number(q('DELETE FROM invites WHERE token_hash=? AND expires_at>?').run(tokenHash, Date.now()).changes) === 1; },
+    cancelInvite(username: string): boolean { return Number(q('DELETE FROM invites WHERE username=?').run(username).changes) === 1; },
     totpStep(adminId: string): number | undefined {
       const r = q('SELECT totp_step FROM admins WHERE id=?').get(adminId) as Row | undefined;
       return r?.totp_step ?? undefined;
@@ -150,12 +211,13 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM admins WHERE id=?').get(id) as Row | undefined;
       return r && { id: r.id, username: r.username, pwHash: r.pw_hash, totpSecret: r.totp_secret };
     },
-    createSession(idHash: string, adminId: string, csrf: string, expiresAt: number) {
+    /** False if the admin was removed in the meantime. */
+    createSession(idHash: string, adminId: string, csrf: string, expiresAt: number): boolean {
       q('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
-      q('INSERT INTO sessions (id_hash,admin_id,csrf,expires_at) VALUES (?,?,?,?)').run(idHash, adminId, csrf, expiresAt);
+      return Number(q('INSERT INTO sessions (id_hash,admin_id,csrf,expires_at) SELECT ?,id,?,? FROM admins WHERE id=?').run(idHash, csrf, expiresAt, adminId).changes) === 1;
     },
     sessionByIdHash(idHash: string): { adminId: string; csrf: string } | undefined {
-      const r = q('SELECT * FROM sessions WHERE id_hash=? AND expires_at>?').get(idHash, Date.now()) as Row | undefined;
+      const r = q('SELECT * FROM sessions WHERE id_hash=? AND expires_at>? AND admin_id IN (SELECT id FROM admins)').get(idHash, Date.now()) as Row | undefined;
       return r && { adminId: r.admin_id, csrf: r.csrf };
     },
     deleteSession(idHash: string) { q('DELETE FROM sessions WHERE id_hash=?').run(idHash); },

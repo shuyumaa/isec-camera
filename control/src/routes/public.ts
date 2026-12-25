@@ -3,6 +3,7 @@ import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
 import { registerStatic } from '../static.js';
 import { playerPage } from '../views/pages.js';
+import { endsIn, matchInfo, stationOf } from '../stations.js';
 
 const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null;
 
@@ -28,10 +29,13 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
   // Player exchanges the token (from the URL fragment) for its name. Token never appears in a URL.
   app.post('/api/player/session', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const token = (req.body as any)?.token;
+    const { token, device } = (req.body ?? {}) as Record<string, unknown>;
     const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
     if (!ctx.limit.player.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '10').send({ error: 'slow down' });
     if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
-    return reply.send({ name: p.name, stun: ctx.cfg.stun });
+    const station = stationOf(ctx, p), profile = p.ref ? ctx.isec.player(p.ref) : undefined;
+    return reply.send({ name: p.name.replace(/^M\d-[AB]\d /, ''), seat: p.seat, team: p.team, stun: ctx.cfg.stun,
+      match: matchInfo(ctx, station && ctx.isec.match(station.match)), endsIn: endsIn(station),
+      check: isToken(device) ? { ...ctx.faces.status(p, hashToken(device)), mode: ctx.faces.mode(), under14: !!profile?.under14 } : null });
   });
 }

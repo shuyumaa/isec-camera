@@ -1,6 +1,7 @@
 import { acquire, bitrateKbps, connectionWarning, post, QUALITY } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS, pickLang } from './player-i18n.js';
+import { createSetup } from './setup.js';
 
 const $ = id => document.getElementById(id);
 const ui = { who: $('who'), state: $('state'), video: $('preview'), hint: $('hint'), cam: $('camera'), quality: $('quality'), go: $('go'),
@@ -16,8 +17,9 @@ function applyLang() {
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   ui.lang.textContent = lang === 'en' ? '中文' : 'English';
   ui.lang.lang = lang === 'en' ? 'zh-CN' : 'en';
-  if (msgKey) ui.msg.textContent = t(msgKey);
+  if (msgKey === 'ending') tick(); else if (msgKey) ui.msg.textContent = t(msgKey);
   if (stream) showPreflight();
+  setup?.render();
 }
 ui.lang.addEventListener('click', () => { lang = lang === 'en' ? 'zh-CN' : 'en'; try { localStorage.setItem('isec-cam-lang', lang); } catch {} applyLang(); });
 
@@ -31,6 +33,15 @@ try {
   else token = sessionStorage.getItem(KEY) ?? '';
 } catch { /* The current link works without storage. */ }
 
+// This browser's own key: a check that it's the player holds for this device only.
+const deviceKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+let device = deviceKey();
+try {
+  const known = localStorage.getItem('isec-cam-device');
+  if (/^[A-Za-z0-9_-]{43}$/.test(known ?? '')) device = known; else localStorage.setItem('isec-cam-device', device);
+} catch { /* A reload asks for the check again. */ }
+
+let setup = null, endAt = 0;
 let opening = false, revoked = false, live = false;
 let session = null, stream = null, sharer = null, wake = null, statTimer = 0;
 let online = false, views = 0;   // whether the server is reached, and how many viewers are connected
@@ -43,17 +54,18 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 async function init() {
   applyLang();
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return fatal('noLink');
-  const r = await post('/api/player/session', { token }).catch(() => null);
+  const r = await post('/api/player/session', { token, device }).catch(() => null);
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
   if (!r?.ok) return fatal(r?.status === 404 ? 'badLink' : 'offline');
   session = r.body;
   ui.who.textContent = session.name;
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
-  sharer = createSharer({ token, stun: session.stun, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended,
-    onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views) say('unreachable', 'warn'); } });
+  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), lang: () => lang, openCamera, hasCamera: () => !!stream, closeCamera: releaseCamera, goLive: start });
+  sharer = createSharer({ token, device, stun: session.stun, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
+    onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
-  await openCamera();
+  if (!setup.begin()) await openCamera();
   navigator.mediaDevices.addEventListener?.('devicechange', listCameras);
 }
 
@@ -114,7 +126,7 @@ async function openCamera() {
       if (track !== stream?.getVideoTracks()[0]) return;
       stop(); releaseCamera(); fatal('unplugged');
     });
-    ui.video.srcObject = stream; ui.hint.hidden = true;
+    ui.video.srcObject = stream; ui.hint.hidden = true; setup.cameraReady();
     if (live) {
       // Not awaited: replaceTrack never settles on a connection that closes meanwhile.
       for (const s of sharer.senders()) switchTrack(s, track);
@@ -137,8 +149,8 @@ async function openCamera() {
 
 function target() {
   const s = stream.getVideoTracks()[0].getSettings();
-  const w = s.width ?? 1280, h = s.height ?? 720;
-  return { w, h, kbps: Math.min(bitrateKbps(w, h), QUALITY[ui.quality.value]?.kbps ?? QUALITY.hd.kbps), fps: Math.min(30, Math.round(s.frameRate ?? 30)) };
+  const w = s.width ?? 854, h = s.height ?? 480;
+  return { w, h, kbps: Math.min(bitrateKbps(w, h), QUALITY[ui.quality.value]?.kbps ?? QUALITY.ld.kbps), fps: Math.min(30, Math.round(s.frameRate ?? 30)) };
 }
 
 function showPreflight() {
@@ -165,6 +177,7 @@ async function applyEncoding(to) {
 
 /** Another device took over, or the link is off. */
 function ended(why) {
+  if (why === 'over' || why === 'check') { stop(); return why === 'over' ? setup.over() : setup.recheck(); }
   revoked = why === 'revoked'; stop();
   if (!revoked) return say('replaced', 'warn');
   releaseCamera();
@@ -173,9 +186,23 @@ function ended(why) {
   ui.facing.hidden = true; ui.pre.textContent = '';
 }
 
+function ending(ms) {
+  endAt = ms === null ? 0 : Date.now() + ms;
+  if (!endAt && msgKey === 'ending') say('');
+  tick();
+}
+/** Counts down to the end of the match. */
+function tick() {
+  if (!live || !endAt) return;
+  const s = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+  msgKey = 'ending'; ui.msg.textContent = t('ending', s); ui.msg.dataset.kind = 'warn';
+}
+setInterval(tick, 1000);
+
 function showLive() {
   if (!live) return;
   setState(online || views ? 'live' : ui.state.dataset.t === 'connecting' ? 'connecting' : 'reconnecting');
+  if (msgKey === 'ending') return;
   if (views) { if (msgKey === 'waiting' || msgKey === 'unreachable') say(''); }
   else if (online && msgKey !== 'unreachable') say('waiting');
 }
@@ -202,7 +229,7 @@ function start() {
 }
 
 function stop() {
-  live = false; clearInterval(statTimer); sharer?.stop();
+  live = false; endAt = 0; clearInterval(statTimer); sharer?.stop();
   measured = null; lastReport = 0; $('stats').hidden = true;
   wake?.release?.().catch(() => {}); wake = null;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
@@ -242,7 +269,7 @@ async function stats() {
     const limit = out.qualityLimitationReason === 'cpu' || out.qualityLimitationReason === 'bandwidth' ? out.qualityLimitationReason : '';
     const slow = connectionWarning(pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
     const k = limit || slow;
-    if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
+    if (msgKey === 'ending') { /* the countdown matters more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
   if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps);
 }

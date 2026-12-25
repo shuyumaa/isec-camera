@@ -7,9 +7,12 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
-RUN npx tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts
+# onnxruntime-web ships browser builds too; the server needs two files and their WebAssembly.
+RUN npx tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts && \
+    find node_modules/onnxruntime-web/dist -type f ! -name 'ort.node.min.mjs' ! -name 'ort-wasm-simd-threaded.mjs' ! -name 'ort-wasm-simd-threaded.wasm' -delete
 
 FROM node:22-alpine
+LABEL net.isec.camera=control
 RUN --mount=type=secret,id=extra_ca,required=false \
     set -e; CA=/etc/ssl/certs/ca-certificates.crt; cp $CA /tmp/ca.orig; \
     if [ -f /run/secrets/extra_ca ]; then cat /run/secrets/extra_ca >> $CA; fi; \
@@ -20,7 +23,8 @@ COPY --from=build --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
 COPY --chown=root:root package.json ./
 COPY --chown=root:root public ./public
-RUN chmod -R a+rX public && chmod a+r package.json && mkdir -p /data && chown node:node /data && chmod 700 /data
+COPY --chown=root:root models ./models
+RUN chmod -R a+rX public models && chmod a+r package.json && mkdir -p /data && chown node:node /data && chmod 700 /data
 USER node
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]

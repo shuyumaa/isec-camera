@@ -1,0 +1,16 @@
+// node design/mascot/draw.cjs [out-dir] [size]: exports every pose as WebP, or one sheet with `node draw.cjs sheet file.png`.
+const { chromium } = require('playwright'), { writeFileSync } = require('node:fs'), { join } = require('node:path');
+(async () => {
+  const [a = join(__dirname, '../../control/public'), b = '520'] = process.argv.slice(2);
+  const browser = await chromium.launch(), page = await browser.newPage();
+  await page.addScriptTag({ path: join(__dirname, 'tally.js') });
+  if (a === 'sheet') {
+    const url = await page.evaluate(() => { const S = 460, n = poseNames.length, sheet = document.createElement('canvas'); sheet.width = S * 4; sheet.height = S * Math.ceil(n / 4); const x = sheet.getContext('2d');
+      poseNames.forEach((p, i) => { const c = document.createElement('canvas'); c.width = c.height = S; paint(c, p); x.fillStyle = i % 2 ? '#262626' : '#fff'; const X = i % 4 * S, Y = Math.floor(i / 4) * S; x.fillRect(X, Y, S, S); x.drawImage(c, X, Y); }); return sheet.toDataURL(); });
+    writeFileSync(b, Buffer.from(url.split(',')[1], 'base64'));
+  } else for (const pose of await page.evaluate(() => poseNames)) {
+    const url = await page.evaluate(([p, size]) => { const c = document.createElement('canvas'); c.width = c.height = size; paint(c, p); return c.toDataURL('image/webp', .86); }, [pose, Number(b)]);
+    const f = join(a, `tally-${pose}.webp`); writeFileSync(f, Buffer.from(url.split(',')[1], 'base64')); console.log(f);
+  }
+  await browser.close();
+})();

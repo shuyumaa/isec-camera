@@ -1,0 +1,54 @@
+import type { FastifyInstance } from 'fastify';
+import type { Ctx } from '../app.js';
+import { requireAdmin } from './auth.js';
+import { clearStation, followMatches, lineupOf, matchInfo, seatLineup, setEnding } from '../stations.js';
+import { matchesPage } from '../views/pages.js';
+
+const RECENT_MS = 7 * 24 * 3600_000;
+
+export function registerMatches(app: FastifyInstance, ctx: Ctx) {
+  const page = requireAdmin(ctx, 'page'), api = requireAdmin(ctx, 'api');
+  app.get('/matches', { preHandler: page }, async (req, reply) =>
+    reply.header('Cache-Control', 'no-store').type('text/html').send(matchesPage({ csrf: (req as any).session.csrf, user: ctx.db.adminById((req as any).session.adminId)?.username ?? '' }).v));
+
+  app.get('/api/matches', { preHandler: api }, async (_req, reply) => {
+    const now = Date.now(), { feed, state, configured } = ctx.isec;
+    const on = new Map(ctx.db.stations().map(s => [s.match, s.n]));
+    const matches = feed.matches.filter(m => m.status !== 'completed' || now - Date.parse(m.start) < RECENT_MS || on.has(m.id))
+      .map(m => {
+        const a = ctx.isec.team(m.teamA), b = ctx.isec.team(m.teamB);
+        const active = [a, b].map(t => t?.players.filter(p => !p.benched).slice(0, 6) ?? []);
+        return { ...matchInfo(ctx, m)!, station: on.get(m.id) ?? null, players: active.map(x => x.length), noPhoto: active.flat().filter(p => !p.photo).map(p => p.nickname),
+          ready: m.teamA !== m.teamB && active.every(x => x.length > 0) };
+      });
+    const order = { live: 0, upcoming: 1, completed: 2 };
+    matches.sort((x, y) => order[x.status] - order[y.status] || (x.status === 'completed' ? y.start.localeCompare(x.start) : x.start.localeCompare(y.start)));
+    return reply.header('Cache-Control', 'no-store').send({
+      sync: { configured, ...state }, matches: matches.slice(0, 300), total: feed.matches.length, now,
+      stations: ctx.db.stations().map(s => ({ n: s.n, match: s.match })),
+      teams: feed.teams.map(t => ({ slug: t.slug, name: t.name, tag: t.tag, school: t.school, players: t.players.map(p => ({ nickname: p.nickname, name: p.name, benched: p.benched, photo: !!p.photo })) })),
+    });
+  });
+
+  app.post('/api/matches/sync', { preHandler: api }, async () => {
+    if (await ctx.isec.sync()) followMatches(ctx);
+    return { configured: ctx.isec.configured, ...ctx.isec.state };
+  });
+
+  const station = (v: string) => /^[1-9]$/.test(v) ? Number(v) : 0;
+  app.post<{ Params: { n: string } }>('/api/stations/:n', { preHandler: api }, async (req, reply) => {
+    const n = station(req.params.n), b = (req.body ?? {}) as Record<string, unknown>;
+    if (!n) return reply.code(404).send({ error: 'not found' });
+    if (b.action === 'end' || b.action === 'keep') return setEnding(ctx, n, b.action === 'end') ? { ok: true } : reply.code(404).send({ error: 'No match is on this station.' });
+    if (b.action === 'clear') { clearStation(ctx, n); return { ok: true }; }
+    if (b.action !== 'seat') return reply.code(400).send({ error: 'bad request' });
+    const m = typeof b.match === 'string' ? ctx.isec.match(b.match) : undefined;
+    const x = m && ctx.isec.team(m.teamA), y = m && ctx.isec.team(m.teamB);
+    const seats = m && x && y && x !== y ? lineupOf(n, x, y) : [];
+    if (!m || !['A', 'B'].every(s => seats.some(p => p.seat[3] === s))) return reply.code(400).send({ error: 'Both teams need active players on ISEC first.' });
+    const other = ctx.db.stations().find(s => s.match === m.id && s.n !== n);
+    if (other) return reply.code(409).send({ error: `This match is on station ${other.n}. Clear that station first.` });
+    seatLineup(ctx, n, m.id, seats);
+    return { ok: true };
+  });
+}

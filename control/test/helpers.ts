@@ -1,5 +1,6 @@
 import { openDb } from '../src/db.js';
-import { buildApp, type Config } from '../src/app.js';
+import { buildApp, makeCtx, type Config } from '../src/app.js';
+import type { Engine } from '../src/face.js';
 import { hashPassword, totpAt, newTotpSecret } from '../src/auth.js';
 
 export const ORIGIN = 'https://cam.example.test';
@@ -8,17 +9,18 @@ export const sdp = (extra = '') => `v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=
 
 export function testConfig(over: Partial<Config> = {}): Config {
   return {
-    publicOrigin: ORIGIN, dataKey: 'd'.repeat(40), secureCookies: true, stun: ['stun:cam.example.test:3478'], ...over,
+    publicOrigin: ORIGIN, dataKey: 'd'.repeat(40), secureCookies: true, stun: ['stun:cam.example.test:3478'],
+    isecOrigin: 'https://isec.example.test', opsDir: '/nonexistent', ...over,
   };
 }
 
-export async function setup(over: Partial<Config> = {}) {
+export async function setup(over: Partial<Config> = {}, engine?: Engine, get?: typeof fetch) {
   const db = openDb(':memory:');
   const secret = newTotpSecret();
   db.createAdmin('sean', await hashPassword('correct horse battery'), secret);
   const cfg = testConfig(over);
-  const app = await buildApp({ db, cfg });
-  return { db, app, cfg, secret };
+  const ctx = makeCtx(db, cfg, engine, get), app = await buildApp({ db, cfg, ctx });
+  return { db, app, cfg, secret, ctx };
 }
 
 export async function login(app: Awaited<ReturnType<typeof setup>>['app'], secret: string, ip = '10.0.0.1') {

@@ -1,4 +1,6 @@
-import { openDb } from './db.js';
+// Node calls its SQLite experimental, in the middle of the password prompt.
+process.removeAllListeners('warning');
+const { openDb } = await import('./db.js');
 import { hashPassword, newTotpSecret } from './auth.js';
 import { createInterface } from 'node:readline/promises';
 

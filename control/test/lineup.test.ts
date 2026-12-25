@@ -23,7 +23,7 @@ describe('PD access', () => {
       const grid = () => app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + token } });
       const response = await grid();
       expect(response.json().feeds).toEqual(allowed.map(p => ({ stream: p.stream,
-        name: p.name.replace(' · ', ' '), live: false, version: expect.any(String) })));
+        name: p.name.replace(' · ', ' '), live: false, version: expect.any(String), endsIn: null })));
       expect(response.body).not.toContain('secret-ref');
       for (const p of [...players,manual]) {
         expect(db.viewerAllows(hashToken(token), p.stream)).toBe(allowed.includes(p));
@@ -74,7 +74,8 @@ describe('match day monitoring', () => {
     const live = { since: 0, views: 1, kbps: 5200, width: 1920, height: 1080, fps: 30 };
     const now = 20_000;
     expect(feedStatus(live,now)).toEqual({ label: 'Live', kind: 'live' });
-    expect(feedStatus({ ...live, height: 480 },now).label).toBe('Low resolution');
+    expect(feedStatus({ ...live, width: 854, height: 480 },now).label).toBe('Live');
+    expect(feedStatus({ ...live, height: 360 },now).label).toBe('Low resolution');
     expect(feedStatus({ ...live, fps: 12 },now).label).toBe('Low frame rate');
     const { width, height, fps, ...silent } = live;
     expect(feedStatus(silent,1000).label).toBe('Live');

@@ -1,8 +1,11 @@
 import type { Ctx } from './app.js';
+import { stopEnded } from './stations.js';
 
 /** Ends stations and views that are no longer permitted. Changes also end them at once; this is what guarantees it. */
 export function sweep(ctx: Ctx, now = Date.now()) {
   for (const [stream, report] of ctx.reported) if (now - report.at >= 10_000) ctx.reported.delete(stream);
+  stopEnded(ctx, now);
+  ctx.faces.sweep(now);
   ctx.direct.sweep({
     station: (stream, player, since) => { const p = ctx.db.playerByStream(stream); return !!p && p.id === player && p.rotatedAt <= since; },
     view: (hash, stream) => ctx.db.viewerAllows(hash, stream),
