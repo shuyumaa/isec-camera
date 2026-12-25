@@ -1,4 +1,4 @@
-// node design/mascot/draw.cjs [out-dir] [size]: exports every pose as WebP, or one sheet with `node draw.cjs sheet file.png`.
+// node design/mascot/draw.cjs [out-dir] [size]: exports every pose as WebP and the icons as PNG, or one sheet with `node draw.cjs sheet file.png`.
 // The invite card's tally-card.webp is tally-wave.webp exported at 1000.
 const { chromium } = require('playwright'), { writeFileSync } = require('node:fs'), { join } = require('node:path');
 (async () => {
@@ -12,6 +12,10 @@ const { chromium } = require('playwright'), { writeFileSync } = require('node:fs
   } else for (const pose of await page.evaluate(() => poseNames)) {
     const url = await page.evaluate(([p, size]) => { const c = document.createElement('canvas'); c.width = c.height = size; paint(c, p); return c.toDataURL('image/webp', .86); }, [pose, Number(b)]);
     const f = join(a, `tally-${pose}.webp`); writeFileSync(f, Buffer.from(url.split(',')[1], 'base64')); console.log(f);
+  }
+  if (a !== 'sheet') for (const [name, size, back] of [['icon', 64], ['icon-phone', 180, '#0043ce']]) {
+    const url = await page.evaluate(([n, c]) => { const big = document.createElement('canvas'); big.width = big.height = n * 4; paintIcon(big, c); const x = document.createElement('canvas'); x.width = x.height = n; const g = x.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, n, n); return x.toDataURL('image/png'); }, [size, back]);
+    const f = join(a, `tally-${name}.png`); writeFileSync(f, Buffer.from(url.split(',')[1], 'base64')); console.log(f);
   }
   await browser.close();
 })();

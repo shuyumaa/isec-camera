@@ -12,6 +12,14 @@ describe('public routes', () => {
     expect(r.body).not.toMatch(/<script>(?!<\/script>)/);
     expect(r.headers['permissions-policy']).toMatch(/camera=\(self\)/);
   });
+  it('shows Tally in the tab of every page', async () => {
+    const { app } = await setup();
+    for (const url of ['/login', '/p/', '/grid/']) {
+      const hrefs = [...(await app.inject({ url })).body.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]* href="([^"]+)"/g)].map(m => m[1]!);
+      expect(hrefs, url).toHaveLength(2);
+      for (const href of hrefs) expect((await app.inject({ url: href })).headers['content-type'], href).toBe('image/png');
+    }
+  });
   it('serves whitelisted static assets with immutable caching and 404s anything else', async () => {
     const { app } = await setup();
     const ok = await app.inject({ url: '/static/player-core.js' });
