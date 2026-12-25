@@ -4,7 +4,7 @@ export function feedStatus(live, now, check) {
   if (!live && check === 'refused') return { label: 'Refused', kind: 'offline', attention: true, warn: true };
   if (!live) return { label: 'Offline', kind: 'offline', attention: true };
   const issue = label => ({ label, kind: 'issue', attention: true });
-  if (live.width && Math.min(live.width, live.height) < 720) return issue('Low resolution');
+  if (live.width && Math.min(live.width, live.height) < 480) return issue('Low resolution');
   if (live.fps > 0 && live.fps < 20) return issue('Low frame rate');
   if (!live.width && now - live.since >= 15_000) return issue('No picture data');
   return { label: 'Live', kind: 'live' };

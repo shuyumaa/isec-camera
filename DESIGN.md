@@ -2,7 +2,7 @@
 
 The look is **[Astryx](https://github.com/facebook/astryx)**, Meta's open source design system (MIT, public beta), with its **neutral** theme.
 
-Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 50 KiB budget each, so we don't load the package. `control/public/style.css` takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
+Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 65 KiB budget each, so we don't load the package. `control/public/style.css`, with `admin.css` and `player.css` for their own pages, takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
 
 ## Tokens
 
@@ -47,3 +47,11 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Motion only answers an action: dialog, toast, hover. It is off with `prefers-reduced-motion`.
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
 - No ISEC or Meta logo. The header shows "ISEC Camera" as text.
+
+## Tally
+
+A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas and exported as WebP: warm rust fur, cream mask, dark legs, green headset lights. Eight poses, one meaning each: wave (welcome), camera (allow it), place (put it here), check (looking closely), cheer (ready), wait (an admin is looking), oops (try again), sleep (match over). The colour in setup is Tally's; the controls around stay neutral. Shown at 240 px alone and smaller beside the camera picture, so the button stays on screen.
+
+## Invite card
+
+1080 × 1440 PNG, drawn in the browser by `card.js`. Black band with the ISEC logo, event, Tally and the player's photo; white below with the name, match, three steps and the QR code at 400 px so it scans from another screen. The link is printed too.

@@ -7,11 +7,11 @@
 web
 
 ## Users
-- **Players** in an ISEC CS2 match. They open a personal link on a laptop or a phone (equally likely) and send their face-cam to the broadcast. They set it up once, under match-day pressure, sometimes on a phone on a tripod beside the gaming PC.
+- **Players** in an ISEC CS2 match. They open a personal link on a laptop or a phone (equally likely) and send their face-cam to the broadcast. Many are teenagers. They set it up once, under match-day pressure, sometimes on a phone on a tripod beside the gaming PC.
 - **Admins: Sean plus PD/staff** (several accounts, all equal). On match day they watch who is live and at what quality, send camera links, and copy view links into OBS or vMix.
 
 ## Product Purpose
-Get every player's camera into the broadcast at the best quality their device allows (up to 4K) with no app install. Success is that every player is live at a usable resolution before the match, and that nobody outside the production can watch or go live as a player.
+Get every player's camera into the broadcast with no app install and without hurting their game (480p by default, up to 4K by choice). Success is that every player is live at a usable resolution before the match, and that nobody outside the production can watch or go live as a player.
 
 ## Positioning
 Video goes straight from the player's browser to the PD's, encrypted between the two. ISEC's own server introduces them and never receives video.
@@ -20,20 +20,26 @@ Video goes straight from the player's browser to the PD's, encrypted between the
 Match-day production: OBS/vMix on the PD machine, players spread across homes or venues on varied networks, Discord for comms. The admin page sits open on a second screen during the show.
 
 ## Capabilities and Constraints
-- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 50 KiB of HTML, CSS and JS per page (fonts excluded).
+- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 65 KiB of HTML, CSS and JS per page, about 20 KiB compressed (fonts and pictures excluded).
 - Direct delivery only. No relay, no server video, no choice of delivery.
+- Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it.
+- Player check for ISEC lineups: automatic then an admin, admin only, or off. Asking an admin is always possible.
+- Matches: teams and matches synced from ISEC, put on a station, stopped one minute after they finish.
+- Invite card: one picture with the player's name, photo, match, QR code and link.
+- Settings: player check, admins, server version, updates and logs, latency test.
 - Player page: camera picker, preview, Go live/Stop, the resolution, frame rate, bitrate and codec actually sent, and plain advice when something limits them.
 - Admin: players (status, picture, camera link, replace, remove), PD access (per player, station or all, with optional expiry), and sign-in with a password plus a 6-digit code.
 - Video only, no audio.
 
 ## Words
-Use the same word everywhere: **player**, **camera link** (the player's), **view link** and **grid link** (the PD's), **PD access**, **go live**, **replace** a link, **remove** a player, **revoke** access. Don't show WebRTC, STUN, SDP, token or feed to users.
+Use the same word everywhere: **player**, **camera link** (the player's), **view link** and **grid link** (the PD's), **PD access**, **station**, **check** (that it's the player), **invite** (for an admin), **card**, **go live**, **replace** a link, **remove** a player, **revoke** access. Don't show WebRTC, STUN, SDP, token or feed to users.
 
 ## Brand Commitments
 - Astryx, Meta's open source design system, neutral theme, chosen by the user. See DESIGN.md.
 - Red means Live, or a destructive action about to happen. Colour is never the only cue.
 - No eyebrow labels. Contrast is at least 4.5:1, with light and dark themes following the OS.
-- The ISEC logo is protected artwork and is not copied here. Use a text wordmark.
+- The ISEC logo is protected artwork and is not copied here. Pages use a text wordmark. Invite cards fetch the logo from ISEC when they are drawn.
+- Tally, a red panda with a gaming headset, helps players through setup and appears on invite cards. Not on admin pages, and never beside an error an admin has to act on.
 
 ## Evidence on Hand
 None. Show no fake player names or stats beyond empty states.

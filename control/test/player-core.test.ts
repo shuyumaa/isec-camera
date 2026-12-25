@@ -3,19 +3,20 @@ import { describe, it, expect } from 'vitest';
 import { QUALITY, ladderFor, bitrateKbps, source, connectionWarning, sortCodecs, acquire } from '../public/player-core.js';
 
 describe('player-core', () => {
-  it('quality presets: 1080p30 ~6 Mbps default, 720p ~2.5 Mbps fallback, 4K opt-in', () => {
+  it('quality presets: 480p at 1.2 Mbps unless the player picks more', () => {
+    expect(QUALITY.ld).toEqual({ label: '480p', width: 854, height: 480, fps: 30, kbps: 1200 });
     expect(QUALITY.hd).toEqual({ label: '1080p', width: 1920, height: 1080, fps: 30, kbps: 6000 });
     expect(QUALITY.sd).toEqual({ label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 });
     expect(QUALITY.uhd.height).toBe(2160);
     expect(ladderFor('hd').map((r: any) => r.label)).toEqual(['1080p', '720p']);
     expect(ladderFor('uhd').map((r: any) => r.label)).toEqual(['4K', '1080p', '720p']);
-    expect(ladderFor('bogus').map((r: any) => r.label)).toEqual(['1080p', '720p']);
+    expect(ladderFor('bogus').map((r: any) => r.label)).toEqual(['480p']);
   });
   it('bitrate follows the delivered resolution, not the requested one', () => {
     expect(bitrateKbps(1920, 1080, 30)).toBe(6000);
     expect(bitrateKbps(1080, 1920, 30)).toBe(6000);   // portrait phone
     expect(bitrateKbps(1280, 720, 30)).toBe(2500);
-    expect(bitrateKbps(640, 480, 30)).toBe(2500);
+    expect(bitrateKbps(640, 480, 30)).toBe(1200);
     expect(bitrateKbps(3840, 2160, 30)).toBe(20000);
   });
   it('source constraints: a picked device wins, otherwise front/back by facingMode', () => {

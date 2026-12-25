@@ -120,7 +120,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.ok(wire.srtp, 'media is encrypted with SRTP');
   assert.notEqual(wire.type, 'relay');
   const seen = await until(async () => { const l = await live(a.player.id); return l?.views === 1 && l.kbps > 0 && l.width ? l : null; }, 30000, 'admin sees the view');
-  assert.equal(Math.min(seen.width, seen.height), 1080, 'default quality is 1080p even on a 4K-capable camera');
+  assert.equal(Math.min(seen.width, seen.height), 480, 'default quality is 480p even on a 4K-capable camera');
   await until(async () => /Live/.test(await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()), 10000, 'board says Live');
   ok('grid plays straight from the player over DTLS-SRTP, and the board shows it');
 

@@ -67,7 +67,7 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong><span>Anyone with the camera link can go live.</span></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><div><h2 id="s-admins">Admins</h2><p class="muted">Every admin can do everything here. Changes need your authenticator code.</p></div>
 <div><ul class="list" id="admins"></ul>
-<form id="invite" class="row"><label class="field">New admin’s username<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
+<form id="invite" class="row"><label class="field">New admin’s username<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
 <section class="setting" aria-labelledby="s-server"><div><h2 id="s-server">Server</h2><p class="muted" id="version"></p></div>
 <div><p id="server-state" role="status">Loading…</p><ul class="list" id="changes" hidden></ul>
 <div class="row" id="server-actions" hidden><button class="btn secondary" id="update">Update now</button><button class="btn secondary" id="restart">Restart</button><button class="btn secondary" id="logs">Show logs</button></div>
@@ -175,7 +175,7 @@ export function playerPage(): Safe {
 <div class="field" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" data-t="camera">Camera</span><div class="seg">
 <button type="button" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" data-facing="back" aria-pressed="false" data-t="back">Back</button></div></div>
 <label class="field" id="camera-f" hidden><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
-<label class="field"><span data-t="quality">Quality</span><select id="quality" disabled><option value="hd" data-t="q-hd">1080p</option><option value="sd" data-t="q-sd">720p</option><option value="uhd" data-t="q-uhd">4K</option></select></label>
+<label class="field"><span data-t="quality">Quality</span><select id="quality" disabled><option value="ld" data-t="q-ld">480p</option><option value="sd" data-t="q-sd">720p</option><option value="hd" data-t="q-hd">1080p</option><option value="uhd" data-t="q-uhd">4K</option></select></label>
 <p id="pre" class="muted" aria-live="polite"></p>
 <p id="msg" class="banner" role="status" aria-live="polite"></p>
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>

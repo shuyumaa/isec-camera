@@ -149,8 +149,8 @@ async function openCamera() {
 
 function target() {
   const s = stream.getVideoTracks()[0].getSettings();
-  const w = s.width ?? 1280, h = s.height ?? 720;
-  return { w, h, kbps: Math.min(bitrateKbps(w, h), QUALITY[ui.quality.value]?.kbps ?? QUALITY.hd.kbps), fps: Math.min(30, Math.round(s.frameRate ?? 30)) };
+  const w = s.width ?? 854, h = s.height ?? 480;
+  return { w, h, kbps: Math.min(bitrateKbps(w, h), QUALITY[ui.quality.value]?.kbps ?? QUALITY.ld.kbps), fps: Math.min(30, Math.round(s.frameRate ?? 30)) };
 }
 
 function showPreflight() {

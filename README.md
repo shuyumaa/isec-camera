@@ -12,20 +12,22 @@ player browser ═════════ video, DTLS-SRTP ══════�
                               Caddy :443 ► control
                               STUN :3478/udp (tells each side its public address)
 
-isec.net.cn ──signed lineup (HMAC)──► control: seats, players, links, QR codes
+isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lineups
 ```
 
-- **Quality.** 1080p at 30 fps and up to 6 Mbps by default. 720p uses about 2.5 Mbps, and 4K about 20 Mbps if the player picks it. When the connection is slow, the picture gets softer before it gets smaller.
+- **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 720p (2.5 Mbps), 1080p (6 Mbps) or 4K (20 Mbps). When the connection is slow, the picture gets softer before it gets smaller.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
+- **Guided setup.** The first time, Tally the red panda walks the player through it: allow the camera, place it, a check that it's really them, ready. About two minutes, in English or Chinese.
+- **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
 - **PD access.** Each access covers one player, one station or everyone, can expire, and can be revoked.
-- **ISEC.** isec.net.cn sends a match to a camera station, and the seats fill themselves. A seat's view link stays the same when the player changes. See [`integration/isec/`](integration/isec/README.md).
+- **ISEC.** Every team and match on isec.net.cn shows up under **Matches**. Put one on a station and its seats fill themselves. A seat's view link stays the same when the player changes. See [`integration/isec/`](integration/isec/README.md).
 
 ## What direct delivery means
 
 Read this before relying on it for a show.
 
 - **Some players may not connect.** The two networks have to accept a direct connection, and some don't: strict company or campus networks, some mobile carriers, and any network that blocks UDP. Such a player has no picture, and there is no backup path. Both sides are told. A phone hotspot or another network is the usual way out. [One large measurement](https://arxiv.org/abs/2604.12484) of a different peer-to-peer system saw direct connections succeed about 70% of the time between networks that both sit behind NAT. **Rehearse with every player on the network they will use.**
-- **Each open view costs the player upload.** One view at 1080p uses up to 6 Mbps, two use 12. Every OBS source, grid and browser tab counts.
+- **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 6 Mbps at 1080p. Two views use twice that. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
@@ -34,12 +36,12 @@ This has been tested with Chromium on one machine, where the delay from camera t
 
 ## Server
 
-Without video, a small server is enough. These figures are estimates, not load tests.
+Without video, a small server is enough. In a [pressure test](#latency-and-pressure-tests) on a 4-core test machine, 72 live players and 3 PDs watching all of them used a third of one core and about 60 MB in the control server.
 
 | | Needed |
 |---|---|
 | CPU | 1 core or more. `CONTROL_CPUS` in `.env` (default 1) must not exceed the core count |
-| RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and up to five at a time |
+| RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and up to five at a time. A face check needs about 270 MB while it runs, one at a time |
 | Network | Any. Only pages and short messages pass through |
 | Other | Public IPv4 address, Ubuntu 22.04 or 24.04, Docker CE 27 or newer |
 
@@ -50,20 +52,24 @@ Without video, a small server is enough. These figures are estimates, not load t
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
 5. **Start.** Run `docker compose up -d --build`.
-6. **Admins.** For each person, run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app.
-7. Open `https://cam.isec.net.cn` and sign in. Send a match from the ISEC admin, or add players by hand.
+6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**.
+7. **Updates.** Run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
+8. Open `https://cam.isec.net.cn` and sign in. Send a match from the ISEC admin, or add players by hand.
 
-### Upgrade
+### Updates
 
-Do this between matches, because the services restart.
+After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
+
+How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to `main` can therefore change what runs on the server, so protect that branch and use two-factor sign-in on GitHub.
+
+If the site itself doesn't open, use the server's terminal:
 
 ```sh
-git pull
-sudo deploy/ufw.sh
-docker compose up -d --build --remove-orphans
+cd ~/isec-camera && sudo docker compose logs --tail 50 caddy control
+sudo journalctl -u isec-camera-updater -n 50
 ```
 
-Then reload any player, admin or live view page that is open.
+To update by hand: `git pull && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy`.
 
 Coming from a version with HLS:
 
@@ -75,11 +81,17 @@ Coming from a version with HLS:
 
 ## Match day
 
-**ISEC admin.** Open the match, choose **Cameras**, check a station and send the lineup. The [connection guide](integration/isec/README.md) covers setup and substitutions.
+**Seat the match.** Under **Matches**, choose a station and put the match on it. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, use **Update players**. The [connection guide](integration/isec/README.md) covers the ISEC side.
 
-**Camera admin.** **Camera link** shows a player's link and QR code, and is where you replace the link or remove the player. **Needs attention** lists players who are offline, below 720p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, photo, match, QR code and link, in English or Chinese. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
-**Player.** Open the link, check the preview and press **Go live**. Use 720p if the upload is slow. The page is in English and Simplified Chinese.
+**Answer checks.** Players waiting for you are at the top of the board, their picture beside their ISEC photo. See [Player check](#player-check).
+
+**When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
+
+**Camera admin.** **Needs attention** lists players who are offline, below 480p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+
+**Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick more only if the camera will be shown large and the upload is fast. The page is in English and Simplified Chinese.
 
 **PD.** On the board, open **PD access** and create one for a seat, a station or everyone. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. Then choose it under **View links for** and copy:
 
@@ -95,9 +107,30 @@ Anyone who has a view link can watch, so treat it like a password.
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-A grid of 36 players takes up to 216 Mbps on the PD's connection and one view from every player. Use station access for a smaller grid. There is no audio.
+A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 216 Mbps at 1080p, and one view from every player. Use station access for a smaller grid. There is no audio.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
+
+### Player check
+
+Before a player from an ISEC lineup goes live, the system makes sure it's them. Choose how in **Settings**:
+
+| | What happens |
+|---|---|
+| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the ISEC photo. After three misses an admin decides. An admin also decides if there is no photo, the server is busy, or the player asks |
+| **An admin decides** | You compare the picture with the ISEC photo. No face recognition runs |
+| **Off** | Anyone with the camera link can go live |
+
+- A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device.
+- A poor picture (too dark, two people, too far away) doesn't cost a try.
+- Pictures stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
+- One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
+- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin without a picture** is always offered. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+
+### Clips on Google Drive
+
+The server never receives video, so clips are recorded on the PD's computer. See [Clips on Google Drive](docs/clips-google-drive.md).
 
 ### Phones
 
@@ -112,20 +145,32 @@ A grid of 36 players takes up to 216 Mbps on the PD's connection and one view fr
 - Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
 - Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
 - Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page. A PD's page that can't reach the server drops all pictures after a minute, because it can no longer check who is allowed.
+- An admin invite is a one-time link that works for 24 hours. The new admin chooses their own password. Inviting and removing admins takes a fresh 6-digit code, and removing one signs them out everywhere.
 - Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check. A browser that has signed in before has its own attempt limit for 90 days, so strangers' failed attempts can't lock it out. A new browser shares the limit of its network: if it says there were too many attempts, wait a minute or use another network.
 - Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
-- The ISEC API uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
+- The ISEC API, in both directions, uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
 - Containers are read-only and drop all capabilities, except that Caddy may bind ports 80 and 443. Control and STUN run without root.
 - STUN runs alone with no secrets. It answers a 20-byte request with 32 bytes (44 for IPv6), so it is of little use for amplifying an attack.
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
+- Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
 - There are no access logs.
 - Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
+
+## Latency and pressure tests
+
+**Latency, on the real thing.** Go live on a player's device and point its camera at the PD's screen. On that screen open **Settings, Latency test**, choose the player and start. The page flashes a box 20 times and measures how long each flash takes to come back through the camera, the player's network, the PD's network and the screen. It needs PD access that covers the player. Do it on the networks you will use.
+
+**Pressure.** `e2e/run.sh load 72 30` starts a throwaway copy of the stack on your own machine and drives it with 72 players and 3 PDs for 30 seconds, then prints response times and memory. Never point it at the real server. It doesn't test video, which never touches the server. What limits video is each player's upload and the PD's download, so test that with real devices.
+
+Last result, on a 4-core test machine with 72 players and 3 PDs watching everyone: no failed requests, 95% of view requests connected in 0.51 s, PD refreshes in 5 ms, and the control server never used more than 34% of one core.
 
 ## Development
 
 ```sh
 (cd control && npm ci && npm run build && npm test)   # unit and integration tests
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
+deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
+node design/mascot/draw.cjs                           # paints Tally again after a change to tally.js
 ```
 
 Behind a proxy that intercepts TLS, run `EXTRA_CA=/path/ca.pem e2e/run.sh`. The CA is used only during the build.
