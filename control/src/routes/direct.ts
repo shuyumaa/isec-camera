@@ -56,6 +56,8 @@ export function directRoutes(ctx: Ctx) {
       }
       if (typeof start !== 'boolean' || !DELIVERIES.includes(delivery as never) || !Array.isArray(have) || have.length > 16 || !have.every(isId)) return bad();
       const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, changed: () => ctx.db.delivery() !== delivery, signal: disconnected(reply) });
+      // Not a list of permitted views: the page keeps them for its grace period and asks again after a restart.
+      if (state === 'closed') return reply.code(503).send({ error: 'restarting' });
       // The link may have been revoked or replaced while the poll was held.
       if (player(b.token)?.id !== p.id) return gone(reply);
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live on another device.' });

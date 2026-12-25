@@ -12,12 +12,15 @@ type Answer = { id: string; sdp: string };
 type State = { offers: Answer[]; keep: string[] };
 /** `settle` is set while the viewer is still waiting for the answer. */
 interface View { hash: string; sdp: string; timer: NodeJS.Timeout; settle: ((r: Answer | DirectError) => void) | undefined }
+/** Why a held poll ends without a state. `closed`: we are shutting down, which says nothing about the views. */
+type Why = 'replaced' | 'closed';
 /** A live player page. `held` ends its long poll; `seen` is when the last one ended. */
-interface Station { player: string; tab: string; since: number; seen: number; views: Map<string, View>; held: ((why?: 'replaced') => void) | undefined }
+interface Station { player: string; tab: string; since: number; seen: number; views: Map<string, View>; held: ((why?: Why) => void) | undefined }
 
 /** Brokers offers and answers between viewers and live player pages. All state is in memory. */
 export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = STATION_TTL_MS, memoryMs = VIEW_MEMORY_MS } = {}) {
   const stations = new Map<string, Station>();
+  let closed = false;
 
   const snapshot = (st: Station, have: Set<string>): State => ({
     offers: [...st.views].filter(([id, v]) => v.settle && !have.has(id)).map(([id, v]) => ({ id, sdp: v.sdp })),
@@ -30,11 +33,11 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
     clearTimeout(v.timer);
     v.settle?.(new DirectError(code));
   }
-  function drop(stream: string, why?: 'replaced') {
+  function drop(stream: string, why?: Why) {
     const st = stations.get(stream);
     if (!st) return;
     stations.delete(stream);
-    for (const id of [...st.views.keys()]) remove(st, id);
+    for (const id of [...st.views.keys()]) remove(st, id, why === 'closed' ? 503 : 404);
     st.held?.(why);
   }
   const offline = (st: Station, now: number) => !st.held && now - st.seen >= ttlMs;
@@ -56,7 +59,8 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
   }
 
   return {
-    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; changed(): boolean; signal?: AbortSignal }): Promise<State | 'replaced'> {
+    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; changed(): boolean; signal?: AbortSignal }): Promise<State | Why> {
+      if (closed) return Promise.resolve('closed');
       let st = current(p.stream);
       if (st && st.player !== p.player) { drop(p.stream); st = undefined; }
       if (st && st.tab !== p.tab) {
@@ -76,7 +80,7 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       const state = snapshot(station, have);
       if (p.signal?.aborted || state.offers.length || p.have.some(id => !station.views.has(id)) || p.changed()) return Promise.resolve(state);
       return new Promise(resolve => {
-        const done = (why?: 'replaced') => {
+        const done = (why?: Why) => {
           clearTimeout(timer);
           p.signal?.removeEventListener('abort', abort);
           station.held = undefined;
@@ -91,6 +95,7 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
     },
     /** Aborting `signal` (the viewer hung up) withdraws an unanswered offer. */
     async offer(stream: string, viewerHash: string, sdp: string, signal?: AbortSignal): Promise<Answer> {
+      if (closed) throw new DirectError(503);
       const st = online(stream);
       if (!st || signal?.aborted) throw new DirectError(404);
       let mine = 0;
@@ -155,6 +160,6 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
     drop: (stream: string) => drop(stream),
     /** Re-evaluate every held poll (delivery changed). */
     wake() { for (const st of stations.values()) st.held?.(); },
-    close() { for (const stream of [...stations.keys()]) drop(stream); },
+    close() { closed = true; for (const stream of [...stations.keys()]) drop(stream, 'closed'); },
   };
 }

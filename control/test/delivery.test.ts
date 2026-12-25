@@ -205,13 +205,22 @@ describe('signalling', () => {
     } finally { await m.app.close(); }
   });
 
-  it('releases held polls when the server closes', async () => {
+  it('answers held polls 503 and fails pending offers when the server closes, so pages keep their views', async () => {
     const m = await mk(20_000);
-    await m.poll({ start: true, delivery: 'both' });
-    const held = m.poll();
+    m.db.setDelivery('both');
+    const { id } = await connect(m);
+    const offered = m.poll({ have: [id] });
+    await sleep(20);
+    const waiting = m.offer();
+    const next = (await offered).json().offers[0].id;
+    const held = m.poll({ have: [id, next] });
     await sleep(20);
     await m.app.close();
-    expect((await held).statusCode).toBeDefined();
+    expect((await held).statusCode).toBe(503);
+    expect((await held).json()).not.toHaveProperty('keep');
+    expect((await waiting).statusCode).toBe(503);
+    // One that arrives while the server is still closing.
+    expect(await m.ctx.direct.poll({ stream: m.p.stream, player: m.p.id, tab: 'tab1', start: false, have: [id], changed: () => false })).toBe('closed');
   });
 
   it('rate limits polls and answers per player, offers and deletes per PD token', async () => {
