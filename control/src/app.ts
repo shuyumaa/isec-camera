@@ -1,56 +1,57 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyReply } from 'fastify';
 import type { Db } from './db.js';
-import { createLimiter, createGate } from './ratelimit.js';
+import { createLimiter, createSplitLimiter, createGate } from './ratelimit.js';
 import type { TotpStore } from './auth.js';
-type Limiter = ReturnType<typeof createLimiter>;
-import { createKeyring, type Keyring } from './keys.js';
 import { createBox } from './box.js';
 import { registerAuth } from './routes/auth.js';
 import { registerLineup } from './routes/lineup.js';
 import { registerAdmin } from './routes/admin.js';
 import { registerPublic } from './routes/public.js';
 import { isecRoutes } from './routes/isec.js';
+import { directRoutes } from './routes/direct.js';
+import { createDirect } from './direct.js';
 
 export interface Config {
   publicOrigin: string;      // e.g. https://cam.isec.net.cn
-  hookSecret: string;        // control's credential for the MediaMTX API
-  dataKey: string;           // encrypts PD tokens at rest
-  readUser: string; readPass: string; // packager RTSP read creds
-  keysDir: string; hlsDir: string;
-  mtxApi: string; mtxRtsp: string;
+  dataKey: string;           // encrypts camera links and PD tokens at rest
   secureCookies: boolean;
+  stun: string[];             // ICE servers advertised to browsers
   isecSecret?: string;       // HMAC key shared with isec.net.cn for the provisioning API
 }
 
+type Gate = ReturnType<typeof createGate>;
 export interface Ctx {
-  db: Db; cfg: Config; keyring: Keyring; box: ReturnType<typeof createBox>;
+  db: Db; cfg: Config; box: ReturnType<typeof createBox>;
   totpUsed: TotpStore;
-  limit: Record<'login' | 'loginUser' | 'player' | 'stats', Limiter>;
-  login: { run<T>(fn: () => Promise<T>): Promise<T> };
-  lastPoll: number | null;
-  strikes: Map<string, number>;
-  live: Map<string, LiveInfo>;          // stream -> live info (from MediaMTX poller)
-  reported: Map<string, { at: number; width: number; height: number; fps: number }>; // player-reported send stats
-  /** Kick the live session and stop packaging. Resolves false if MediaMTX could not be told (the poller retries). */
-  onRevoke: (stream: string) => Promise<boolean>;
+  limit: ReturnType<typeof makeLimits>;
+  login: Gate; loginKnown: Gate;
+  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
+  direct: ReturnType<typeof createDirect>;
 }
-export interface LiveInfo { since: number; bytesReceived: number; bitrateKbps: number; codec: string; width?: number; height?: number; fps?: number; packaging: boolean }
+/** The stream's link or player changed: end its station and every view of it. */
+export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
 
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob: mediastream:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const makeLimits = () => ({
+  login: createLimiter(5, 60_000), loginDevice: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
+  player: createSplitLimiter(30, 60_000), stats: createSplitLimiter(30, 60_000),
+  poll: createSplitLimiter(240, 60_000), answer: createSplitLimiter(240, 60_000),
+  // Each offer or hang-up wakes the player's poll, so one viewer must not be able to spend the player's budget.
+  offer: createSplitLimiter(240, 60_000), offerStream: createLimiter(20, 60_000),
+  end: createSplitLimiter(240, 60_000), endStream: createLimiter(20, 60_000),
+});
+
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src mediastream:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   return {
-    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, lastPoll: null, strikes: new Map(), live: new Map(), reported: new Map(),
-    limit: {
-      login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
-      player: createLimiter(30, 60_000), stats: createLimiter(30, 60_000),
-    },
+    db, cfg, box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) },
+    reported: new Map(), direct: createDirect(), limit: makeLimits(),
     login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
-    onRevoke: async () => true,
+    loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
   };
 }
 
-export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBackground?: boolean }): Promise<FastifyInstance & { ctx: Ctx }> {
+export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promise<FastifyInstance & { ctx: Ctx }> {
   const ctx = opts.ctx ?? makeCtx(opts.db, opts.cfg);
   const app = Fastify({
     bodyLimit: 16 * 1024, trustProxy: process.env.TRUST_PROXY ?? false, logger: false,
@@ -88,6 +89,8 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx; startBack
   registerLineup(app, ctx);
   registerPublic(app, ctx);
   await app.register(isecRoutes(ctx));
+  await app.register(directRoutes(ctx));
+  app.addHook('preClose', async () => ctx.direct.close());   // don't make shutdown wait out held polls
   return app as unknown as FastifyInstance & { ctx: Ctx };
 }
 

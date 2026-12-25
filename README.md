@@ -1,116 +1,131 @@
 # ISEC Camera
 
-Browser-only player cameras for ISEC broadcasts. A player opens their personal link or scans a QR code,
-picks the front or back camera, and goes live. By default that is 1080p30 at about 6 Mbps, with 4K available
-if the player chooses it. Nothing is installed: a phone uses Safari or Chrome, a PC uses Chrome, Edge or
-Safari. The server turns each player into an **AES-128-encrypted HLS** stream that the PD pulls into the
-broadcast. Everything runs on one Ubuntu server with Docker.
+Player cameras for ISEC broadcasts, in the browser. A player opens a personal link or scans a QR code, picks a camera and goes live. Nothing is installed.
+
+The picture goes **straight from the player's browser to the PD's browser**, encrypted between the two. The server never receives video. It signs people in, hands out links and introduces the two browsers to each other.
 
 ```
-player browser ──WHIP/HTTPS──► Caddy :443 ──► MediaMTX (WebRTC ingest, auth via control)
-      └────── media: DTLS-SRTP, UDP/TCP :8189 ──┘          │ RTSP (internal only)
-                                                           ▼
-PD (OBS/vMix) ◄──HTTPS── Caddy ◄── tmpfs HLS ◄── ffmpeg -c copy + AES-128 (control)
-                         └─ every playlist/segment/key request authorised by control
+player browser ═════════ video, DTLS-SRTP ═════════► PD browser or OBS
+       │                                                 │
+       └── HTTPS: "who wants to watch?" ──┐   ┌── HTTPS: "let me watch" + PD access token
+                                          ▼   ▼
+                              Caddy :443 ► control
+                              STUN :3478/udp (tells each side its public address)
+
 isec.net.cn ──signed lineup (HMAC)──► control: seats, players, links, QR codes
 ```
 
-- **Quality.** The default is 1080p30 at about 6 Mbps. 720p (about 2.5 Mbps) is available directly and as a fallback when the camera can't do 1080p. 4K30 (about 20 Mbps) happens only when the player picks it. The encoder keeps resolution and drops quality first (`degradationPreference: maintain-resolution`, `maxBitrate` set).
-- **No transcoding.** Browsers send H.264 and ffmpeg only repackages it. If a browser sends VP8/VP9 instead, it is converted, but capped at 1080p30 with the CPU limited.
-- **Per-player ingest tokens.** These are 256-bit, stored hashed (plus sealed with `DATA_KEY` so the admin can show the QR again), and can be rotated or revoked instantly. The live session is kicked, and the server keeps retrying the kick every second until it succeeds.
-- **Per-viewer PD tokens.** Each token covers one feed, one station or all feeds, can expire, and is revocable. The token sits in the URL *path* on every playlist, key and segment request. Relative URIs inherit it, so the ffmpeg query-string issue (trac #9552) doesn't arise. Keys rotate every 10 minutes and are served only to valid viewer tokens.
-- **ISEC integration.** isec.net.cn sends a match to a camera station. Players are assigned to seats (`M1-A1…A6`, `M1-B1…B6`) with no manual entry. Each seat's HLS URL is stable, so PD inputs stay the same when players change. See [`integration/isec/`](integration/isec/README.md).
-- **Admin.** Password (scrypt) plus TOTP, `__Host-` session cookies, CSRF tokens and an exact-Origin check.
+- **Quality.** 1080p at 30 fps and up to 6 Mbps by default. 720p uses about 2.5 Mbps, and 4K about 20 Mbps if the player picks it. When the connection is slow, the picture gets softer before it gets smaller.
+- **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
+- **PD access.** Each access covers one player, one station or everyone, can expire, and can be revoked.
+- **ISEC.** isec.net.cn sends a match to a camera station, and the seats fill themselves. A seat's view link stays the same when the player changes. See [`integration/isec/`](integration/isec/README.md).
 
-## Server to rent
+## What direct delivery means
 
-Sized for 3 concurrent matches: 30 players, 36 with subs.
+Read this before relying on it for a show.
 
-| | Recommended | Why |
-|---|---|---|
-| CPU | 2 vCPU minimum, 4 comfortable (x86-64, AES-NI) | H.264 is only repackaged. CPU matters for TLS, WebRTC and the rare VP8/VP9 conversion. Set `CONTROL_CPUS` in `.env` (default 1.5) to at most the core count |
-| RAM | 4 GB minimum, 8 comfortable | HLS tmpfs (`HLS_TMPFS`, default 1g; ~350 MB used at 30 feeds), MediaMTX buffers, login hashing (128 MB each) |
-| Network | 500 Mbps–1 Gbps **symmetric**, unmetered or ≥ 10 TB/month | 36 × 6 Mbps ≈ 220 Mbps in, plus PD pulls out (each feed ≈ 6 Mbps per viewer) |
-| Disk | 40 GB SSD | Nothing is recorded |
-| Other | Public IPv4, UDP allowed inbound (8189), Ubuntu 22.04/24.04 | WebRTC media. TCP 8189 is the fallback |
+- **Some players may not connect.** The two networks have to accept a direct connection, and some don't: strict company or campus networks, some mobile carriers, and any network that blocks UDP. Such a player has no picture, and there is no backup path. Both sides are told. A phone hotspot or another network is the usual way out. [One large measurement](https://arxiv.org/abs/2604.12484) of a different peer-to-peer system saw direct connections succeed about 70% of the time between networks that both sit behind NAT. **Rehearse with every player on the network they will use.**
+- **Each open view costs the player upload.** One view at 1080p uses up to 6 Mbps, two use 12. Every OBS source, grid and browser tab counts.
+- **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
+- **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
+- **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
-Pick a region near the venue (for mainland China, a CN region with ICP filing for `isec.net.cn`). 4K for everyone needs about 20 Mbps × players, so keep it for a few hero cams.
+This has been tested with Chromium on one machine, where the delay from camera to screen was about 0.04 s. Real networks add their own. It has not been tested with Safari, Firefox, OBS, vMix, phones, or across separate networks.
 
-## Deploy (Ubuntu 22.04/24.04, Docker CE ≥ 27)
+## Server
 
-1. DNS: point `cam.isec.net.cn` at the server with an A record. Add an AAAA record **only** if you also enable IPv6 in compose: `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Without that, every IPv6 visitor would share one rate-limit bucket. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
-2. Firewall: `sudo deploy/ufw.sh`. This opens 22 (rate-limited), 80, 443/tcp+udp and 8189/tcp+udp.
-3. Run `deploy/init.sh`. It asks for the domain, the Let's Encrypt email and the server's public IP, then writes `.env` with random secrets (mode 600), including `ISEC_SECRET` for the ISEC site.
-4. TLS: Let's Encrypt is automatic. To use your own certificate instead, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
-5. `docker compose up -d --build`.
-6. Create each admin (Sean, the PD, staff):
-   ```sh
-   docker compose exec control node dist/cli.js create-admin sean
-   ```
-   Type the password (12+ characters; it is not echoed). Add the printed secret to an authenticator app.
-7. Open `https://cam.isec.net.cn` and sign in. Then send a match from the ISEC admin, or add players by hand.
+Without video, a small server is enough. These figures are estimates, not load tests.
 
-### Match day
-
-**ISEC admin** — Open the match, choose **Cameras**, check a station and send the lineup. The [connection guide](integration/isec/README.md) covers setup, seat assignments and substitutions. Manual players can also use **Add player** on the camera board.
-
-**Camera admin** — Use **Needs attention** to isolate offline players, stalled HLS, low resolution, frame rates below 20 fps, codec conversion and missing reports. Search by name, team or seat. **Live** counts fresh playlists, including feeds with quality warnings, so the counts overlap. A new feed gets 15 seconds to prepare HLS. A playlist without an update for 15 seconds is stale. If polling stops, the board warns that it is showing previous values. Use **Link & QR** to share, replace or remove a player's camera link.
-
-**Player** — Scan the QR code or open the personal link. Pick a camera and check the actual preview size. Keep 1080p for normal use, try 720p on a limited upload, or choose 4K if the camera and connection can handle it. Press **Go live**. The page supports English and Simplified Chinese.
-
-### PD outputs
-
-Create **PD access** for one seat, a station or all players. The form defaults to 12 hours. A station or full-lineup credential also covers future occupants. Revoke it when the crew finishes. Treat every copied URL or playlist as a credential.
-
-| Control | Use |
+| | Needed |
 |---|---|
-| **Copy HLS** | Paste the individual encrypted stream into an OBS Media Source or a vMix stream input. |
-| **Copy HLS URLs** with a count | Copy the visible, permitted players as tab-separated names and URLs. Search, station and status filters apply. |
-| **Copy live grid** | Open the link in a browser or OBS Browser Source. The grid follows the entire selected access scope, labels offline seats and updates as players change. Hidden browser tabs release their streams. |
-| **Copy playlist** | Open the extended M3U channel list in a compatible player such as VLC. Reopen it for roster changes. It includes offline seats in lineup order. |
+| CPU | 1 core or more. `CONTROL_CPUS` in `.env` (default 1) must not exceed the core count |
+| RAM | 2 GB. Sign-in is the heaviest work, at 128 MB each and up to five at a time |
+| Network | Any. Only pages and short messages pass through |
+| Other | Public IPv4 address, Ubuntu 22.04 or 24.04, Docker CE 27 or newer |
 
-The grid and playlist always follow the selected PD access, regardless of board filters. Create station access to share only that station. A scoped credential restricts the grid, playlist, HLS segments and keys on the server.
+## Deploy
 
-The grid reuses each existing HLS feed. The viewer downloads and decodes every playing feed, with no additional mosaic encoder on the server. At 6 Mbps per camera a 36-player grid can use roughly 216 Mbps per viewer before overhead. Use a smaller scope or 720p if the viewing machine or network struggles. Video has no audio. Allow several seconds for HLS buffering.
+1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
+2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and UDP 3478. If the hosting provider has a firewall too, open the same ports there. **Without UDP 3478, players outside the PD's own network usually can't connect.**
+3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
+4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
+5. **Start.** Run `docker compose up -d --build`.
+6. **Admins.** For each person, run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app.
+7. Open `https://cam.isec.net.cn` and sign in. Send a match from the ISEC admin, or add players by hand.
 
-### Phones (no app)
+### Upgrade
 
-- **iPhone/iPad: Safari, iOS 16.4+.** The page uses `getUserMedia` (front/back via `facingMode`, extra lenses in the camera list), WebRTC with H.264, `RTCRtpSender.replaceTrack` to switch cameras without dropping the feed, and the Screen Wake Lock API.
-  - iOS runs only one camera at a time, so a switch freezes the picture for about half a second.
-  - iOS Safari pauses the camera when the page goes to the background or the screen locks. Keep Safari in front and plug the phone in.
-  - Low Power Mode can cap the frame rate.
-  - Portrait sends a portrait picture, so the page asks players to turn the phone sideways.
-  - Other iOS browsers use the same WebKit engine and behave the same.
-- **Android: Chrome.** It behaves the same as iOS, and the camera may keep running in the background.
-- A phone tripod and a charger are the most important accessories.
+Do this between matches, because the services restart.
 
-## Security notes
+```sh
+git pull
+sudo deploy/ufw.sh
+docker compose up -d --build --remove-orphans
+```
 
-- Published ports are only **80, 443 and 8189**. Docker-published ports bypass UFW, which is why nothing else is published. The MediaMTX API and RTSP are internal only, and both require control's credentials.
-- Internal endpoints (the MediaMTX auth hook, HLS `forward_auth` and the key server) listen on a separate port (3001) that Caddy never routes. `/internal/*` returns 404 publicly.
-- All containers run read-only with `cap_drop: ALL` and `no-new-privileges`. Control and MediaMTX run as non-root. Memory, CPU and pid limits are set.
-- HLS keys live on a **tmpfs** and segments on another tmpfs, so neither is ever written to disk or included in backups.
-- Rate limits:
-  - IPv4 is limited per address and IPv6 per /64.
-  - Valid player sessions and stats are limited per player. Unknown links share an IP limit.
-  - A valid publish token is never blocked by IP.
-  - The account lock counts failed logins only, and the right password plus code always gets in.
-  - Password hashing is capped at 4 concurrent, with a 16-deep queue.
-- The poller kicks:
-  - revoked players;
-  - sessions that began before their token was rotated;
-  - streams over 40 Mbps;
-  - streams whose HLS output passes 256 MB (no keyframes).
-- ISEC API: HMAC-SHA256 over the method, path, timestamp, nonce and body hash. The timestamp must be within ±5 min, and each nonce is accepted once (stored in SQLite, so it survives restarts). The API is off unless `ISEC_SECRET` is set.
-- Player tokens travel in the URL **fragment**, which is never sent to the server, and are then sent as a WHIP `Bearer` header. The page removes the token from the address bar.
-- HTTP compression of HTML is off (BREACH). There are no access logs, and Caddy handler-error logs are off, because PD URLs contain viewer tokens.
-- Back up the `control_data` volume (the SQLite database). Losing it means re-sending lineups and re-issuing PD access.
-- Known limit: the packager's RTSP password appears in the ffmpeg command line inside the control container. Only the container's own user can see it there, and the stream it opens is internal only.
+Then reload any player, admin or live view page that is open.
+
+Coming from a version with HLS:
+
+- `--remove-orphans` stops the old MediaMTX container.
+- HLS links and playlists no longer work. Give the PD view links instead.
+- Close port 8189 (TCP and UDP) in UFW and at the hosting provider. `deploy/ufw.sh` does not remove old rules, so run `sudo ufw delete allow 8189/tcp` and `sudo ufw delete allow 8189/udp`.
+- `HOOK_SECRET`, `READ_PASS`, `PUBLIC_HOST` and `HLS_TMPFS` in `.env` are unused and can go. If `CONTROL_CPUS` is set, lower it to 1.
+- Players, seats, links, admins and PD access are kept.
+
+## Match day
+
+**ISEC admin.** Open the match, choose **Cameras**, check a station and send the lineup. The [connection guide](integration/isec/README.md) covers setup and substitutions.
+
+**Camera admin.** **Camera link** shows a player's link and QR code, and is where you replace the link or remove the player. **Needs attention** lists players who are offline, below 720p, below 20 fps, or live for 15 seconds without reporting a picture. **Views** is how many views the player is feeding.
+
+**Player.** Open the link, check the preview and press **Go live**. Use 720p if the upload is slow. The page is in English and Simplified Chinese.
+
+**PD.** On the board, open **PD access** and create one for a seat, a station or everyone. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. Then choose it under **View links for** and copy:
+
+| Button | Gives |
+|---|---|
+| **Copy view link**, on a player's row | One camera, full frame, with no caption |
+| **Copy view links**, with a count | A link for each player shown on the board, as names and links separated by tabs |
+| **Copy grid link** | Every camera in that access on one page, following the lineup |
+
+Anyone who has a view link can watch, so treat it like a password.
+
+**OBS.** Add a **Browser Source** for each player, paste the view link, and set 1920 × 1080. Leave **Shutdown source when not visible** off so that scene switches are instant. With no picture the source is transparent and shows no text.
+
+**vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
+
+A grid of 36 players takes up to 216 Mbps on the PD's connection and one view from every player. Use station access for a smaller grid. There is no audio.
+
+**If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
+
+### Phones
+
+- **iPhone and iPad:** iOS 16.4 or newer, in Safari. The camera pauses if Safari goes to the background or the screen locks. Low Power Mode can lower the frame rate. Switching cameras freezes the picture for about half a second.
+- **Android:** Chrome.
+- Turn the phone sideways, put it on a tripod and plug it in.
+
+## Security
+
+- Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream are refused.
+- Only ports 80, 443 and UDP 3478 are published. Docker's published ports bypass UFW, so nothing else is.
+- Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
+- Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
+- Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page. A PD's page that can't reach the server drops all pictures after a minute, because it can no longer check who is allowed.
+- Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check. A browser that has signed in before has its own attempt limit for 90 days, so strangers' failed attempts can't lock it out. A new browser shares the limit of its network: if it says there were too many attempts, wait a minute or use another network.
+- Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
+- The ISEC API uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
+- Containers are read-only and drop all capabilities, except that Caddy may bind ports 80 and 443. Control and STUN run without root.
+- STUN runs alone with no secrets. It answers a 20-byte request with 32 bytes (44 for IPv6), so it is of little use for amplifying an attack.
+- To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
+- There are no access logs.
+- Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
 
 ## Development
 
 ```sh
-(cd control && npm ci && npm run build && npm test)        # unit + integration (set MEDIAMTX_BIN to a mediamtx binary for the packager test)
-e2e/run.sh                              # full stack on https://localhost + Chromium fake camera
+(cd control && npm ci && npm run build && npm test)   # unit and integration tests
+e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
 ```
-Behind a TLS-intercepting proxy, build with `EXTRA_CA=/path/ca.pem e2e/run.sh`. The CA is used only during the build.
+
+Behind a proxy that intercepts TLS, run `EXTRA_CA=/path/ca.pem e2e/run.sh`. The CA is used only during the build.

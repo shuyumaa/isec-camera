@@ -1,12 +1,17 @@
 /** Fixed-window limiter with a hard cap on tracked keys (memory-DoS safe). */
 export function createLimiter(max: number, windowMs: number, maxKeys = 50_000) {
   const m = new Map<string, { n: number; reset: number }>();
+  let purged = -Infinity;
   return {
     /** Returns true if allowed. */
     hit(key: string, now = Date.now()): boolean {
       let e = m.get(key);
       if (!e || e.reset <= now) {
-        if (!e && m.size >= maxKeys) { for (const [k, v] of m) if (v.reset <= now) m.delete(k); if (m.size >= maxKeys) return false; }
+        if (!e && m.size >= maxKeys) {
+          // Going through a full map is slow, so a flood of new keys must not cause it each time.
+          if (now - purged >= 1000) { purged = now; for (const [k, v] of m) if (v.reset <= now) m.delete(k); }
+          if (m.size >= maxKeys) return false;
+        }
         e = { n: 0, reset: now + windowMs }; m.set(key, e);
       }
       return ++e.n <= max;
@@ -15,6 +20,12 @@ export function createLimiter(max: number, windowMs: number, maxKeys = 50_000) {
     blocked(key: string, now = Date.now()): boolean { const e = m.get(key); return !!e && e.reset > now && e.n >= max; },
     reset(key: string) { m.delete(key); },
   };
+}
+
+/** Known callers by id, everyone else by IP. Kept apart, so a flood of strangers cannot use up the known callers' room. */
+export function createSplitLimiter(max: number, windowMs: number, maxKeys?: number) {
+  const known = createLimiter(max, windowMs, maxKeys), strangers = createLimiter(max, windowMs, maxKeys);
+  return { hit: (id: string | undefined, ip: string) => id === undefined ? strangers.hit(ipKey(ip)) : known.hit(id) };
 }
 
 /** Rate-limit key for a client IP: IPv4 (and v4-mapped) per address, IPv6 per /64 (one customer's allocation). */

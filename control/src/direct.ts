@@ -1,0 +1,163 @@
+import { randomBytes } from 'node:crypto';
+
+export const MAX_VIEWS = 4, MAX_VIEWS_PER_TOKEN = 3, HOLD_MS = 10_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
+// The page keeps its views for 60 s without us, so we must remember them for longer than that.
+export const VIEW_MEMORY_MS = 75_000;
+
+export class DirectError extends Error {
+  constructor(public code: 403 | 404 | 503 | 504) { super('direct view ' + code); }
+}
+
+type Answer = { id: string; sdp: string };
+type State = { offers: Answer[]; keep: string[] };
+/** `settle` is set while the viewer is still waiting for the answer. */
+interface View { hash: string; sdp: string; timer: NodeJS.Timeout; settle: ((r: Answer | DirectError) => void) | undefined }
+/** Why a held poll ends without a state. `closed`: we are shutting down, which says nothing about the views. */
+type Why = 'replaced' | 'closed';
+/** A live player page. `held` ends its long poll; `seen` is when the last one ended. */
+interface Station { player: string; tab: string; since: number; seen: number; views: Map<string, View>; held: ((why?: Why) => void) | undefined }
+
+/** Brokers offers and answers between viewers and live player pages. All state is in memory. */
+export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = STATION_TTL_MS, memoryMs = VIEW_MEMORY_MS } = {}) {
+  const stations = new Map<string, Station>();
+  let closed = false;
+
+  const snapshot = (st: Station, have: Set<string>): State => ({
+    offers: [...st.views].filter(([id, v]) => v.settle && !have.has(id)).map(([id, v]) => ({ id, sdp: v.sdp })),
+    keep: [...st.views.keys()],
+  });
+  function remove(st: Station, id: string, code: DirectError['code'] = 404) {
+    const v = st.views.get(id);
+    if (!v) return;
+    st.views.delete(id);
+    clearTimeout(v.timer);
+    v.settle?.(new DirectError(code));
+  }
+  function drop(stream: string, why?: Why) {
+    const st = stations.get(stream);
+    if (!st) return;
+    stations.delete(stream);
+    for (const id of [...st.views.keys()]) remove(st, id, why === 'closed' ? 503 : 404);
+    st.held?.(why);
+  }
+  const offline = (st: Station, now: number) => !st.held && now - st.seen >= ttlMs;
+  /** The station, online or still remembered. */
+  function current(stream: string, now = Date.now()) {
+    const st = stations.get(stream);
+    if (st && !st.held && now - st.seen >= memoryMs) { drop(stream); return; }
+    return st;
+  }
+  function online(stream: string, now = Date.now()) {
+    const st = current(stream, now);
+    return st && !offline(st, now) ? st : undefined;
+  }
+  /** The player page was heard from; `since` restarts if it had been offline. */
+  function see(st: Station) {
+    const now = Date.now();
+    if (offline(st, now)) st.since = now;
+    st.seen = now;
+  }
+
+  return {
+    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; signal?: AbortSignal }): Promise<State | Why> {
+      if (closed) return Promise.resolve('closed');
+      let st = current(p.stream);
+      if (st && st.player !== p.player) { drop(p.stream); st = undefined; }
+      if (st && st.tab !== p.tab) {
+        if (!p.start) return Promise.resolve('replaced');
+        drop(p.stream, 'replaced'); st = undefined;
+      }
+      if (!st) {
+        const now = Date.now();
+        st = { player: p.player, tab: p.tab, since: now, seen: now, views: new Map(), held: undefined };
+        stations.set(p.stream, st);
+      }
+      const station = st, have = new Set(p.have);
+      station.held?.();
+      see(station);
+      // The page no longer has an answered view: it ended. One still waiting for its answer may not have arrived yet.
+      for (const [id, v] of station.views) if (!v.settle && !have.has(id)) remove(station, id);
+      const state = snapshot(station, have);
+      if (p.signal?.aborted || state.offers.length || p.have.some(id => !station.views.has(id))) return Promise.resolve(state);
+      return new Promise(resolve => {
+        const done = (why?: Why) => {
+          clearTimeout(timer);
+          p.signal?.removeEventListener('abort', abort);
+          station.held = undefined;
+          station.seen = Date.now();
+          resolve(why ?? snapshot(station, have));
+        };
+        const abort = () => done();
+        const timer = setTimeout(abort, holdMs);
+        p.signal?.addEventListener('abort', abort, { once: true });
+        station.held = done;
+      });
+    },
+    /** Aborting `signal` (the viewer hung up) withdraws an unanswered offer. */
+    async offer(stream: string, viewerHash: string, sdp: string, signal?: AbortSignal): Promise<Answer> {
+      if (closed) throw new DirectError(503);
+      const st = online(stream);
+      if (!st || signal?.aborted) throw new DirectError(404);
+      let mine = 0;
+      for (const v of st.views.values()) if (v.hash === viewerHash) mine++;
+      if (st.views.size >= MAX_VIEWS || mine >= MAX_VIEWS_PER_TOKEN) throw new DirectError(503);
+      const id = randomBytes(16).toString('base64url');
+      return new Promise((resolve, reject) => {
+        const withdraw = (code: DirectError['code']) => { remove(st, id, code); st.held?.(); };
+        const abort = () => withdraw(404);
+        const settle = (r: Answer | DirectError) => {
+          signal?.removeEventListener('abort', abort);
+          if (r instanceof DirectError) reject(r); else resolve(r);
+        };
+        const timer = setTimeout(() => withdraw(504), answerMs);
+        signal?.addEventListener('abort', abort, { once: true });
+        st.views.set(id, { hash: viewerHash, sdp, timer, settle });
+        st.held?.();
+      });
+    },
+    /** A null sdp refuses the view. */
+    answer(stream: string, player: string, id: string, sdp: string | null): boolean {
+      const st = stations.get(stream), v = st?.views.get(id);
+      if (!st || st.player !== player || !v?.settle) return false;
+      if (sdp === null) { remove(st, id, 503); st.held?.(); return true; }
+      clearTimeout(v.timer);
+      v.settle({ id, sdp });
+      v.settle = undefined;
+      v.sdp = '';
+      return true;
+    },
+    end(id: string, viewerHash: string, stream?: string): boolean {
+      for (const [s, st] of stations) {
+        const v = st.views.get(id);
+        if (!v || (stream !== undefined && s !== stream)) continue;
+        if (v.hash !== viewerHash) return false;
+        remove(st, id);
+        st.held?.();
+        return true;
+      }
+      return false;
+    },
+    leave(stream: string, tab: string) { if (stations.get(stream)?.tab === tab) drop(stream); },
+    online(stream: string, now = Date.now()) {
+      const st = online(stream, now);
+      return st && { since: st.since, player: st.player, views: st.views.size };
+    },
+    touch(stream: string, player: string) {
+      const st = current(stream);
+      if (st?.player === player) see(st);
+    },
+    /** Enforcement: forget long-silent stations, then drop whatever is no longer permitted. */
+    sweep(ok: { station(stream: string, player: string, since: number): boolean; view(viewerHash: string, stream: string): boolean }, now = Date.now()) {
+      for (const stream of [...stations.keys()]) {
+        const st = current(stream, now);
+        if (!st) continue;
+        if (!ok.station(stream, st.player, st.since)) { drop(stream); continue; }
+        const lost = [...st.views].filter(([, v]) => !ok.view(v.hash, stream));
+        for (const [id] of lost) remove(st, id, 403);
+        if (lost.length) st.held?.();
+      }
+    },
+    drop: (stream: string) => drop(stream),
+    close() { closed = true; for (const stream of [...stations.keys()]) drop(stream, 'closed'); },
+  };
+}

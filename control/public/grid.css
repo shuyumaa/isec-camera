@@ -1,10 +1,14 @@
-@font-face { font-family: Noto; src: url(/static/noto-500.woff2) format("woff2"); font-display: swap; }
+/* Live view: Astryx dark tokens on black. In a single view the page is transparent, for OBS. */
+@font-face { font-family: Figtree; font-weight: 500; src: url(/static/figtree-500.woff2) format("woff2"); font-display: swap; }
 * { margin: 0; }
-body { background: #070d10; color: #f1f4f7; font: 500 1rem Noto, system-ui, sans-serif; }
-main { display: grid; width: 100%; height: 100dvh; gap: 2px; place-content: center; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)); }
-figure { background: #101a20; position: relative; min-width: 0; min-height: 0; container-type: inline-size; }
-video { display: block; width: 100%; height: 100%; object-fit: contain; }
-figcaption { box-sizing: border-box; position: absolute; bottom: 0; left: 0; max-width: 94%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .25em .6em; background: rgb(7 13 16 / .82); font-size: clamp(.75rem, 4cqi, 1.25rem); }
-figure p, #notice { position: absolute; inset: 50% 0 auto; transform: translateY(-50%); color: #afbfcc; text-align: center; }
+body { background: #000; color: #fff; font: 500 1rem/1.4 Figtree, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { display: grid; width: 100%; height: 100vh; height: 100dvh; gap: 2px; place-content: center; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)); }
+figure { position: relative; min-width: 0; min-height: 0; container-type: inline-size; background: #1b1b1b; }
+video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+figcaption { box-sizing: border-box; position: absolute; bottom: .5em; left: .5em; max-width: calc(100% - 1em); padding: .125em .6em; border-radius: .375rem; background: rgb(0 0 0 / .8); font-size: clamp(.75rem, 4cqi, 1.125rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+figure p, #notice { position: absolute; inset: 50% 0 auto; transform: translateY(-50%); width: fit-content; max-width: 40ch; margin-inline: auto; padding: .5em 1em; color: #c6c6c6; text-align: center; text-wrap: balance; }
 figure p { font-size: clamp(.75rem, 4cqi, 1rem); }
-figure[data-status=stalled] p { color: #f5c451; }
+#notice, .single figure p { border-radius: .75rem; background: #1b1b1b; }
+figure p:empty, #notice:empty, .silent :is(figure p, #notice) { display: none; }
+.single, .single figure { background: transparent; }
+.single main { gap: 0; }

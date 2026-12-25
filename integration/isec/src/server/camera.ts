@@ -16,8 +16,9 @@ export function camerasConfigured() {
   } catch { return false; }
 }
 
-export interface CameraSeat { seat: string; ref: string; name: string; team: string; link: string | null; qr: string | null; hls: string }
-export interface CameraStation { station: number; seats: CameraSeat[] }
+export interface CameraSeat { seat: string; ref: string; name: string; team: string; link: string | null; qr: string | null; stream: string }
+/** A PD's view link for a seat: viewBase with `<viewer-token>` replaced by the PD access token, then seat.stream. */
+export interface CameraStation { station: number; viewBase: string; seats: CameraSeat[] }
 
 async function signed(method: "GET" | "PUT", path: string, body = ""): Promise<CameraStation> {
   const secret = process.env.CAMERA_SECRET;

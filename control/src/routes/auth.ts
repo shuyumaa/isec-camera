@@ -1,11 +1,11 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ipKey } from '../ratelimit.js';
 import type { Ctx } from '../app.js';
-import { verifyPassword, verifyTotp, newSessionId, hashSessionId } from '../auth.js';
+import { verifyPassword, verifyTotp, newSessionId, hashSessionId, newDevice, deviceId, DEVICE_MS } from '../auth.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { loginPage } from '../views/pages.js';
 
-export const COOKIE = '__Host-isec';
+export const COOKIE = '__Host-isec', DEVICE = '__Host-isec-device';
 const SESSION_MS = 12 * 3600_000;
 
 function readCookie(req: FastifyRequest, name: string): string | undefined {
@@ -45,11 +45,12 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const username = typeof b.username === 'string' ? b.username.slice(0, 64) : '';
     const tooMany = () => reply.code(429).header('Retry-After', '60').type('text/html').send(loginPage({ error: 'Too many attempts. Wait a minute and try again.' }).v);
-    const ipk = ipKey(req.ip), userKey = 'u:' + username;
-    if (!ctx.limit.login.hit(ipk)) return tooMany();
-    const admin = ctx.db.adminByUsername(username);
+    const ipk = ipKey(req.ip), userKey = 'u:' + username, admin = ctx.db.adminByUsername(username);
+    // A browser that has signed in before has its own limit and hashing slot, out of strangers' reach.
+    const device = admin && deviceId(ctx.cfg.dataKey, readCookie(req, DEVICE), admin.id, Date.now());
+    if (!(device ? ctx.limit.loginDevice.hit(device) : ctx.limit.login.hit(ipk))) return tooMany();
     let pwOk: boolean;
-    try { pwOk = await ctx.login.run(() => verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash)); }
+    try { pwOk = await (device ? ctx.loginKnown : ctx.login).run(() => verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash)); }
     catch { return reply.code(503).header('Retry-After', '5').type('text/html').send(loginPage({ error: 'The server is busy. Try again in a few seconds.' }).v); }
     const totpOk = !!admin && pwOk && verifyTotp(admin.totpSecret, b.totp, Date.now(), ctx.totpUsed, admin.id);
     // The per-account lock counts failures only and never blocks the right password + code: an attacker who
@@ -61,8 +62,9 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     ctx.limit.loginUser.reset(userKey);
     const { id, hash } = newSessionId();
     ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS);
-    ctx.limit.login.reset(ipk);
-    reply.header('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${SESSION_MS / 1000}`);
+    if (device) ctx.limit.loginDevice.reset(device); else ctx.limit.login.reset(ipk);
+    const attributes = (ms: number) => `Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${ms / 1000}`;
+    reply.header('Set-Cookie', [`${COOKIE}=${id}; ${attributes(SESSION_MS)}`, `${DEVICE}=${newDevice(ctx.cfg.dataKey, admin.id, Date.now())}; ${attributes(DEVICE_MS)}`]);
     return reply.code(303).header('Location', '/').send();
   });
 

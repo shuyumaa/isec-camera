@@ -1,8 +1,9 @@
-// End-to-end: real Compose stack (Caddy tls internal + MediaMTX + control), Chromium with a fake 4K camera.
+// End-to-end: real Compose stack (Caddy tls internal + control + STUN), Chromium with a fake 4K camera.
 // Run: node e2e/stack.e2e.cjs   (stack must be up: see e2e/run.sh)
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 const assert = require('node:assert/strict');
 
 const BASE = 'https://localhost';
@@ -20,7 +21,25 @@ async function until(fn, ms = 30000, what = 'condition') {
   for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + what); await sleep(500); }
 }
 let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
-
+/** One Binding request to the published port; resolves with the address STUN saw, or null. */
+const stunMapped = () => new Promise(resolve => {
+  const socket = dgram.createSocket('udp4'), id = crypto.randomBytes(12);
+  const request = Buffer.concat([Buffer.from([0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42]), id]);
+  const done = v => { clearTimeout(timer); socket.close(); resolve(v); };
+  const timer = setTimeout(done, 1000, null);
+  socket.on('message', m => done(m.readUInt16BE(0) === 0x0101 && m.subarray(8, 20).equals(id) && m.readUInt16BE(20) === 0x0020
+    ? `${[...m.subarray(28, 32)].map((byte, i) => byte ^ request[4 + i]).join('.')}:${m.readUInt16BE(26) ^ 0x2112}` : null));
+  socket.send(request, 3478, '127.0.0.1');
+});
+/** Ten more frames presented within 3 s: the picture is moving, not just on screen. */
+const advancing = page => page.evaluate(() => new Promise(resolve => {
+  const video = document.querySelector('video');
+  if (!video) return resolve(false);
+  let n = 0;
+  const frame = () => ++n >= 10 ? resolve(true) : video.requestVideoFrameCallback(frame);
+  video.requestVideoFrameCallback(frame);
+  setTimeout(resolve, 3000, false);
+}));
 (async () => {
   const user = 'e2e' + crypto.randomBytes(3).toString('hex');
   const out = execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '--disable-warning=ExperimentalWarning', 'dist/cli.js', 'create-admin', user], { input: 'e2e-password-123\n' }).toString();
@@ -41,80 +60,174 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
 
   const a = await api('/api/players', { name: 'E2E Player' });
   const b = await api('/api/players', { name: 'Other Player' });
-  const vAll = await api('/api/viewers', { name: 'PD' });
-  const vB = await api('/api/viewers', { name: 'PD-b', stream: b.player.stream });
-  ok('players + viewer tokens created');
+  const access = (name, stream) => api('/api/viewers', { name, ...(stream ? { stream } : {}) });
+  const vAll = await access('PD'), vB = await access('PD-b', b.player.stream);
+  ok('players + PD access created');
 
-  const cam = await ctx.newPage();
-  cam.on('console', m => { if (m.type() === 'error') console.log('  [player console]', m.text()); });
-  await cam.goto(a.link);
-  await until(async () => (await cam.locator('#go').isEnabled()), 15000, 'camera ready');
+  // Every page keeps hold of its connections, so a check can count and inspect them.
+  await ctx.addInitScript(() => {
+    const Real = window.RTCPeerConnection, all = [];
+    window.RTCPeerConnection = class extends Real {
+      constructor(config) { super(config); all.push(this); }
+      close() { if (!window.tampered) super.close(); }
+    };
+    window.connections = () => all.filter(pc => pc.connectionState === 'connected');
+  });
+  const open = async url => {
+    const p = await ctx.newPage();
+    p.on('pageerror', e => console.log('  [page error]', e.message));
+    await p.goto(url);
+    return p;
+  };
+  const goLive = async link => {
+    const p = await open(link);
+    await until(() => p.locator('#go').isEnabled(), 15000, 'camera ready');
+    await p.click('#go');
+    await until(async () => (await p.locator('#state').getAttribute('data-state')) === 'live', 20000, 'player live');
+    return p;
+  };
+  const view = (token, stream) => open(`${BASE}/grid/#${token}${stream ? '/' + stream : ''}`);
+  const connected = p => p.evaluate(() => window.connections().length);
+  const says = (p, selector, text, what) => until(async () => (await p.locator(selector).textContent()).includes(text), 20000, what);
+  const live = async id => (await (await page.request.get(BASE + '/api/status')).json()).players.find(p => p.id === id)?.live;
+
+  const cam = await goLive(a.link);
   assert.equal(new URL(cam.url()).hash, '', 'token stripped from address bar');
-  await cam.click('#go');
-  await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'live', 20000, 'player live');
-  ok('player page publishes via WHIP');
+  await says(cam, '#msg', 'hasn’t opened your camera yet', 'player told that nobody is watching');
+  assert.equal(await connected(cam), 0);
+  await until(async () => (await live(a.player.id))?.views === 0, 10000, 'admin sees the camera');
+  ok('player goes live and sends nothing until somebody watches');
 
-  const status = await until(async () => { const s = await (await page.request.get(BASE + '/api/status')).json(); const p = s.players.find(x => x.stream === a.player.stream); return p?.live?.packaging && p.live.width ? p : null; }, 30000, 'admin sees live + packaging');
-  console.log(`  live: ${status.live.codec} ${status.live.width}x${status.live.height}@${status.live.fps} ${status.live.bitrateKbps}kbps`);
-  assert.equal(status.live.codec, 'H264');
-  assert.equal(Math.min(status.live.width, status.live.height), 1080, 'default quality is 1080p even on a 4K-capable camera');
-  ok('admin status shows live H.264 stream being packaged');
+  const mapped = await until(stunMapped, 10000, 'STUN reply');
+  assert.match(mapped, /^\d+\.\d+\.\d+\.\d+:[1-9]\d*$/);
+  ok('STUN answers a Binding request on UDP 3478');
+
+  const vGrid = await access('PD-grid', a.player.stream);   // not everyone: it would also open the cameras added below
+  const grid = await view(vGrid.token);
+  await until(() => advancing(grid), 30000, 'grid plays');
+  assert.equal(new URL(grid.url()).hash, '');
+  assert.equal(await connected(cam), 1);
+  const wire = await cam.evaluate(async () => {
+    const all = []; (await window.connections()[0].getStats()).forEach(r => all.push(r));
+    const pair = all.find(r => r.type === 'candidate-pair' && r.nominated), transport = all.find(r => r.type === 'transport');
+    const remote = all.find(r => r.id === pair.remoteCandidateId);
+    return { dtls: transport.dtlsState, tls: transport.tlsVersion, srtp: transport.srtpCipher, type: remote.candidateType, codec: all.find(r => r.type === 'codec')?.mimeType };
+  });
+  console.log('  wire:', JSON.stringify(wire));
+  assert.equal(wire.dtls, 'connected');
+  assert.ok(wire.srtp, 'media is encrypted with SRTP');
+  assert.notEqual(wire.type, 'relay');
+  const seen = await until(async () => { const l = await live(a.player.id); return l?.views === 1 && l.kbps > 0 && l.width ? l : null; }, 30000, 'admin sees the view');
+  assert.equal(Math.min(seen.width, seen.height), 1080, 'default quality is 1080p even on a 4K-capable camera');
+  await until(async () => /Live/.test(await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()), 10000, 'board says Live');
+  ok('grid plays straight from the player over DTLS-SRTP, and the board shows it');
+
+  const single = await view(vAll.token, a.player.stream);
+  await until(() => advancing(single), 30000, 'single view plays');
+  assert.equal(await single.locator('figcaption').count(), 0);
+  assert.equal(await connected(cam), 2);
+  const other = await view(vB.token, a.player.stream);
+  await says(other, '#notice', 'doesn’t cover this camera', 'out of scope');
+  const offer = (token, stream, data) => ctx.request.post(`${BASE}/api/direct/${stream}`, { headers: { origin: BASE, authorization: 'Bearer ' + token, 'content-type': 'application/sdp' }, data });
+  const plain = await single.evaluate(async () => { const pc = new RTCPeerConnection(); pc.addTransceiver('video', { direction: 'recvonly' }); return (await pc.createOffer()).sdp; });
+  assert.equal((await offer(vB.token, a.player.stream, plain)).status(), 403);
+  assert.equal((await offer('x'.repeat(43), a.player.stream, plain)).status(), 403);
+  assert.equal((await offer(vAll.token, a.player.stream, plain + 'a=rid:h recv\r\na=rid:l recv\r\na=simulcast:recv h;l\r\n')).status(), 400);
+  await other.close();
+  ok('single view plays without a caption; other access, forged tokens and simulcast are refused');
+
+  execFileSync('docker', [...P, 'restart', '-t', '5', 'control'], { stdio: 'ignore' });
+  await until(async () => (await live(a.player.id))?.views >= 1, 60000, 'views known again after a restart');
+  await until(async () => (await advancing(grid)) && (await advancing(single)), 30000, 'views play after a restart');
+  ok('live views come back by themselves after a server restart');
+
+  // The networks can't connect: with no relay to fall back on, both sides must say so.
+  const c = await api('/api/players', { name: 'Blocked Player' });
+  const blockedCam = await goLive(c.link);
+  const blocked = await ctx.newPage();
+  // Both sides get addresses that lead nowhere, as behind two strict NATs.
+  const nowhere = sdp => sdp.replace(/^a=candidate:.*\r\n/gm, '').replace('a=mid:0', 'a=candidate:1 1 udp 2113937151 192.0.2.1 9 typ host\r\na=mid:0');
+  await blocked.route('**/api/direct/*', async route => {
+    const r = await route.fetch({ postData: nowhere(route.request().postData()) });
+    await route.fulfill({ response: r, body: nowhere(await r.text()) });
+  });
+  await blocked.goto(`${BASE}/grid/#${vAll.token}/${c.player.stream}`);
+  await says(blocked, 'figure p', 'Can’t connect to this player’s network', 'viewer told why');
+  await says(blockedCam, '#msg', 'can’t connect to your network', 'player told what to do');
+  await blocked.close();
+  const fine = await view(vAll.token, c.player.stream);
+  await until(() => advancing(fine), 30000, 'plays once a connection is possible');
+  await until(async () => (await blockedCam.locator('#msg').textContent()) === '', 10000, 'advice gone');
+  await fine.close(); await blockedCam.close();
+  await api(`/api/players/${c.player.id}/revoke`, {});
+  ok('when two networks can’t connect, the viewer and the player are both told');
+
+  // Cut the page off from the lineup first, so that only the sending side can end this view.
+  const vA = await access('PD-a', a.player.stream);
+  const cut = await view(vA.token);
+  await until(() => advancing(cut), 30000, 'scoped view plays');
+  await cut.route('**/api/grid', route => route.abort());
+  const before = await connected(cam), revokedAt = Date.now();
+  await api(`/api/viewers/${vA.viewer.id}/revoke`, {});
+  await until(async () => (await connected(cam)) === before - 1, 10000, 'revoked view ends on the sending side');
+  console.log(`  revoked view ended in ${Date.now() - revokedAt} ms`);
+  await cut.close();
+  ok('revoking PD access makes the player’s browser stop sending to it');
+
+  // A player with a modified page keeps sending and ignores the server. The viewer must hang up.
+  const d = await api('/api/players', { name: 'Tampered Player' });
+  const rogue = await goLive(d.link);
+  const victim = await view(vAll.token, d.player.stream);
+  await until(() => advancing(victim), 30000, 'tampered camera plays');
+  await rogue.evaluate(() => { window.tampered = true; const real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/player/') ? new Promise(() => {}) : real(u, o); });
+  const rotatedAt = Date.now();
+  await api(`/api/players/${d.player.id}/rotate`, {});
+  await until(async () => (await victim.locator('video').count()) === 0 && (await connected(victim)) === 0, 10000, 'replaced camera leaves the view');
+  console.log(`  replaced camera gone in ${Date.now() - rotatedAt} ms`);
+  await sleep(6000);
+  assert.equal(await victim.locator('video').count(), 0, 'and stays gone');
+
+  // The same page again, while the PD's page can't reach the server to learn that the link was replaced.
+  const cutOff = await ctx.newPage();
+  await cutOff.addInitScript(() => { const real = performance.now.bind(performance); performance.now = () => real() + (window.skipped ?? 0); });
+  const again = await goLive((await (await page.request.get(`${BASE}/api/players/${d.player.id}/link`)).json()).link);
+  await cutOff.goto(`${BASE}/grid/#${vAll.token}/${d.player.stream}`);
+  await until(() => advancing(cutOff), 30000, 'plays before the cut');
+  await cutOff.route('**/api/grid', route => route.abort());
+  await sleep(5000);
+  assert.ok(await advancing(cutOff), 'a short outage does not stop the picture');
+  await cutOff.evaluate(() => { window.skipped = 60_000; });
+  await until(async () => (await cutOff.locator('video').count()) === 0 && (await connected(cutOff)) === 0, 10000, 'picture ends after a minute without the server');
+  await sleep(5000);
+  assert.equal(await cutOff.locator('video').count(), 0);
+  assert.match(await cutOff.locator('#notice').textContent(), /reach the server/);
+  await cutOff.close(); await again.close();
+  await rogue.close(); await victim.close();
+  await api(`/api/players/${d.player.id}/revoke`, {});
+  ok('replacing a camera link takes a tampered page off the PD’s screen, and no picture outlives a minute without the server');
+
+  const takeover = await goLive(a.link);
+  await says(cam, '#msg', 'Your link went live on another device', 'replaced text');
+  assert.equal(await cam.locator('#state').getAttribute('data-state'), 'idle');
+  await takeover.close();
+  await cam.click('#go');
+  await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'live', 20000, 'first page live again');
+  ok('the same player link on a second page stops the first one, which says why');
+
+  await api(`/api/players/${a.player.id}/revoke`, {});
+  await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'error', 15000, 'player told link revoked');
+  assert.equal(await connected(cam), 0);
+  await until(async () => (await grid.locator('video').count()) === 0, 10000, 'grid drops the camera');
+  ok('removing the player ends the camera and every view of it');
 
   const req = ctx.request;
-  const base = `${vAll.base}${a.player.stream}/`;
-  const pl = await until(async () => { const r = await req.get(base + 'index.m3u8'); const t = r.ok() && await r.text(); return t && (t.match(/seg_\d+\.ts/g) || []).length >= 2 ? t : null; }, 40000, 'HLS playlist');
-  const keyUri = /URI="(key\/[a-f0-9]{32})"/.exec(pl)[1];
-  const iv = Buffer.from(/IV=0x([0-9a-fA-F]{32})/.exec(pl)[1], 'hex');
-  const seg = /(seg_\d+\.ts)/.exec(pl)[1];
-  const key = await (await req.get(base + keyUri)).body();
-  const enc = await (await req.get(base + seg)).body();
-  assert.equal(key.length, 16);
-  const d = crypto.createDecipheriv('aes-128-cbc', key, iv); const plain = Buffer.concat([d.update(enc), d.final()]);
-  assert.equal(plain[0], 0x47); assert.notEqual(enc[0] === 0x47 && enc[188] === 0x47, true);
-  // Probe inside the control container (it ships ffprobe), so the host needs no ffmpeg or temp file.
-  const probe = execFileSync('docker', [...P, 'exec', '-T', 'control', 'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: plain }).toString().trim();
-  console.log('  decrypted segment:', probe);
-  assert.match(probe, /^h264,/);
-  ok('PD URL: encrypted playlist + key + segment decrypt to valid H.264 TS');
-
-  const playlist = await req.get(`${BASE}/lineup/${vB.token}/index.m3u`);
-  assert.equal(playlist.status(), 200);
-  const channels = await playlist.text();
-  assert.ok(channels.includes(b.player.stream) && !channels.includes(a.player.stream));
-  const second = await ctx.newPage();
-  await second.goto(b.link);
-  await second.selectOption('#quality', 'sd');
-  await second.click('#go');
-  const gridAccess = await api('/api/viewers', { name: 'Grid access' });
-  const grid = await ctx.newPage();
-  await grid.goto(`${BASE}/grid/#${gridAccess.token}`);
-  await until(() => grid.evaluate(() => [...document.querySelectorAll('video')].filter(video => video.currentTime > 0).length === 2), 35000, 'grid playing');
-  assert.equal(new URL(grid.url()).hash, '');
-  await api(`/api/viewers/${gridAccess.viewer.id}/revoke`, {});
-  await until(async () => (await grid.locator('video').count()) === 0, 10000, 'grid stops on revoke');
-  assert.equal((await req.get(`${BASE}/lineup/${gridAccess.token}/index.m3u`)).status(), 403);
-  await grid.close();
-  await second.close();
-  ok('PD lineup playlist respects scope, live grid plays encrypted HLS and closes on revocation');
-
-  const st = async (u) => (await req.get(u)).status();
-  assert.equal(await st(`${BASE}/hls/${'A'.repeat(43)}/${a.player.stream}/index.m3u8`), 403);
-  assert.equal(await st(`${vB.base}${a.player.stream}/index.m3u8`), 403);
-  assert.equal(await st(`${vB.base}${a.player.stream}/${keyUri}`), 403);
-  assert.equal(await st(`${BASE}/hls/${a.player.stream}/index.m3u8`), 404);
-  assert.equal(await st(`${vAll.base}${a.player.stream}/../../etc/passwd`), 404);
-  assert.equal(await st(`${BASE}/internal/hls-auth/x/y`), 404);
-  ok('HLS auth: wrong/other-stream/missing viewer tokens and traversal rejected');
-
-  const bad = await req.post(`${BASE}/live/${a.player.stream}/whip`, { headers: { 'content-type': 'application/sdp', authorization: 'Bearer ' + 'x'.repeat(43) }, data: 'v=0\r\n' });
-  assert.ok([400, 401].includes(bad.status()), 'whip with bad token: ' + bad.status());
-  ok('WHIP rejects a forged token');
-
-  if (process.env.E2E_DEBUG) console.log(execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '-e', `fetch('http://mediamtx:9997/v3/paths/get/live/${a.player.stream}',{headers:{authorization:'Basic '+Buffer.from('control:'+process.env.HOOK_SECRET).toString('base64')}}).then(r=>r.text()).then(console.log)`]).toString());
-  await api(`/api/players/${a.player.id}/revoke`, {});
-  await until(async () => (await cam.locator('#state').getAttribute('data-state')) === 'error', 30000, 'player told link revoked');
-  assert.equal(await st(base + 'index.m3u8'), 403);
-  ok('revoking the player kicks the live session and blocks its HLS');
+  for (const path of [`/hls/${vAll.token}/${b.player.stream}/index.m3u8`, `/lineup/${vAll.token}/index.m3u`, `/live/${b.player.stream}/whep`, '/internal/mtx-auth', '/static/hls.js'])
+    assert.equal((await req.get(BASE + path)).status(), 404, path);
+  for (const path of [`/live/${b.player.stream}/whip`, '/api/delivery'])
+    assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
+  const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
+  assert.deepEqual([...new Set(published)].sort(), ['3478/udp', '443/tcp', '443/udp', '80/tcp']);
+  ok('the server has no video route and publishes only 80, 443 and STUN');
 
   // ISEC provisioning: a signed lineup creates seat players with links + QR codes
   const isecSecret = process.env.ISEC_SECRET || 'e2e_isec_secret_ddddddddddddddddddddddddddddddddddd';
@@ -128,7 +241,7 @@ let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
   const prov = await signedPut('/api/isec/v1/stations/1', lineup);
   assert.equal(prov.status(), 200, await prov.text());
   const seats = (await prov.json()).seats;
-  assert.equal(seats.length, 10); assert.equal(seats[0].seat, 'M1-A1'); assert.match(seats[0].qr, /^<svg/);
+  assert.equal(seats.length, 10); assert.match(seats[0].stream, /^[a-z0-9]{12}$/); assert.equal(seats[0].seat, 'M1-A1'); assert.match(seats[0].qr, /^<svg/);
   assert.equal((await req.put(BASE + '/api/isec/v1/stations/1', { data: lineup, headers: { 'content-type': 'application/json' } })).status(), 401);
   ok('ISEC signed lineup provisions 10 seats with links + QR; unsigned is refused');
 

@@ -36,11 +36,11 @@ export function openDb(path: string) {
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   const q = (sql: string) => db.prepare(sql);
 
-  // Reuse statements on the playlist, segment and key request paths.
+  // Used on every signalling request and in every sweep.
   // Scope is NULL (all), a 12-character stream, or a station code such as M2.
   const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
-  const lineup = q(`SELECT stream,name,seat FROM players WHERE revoked_at IS NULL
+  const lineup = q(`SELECT id,stream,name,seat,rotated_at FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
   return {
     raw: db,
@@ -88,7 +88,7 @@ export function openDb(path: string) {
       return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
     },
     lineup(allowed: string | null) {
-      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ stream: String(r.stream), name: playerName(r) }));
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), rotatedAt: Number(r.rotated_at ?? 0) }));
     },
     viewerAllows(tokenHash: string, stream: string): boolean {
       const allowed = this.viewerScope(tokenHash);

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { Ctx } from '../app.js';
+import { dropStream, type Ctx } from '../app.js';
 import { requireAdmin } from './auth.js';
 import { newToken, isStreamId } from '../tokens.js';
 import { dashboardPage } from '../views/pages.js';
@@ -20,8 +20,15 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     reply.headers(noStore).type('text/html').send(dashboardPage({ csrf: (req as any).session.csrf, user: ctx.db.adminById((req as any).session.adminId)?.username ?? '' }).v));
 
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
-    const players = ctx.db.listPlayers().map(p => ({ ...p, live: ctx.live.get(p.stream) ?? null }));
-    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now: Date.now(), lastPoll: ctx.lastPoll });
+    const now = Date.now();
+    const players = ctx.db.listPlayers().map(p => {
+      const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
+      if (station?.player !== p.id) return { ...p, live: null };
+      const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
+      return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) } };
+    });
+    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now });
   });
 
   app.post('/api/players', { preHandler: api }, async (req, reply) => {
@@ -39,8 +46,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!p) return reply.code(404).send({ error: 'not found' });
     const { token, hash } = newToken();
     ctx.db.rotatePlayerToken(p.id, hash, ctx.box.seal(token));
-    ctx.reported.delete(p.stream);
-    await ctx.onRevoke(p.stream);   // kick the session that used the old token
+    dropStream(ctx, p.stream);   // ends whatever used the old link
     const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
     return reply.headers(noStore).send({ link, qr: qrSvg(link), player: ctx.db.playerById(p.id) });
   });
@@ -58,7 +64,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!UUID.test(req.params.id)) return reply.code(404).send({ error: 'not found' });
     const p = ctx.db.revokePlayer(req.params.id);
     if (!p) return reply.code(404).send({ error: 'not found' });
-    await ctx.onRevoke(p.stream);
+    dropStream(ctx, p.stream);
     return reply.send({ ok: true });
   });
 
@@ -76,14 +82,14 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 30) return reply.code(400).send({ error: 'Choose an expiry of up to 30 days.' });
     const { token, hash } = newToken();
     const v = ctx.db.createViewer(name, hash, stream, hours ? Date.now() + hours * 3600_000 : null, ctx.box.seal(token));
-    return reply.code(201).headers(noStore).send({ viewer: v, token, base: `${ctx.cfg.publicOrigin}/hls/${token}/` });
+    return reply.code(201).headers(noStore).send({ viewer: v, token });
   });
 
   app.get<{ Params: { id: string } }>('/api/viewers/:id/token', { preHandler: api }, async (req, reply) => {
     const enc = UUID.test(req.params.id) ? ctx.db.viewerTokenEnc(req.params.id) : undefined;
     const token = enc ? ctx.box.open(enc) : null;
     if (!token) return reply.code(404).send({ error: 'not found' });
-    return reply.headers(noStore).send({ token, base: `${ctx.cfg.publicOrigin}/hls/${token}/` });
+    return reply.headers(noStore).send({ token });
   });
 
   app.post<{ Params: { id: string } }>('/api/viewers/:id/revoke', { preHandler: api }, async (req, reply) => {

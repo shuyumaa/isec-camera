@@ -3,8 +3,8 @@
 # Gives the bridge IPv6 so Caddy sees real IPv6 client addresses (per-/64 rate limits keep working).
 services:
   caddy: { networks: { edge: { ipv6_address: "fd30:ca3e::10" } } }
-  mediamtx: { networks: { edge: { ipv6_address: "fd30:ca3e::11" } } }
   control: { networks: { edge: { ipv6_address: "fd30:ca3e::12" } } }
+  stun: { networks: { edge: { ipv6_address: "fd30:ca3e::13" } } }
 networks:
   edge:
     enable_ipv6: true

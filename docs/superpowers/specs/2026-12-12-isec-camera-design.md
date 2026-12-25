@@ -1,5 +1,7 @@
 # ISEC Camera — Design
 
+> Superseded in whole or part by [Direct only](2026-12-25-direct-only-design.md): the server no longer carries video.
+
 ## Intent
 Players of ISEC (CS2 competition, isec.net.cn) open a browser link, no app, and push their camera (up to 4K where the device allows) to one Ubuntu server. The server outputs one AES-128-encrypted HLS stream per player for the PD to pull into the broadcast. Host: `cam.isec.net.cn`, ports 80/443 + Let's Encrypt.
 

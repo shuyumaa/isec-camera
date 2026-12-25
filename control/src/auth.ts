@@ -77,3 +77,21 @@ export function newSessionId(): { id: string; hash: string } {
   return { id, hash: createHash('sha256').update(id).digest('hex') };
 }
 export const hashSessionId = (id: string) => createHash('sha256').update(id).digest('hex');
+
+/**
+ * Marks a browser in which an admin has signed in. It opens nothing: it only gives the sign-in form limits of its own, so
+ * that strangers' failed attempts cannot keep admins out.
+ */
+export const DEVICE_MS = 90 * 24 * 3600_000;
+const deviceMac = (key: string, admin: string, expires: string, id: string) =>
+  createHmac('sha256', key).update(['sign-in device', admin, expires, id].join('\n')).digest('base64url');
+export function newDevice(key: string, admin: string, now: number): string {
+  const expires = String(now + DEVICE_MS), id = randomBytes(16).toString('base64url');
+  return `${expires}.${id}.${deviceMac(key, admin, expires, id)}`;
+}
+/** The device's id, if the cookie is genuine, current and belongs to this admin. */
+export function deviceId(key: string, cookie: string | undefined, admin: string, now: number): string | undefined {
+  const m = /^(\d{13})\.([\w-]{22})\.([\w-]{43})$/.exec(cookie ?? '');
+  if (!m || Number(m[1]) <= now) return;
+  return timingSafeEqual(Buffer.from(m[3]!), Buffer.from(deviceMac(key, admin, m[1]!, m[2]!))) ? m[2] : undefined;
+}

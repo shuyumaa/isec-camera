@@ -20,7 +20,7 @@ describe('ISEC provisioning API', () => {
     expect((await app.inject(signed('GET', '/api/isec/v1/stations/1'))).statusCode).toBe(404);
   });
 
-  it('a signed lineup creates one player per seat with a link, QR code and stable HLS path', async () => {
+  it('a signed lineup creates one player per seat with a link, QR code and stable stream', async () => {
     const { app, db } = await setup({ isecSecret: SECRET });
     const r = await app.inject(signed('PUT', '/api/isec/v1/stations/1', lineup([...five('A', 'a'), ...five('B', 'b')])));
     expect(r.statusCode).toBe(200);
@@ -29,7 +29,9 @@ describe('ISEC provisioning API', () => {
     expect(seats[0]).toMatchObject({ ref: 'a1', name: 'A1', team: 'Alpha High' });
     expect(seats[0].link).toMatch(/^https:\/\/cam\.example\.test\/p\/#[A-Za-z0-9_-]{43}$/);
     expect(seats[0].qr).toMatch(/^<svg[^>]*>/);
-    expect(seats[0].hls).toMatch(/^[a-z0-9]{12}\/index\.m3u8$/);
+    expect(seats[0].stream).toMatch(/^[a-z0-9]{12}$/);
+    expect(seats[0]).not.toHaveProperty('hls');
+    expect(r.json().viewBase).toBe('https://cam.example.test/grid/#<viewer-token>/');
     const token = seats[0].link.split('#')[1];
     expect(db.playerByTokenHash(hashToken(token))?.name).toBe('M1-A1 A1');
   });
@@ -42,7 +44,7 @@ describe('ISEC provisioning API', () => {
     const sub = five('A', 'a'); sub[0] = { ref: 'sub', name: 'SUB', side: 'A', order: 1 };
     const swapped = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(sub)))).json().seats;
     expect(swapped[0].ref).toBe('sub');
-    expect(swapped[0].hls).toBe(first[0].hls);                  // PD input stays the same
+    expect(swapped[0].stream).toBe(first[0].stream);                  // PD input stays the same
     expect(swapped[0].link).not.toBe(first[0].link);
     expect(db.playerByTokenHash(hashToken(first[0].link.split('#')[1]))).toBeUndefined(); // old player's link is dead
   });
@@ -54,7 +56,7 @@ describe('ISEC provisioning API', () => {
     const first = (await app.inject(signed('PUT', url, body))).json().seats;
     const update = body.replace('Alpha High', 'New Team').replace('A1', 'River');
     const next = (await app.inject(signed('PUT', url, update))).json().seats;
-    expect(next[0]).toMatchObject({ name: 'River', team: 'New Team', hls: first[0].hls, link: first[0].link });
+    expect(next[0]).toMatchObject({ name: 'River', team: 'New Team', stream: first[0].stream, link: first[0].link });
   });
 
   it('a lineup without a seat vacates it; GET returns the current lineup', async () => {
