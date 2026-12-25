@@ -100,6 +100,9 @@
   .person:has(:disabled) { opacity: .5; cursor: default; }
   .avatar { position: relative; display: grid; place-items: center; inline-size: 4.5rem; aspect-ratio: 1; overflow: hidden; border-radius: var(--r-full); background: var(--neutral); color: var(--text-2); font-size: var(--t-h1); font-weight: 600; }
   .avatar img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: top; }
+  /* Head and shoulders, centred on the face, like "Recent transfers" on ISEC. Its photo standard puts the hair 27% down
+     a 4:5 frame, and --head is where this head sits across. */
+  .avatar .cutout { inset: -24% auto auto calc(50% - 110% * var(--head)); inline-size: 110%; max-inline-size: none; block-size: auto; aspect-ratio: 4 / 5; object-fit: contain; object-position: bottom; }
 
   /* Dialog contents */
   #secret { justify-items: center; text-align: center; }
