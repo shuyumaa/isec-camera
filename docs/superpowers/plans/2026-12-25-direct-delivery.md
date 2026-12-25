@@ -41,7 +41,7 @@
 ```ts
 export type Delivery = 'server' | 'both' | 'direct';                         // db.ts
 db.delivery(): Delivery; db.setDelivery(d: Delivery): void;                  // table settings(key PRIMARY KEY, value)
-db.viewerTokenAllows = existing viewerAllows(hash, stream)
+// existing: db.viewerAllows(hash, stream), db.playerByTokenHash(hash), db.playerByStream(stream)
 // direct.ts
 export const MAX_VIEWS = 4, HOLD_MS = 10_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
 export class DirectError extends Error { code: 403 | 404 | 503 | 504 }

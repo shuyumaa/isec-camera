@@ -14,10 +14,10 @@ A third-party STUN/signalling dependency; exposing player IP addresses without t
 
 ## Research that shaped this
 - VDO.Ninja is the established prior art: browser to browser, viewed in an OBS Browser Source, with a separate encode per viewer (its docs: CPU bound). So views per player must be capped.
-- No study found covers Chinese carrier networks. Large measurements of hole punching elsewhere report about 70% success ([IPFS/DCUtR, 4.4M attempts class of study](https://arxiv.org/abs/2604.12484)), and symmetric carrier NAT is worse. A fallback is therefore essential, not optional.
+- No study found covers Chinese carrier networks. A large measurement on IPFS reports about 70% success (±7.1%) for hole punching ([DCUtR study](https://arxiv.org/abs/2604.12484)), and symmetric carrier NAT is worse. A fallback is therefore essential, not optional.
 - TURN would relay encrypted packets through our server. Our MediaMTX already receives the camera, so reading it back over WebRTC (WHEP) gives the same reach and delay without another exposed service.
 - Direct WebRTC reveals each side's IP address to the other. For esports players that is a denial-of-service risk, so it is off until an admin turns it on.
-- MediaMTX 1.15.5 only consumes STUN, it does not serve it. Public STUN servers are unreliable from mainland China, so we run our own.
+- MediaMTX 1.15.5 only consumes STUN, it does not serve it. We found no reliable evidence on how public STUN servers behave from mainland China, so we run our own instead of depending on one.
 - Verified by experiment: MediaMTX passes a WHEP reader's Bearer token to the auth hook as `token`, and the hook's `id` equals the session id in `/v3/webrtcsessions/list`, so a reader can be tied to a PD token and kicked.
 
 ## Approaches
