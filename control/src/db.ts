@@ -180,6 +180,7 @@ export function openDb(path: string) {
       return this.check(c.player, c.device)!;
     },
     bindCheck(id: string, device: string) { q('UPDATE checks SET device=? WHERE id=?').run(device, id); },
+    deleteChecks(player: string) { q('DELETE FROM checks WHERE player_id=?').run(player); },
     deleteCheck(id: string) { q('DELETE FROM checks WHERE id=?').run(id); },
     // admins & sessions
     listAdmins(): { id: string; username: string }[] { return (q('SELECT id,username FROM admins ORDER BY username').all() as Row[]).map(r => ({ id: r.id, username: r.username })); },

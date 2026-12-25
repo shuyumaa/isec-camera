@@ -15,7 +15,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('ISEC_ORIGIN must be an https origin like https://isec.net.cn');
   return {
     isecOrigin, opsDir: env.OPS_DIR || '/ops',
-    publicOrigin: origin, stun, dataKey: need('DATA_KEY'), secureCookies: true,
+    publicOrigin: origin, stun, turn: ['udp', 'tcp'].map(t => `turn:${u.hostname}:3478?transport=${t}`), dataKey: need('DATA_KEY'), secureCookies: true,
     // optional: enables the signed ISEC provisioning API
     ...(env.ISEC_SECRET ? { isecSecret: need('ISEC_SECRET') } : {}),
   };

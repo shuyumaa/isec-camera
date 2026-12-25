@@ -1,7 +1,7 @@
 // Plays one camera over WebRTC, straight from the player's browser.
 import { endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
 
-const GATHER_MS = 1500, ANSWER_MS = 12_000, FIRST_FRAME_MS = 8000, STALL_MS = 5000, LOST_MS = 3000;
+const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000;
 
 /** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
 export function parseLink(hash) {
@@ -20,10 +20,10 @@ export const firstFrame = video => new Promise(resolve => {
  * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
  * picture stops. Aborting `signal` closes the view at any point, including one whose answer is still on its way.
  */
-export function watch({ url, token, stun, video, signal, onFail, onPeer }) {
+export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] }), request = new AbortController();
+    const pc = new RTCPeerConnection({ iceServers: ice }), request = new AbortController();
     onPeer?.(pc);
     let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
 
@@ -66,9 +66,9 @@ export function watch({ url, token, stun, video, signal, onFail, onPeer }) {
       preferCodecs(pc.addTransceiver('video', { direction: 'recvonly' }), RTCRtpReceiver);
       pc.ontrack = e => { video.srcObject = media = new MediaStream([e.track]); };
       await pc.setLocalDescription();
-      await iceGathered(pc, GATHER_MS);
+      await iceGathered(pc);
       if (closed) return;
-      moved = performance.now() + ANSWER_MS - FIRST_FRAME_MS;   // the server gives up first, and says why
+      moved = performance.now();   // the server gives up first, and says why
       const answer = await openSession(url, token, pc.localDescription.sdp, request.signal);
       if (closed) return endSession(answer.session, token);
       session = answer.session;

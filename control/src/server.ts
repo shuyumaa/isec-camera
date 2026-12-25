@@ -5,8 +5,10 @@ import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { startSweep } from './sweep.js';
 import { startSync } from './isec-feed.js';
+import { shareTurnSecret } from './turn.js';
 
 const cfg = loadConfig();
+if (process.env.TURN_SECRET_FILE) shareTurnSecret(cfg, process.env.TURN_SECRET_FILE);
 const dbPath = process.env.DB_PATH ?? '/data/isec-camera.db';
 mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
 const db = openDb(dbPath);

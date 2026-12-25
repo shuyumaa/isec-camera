@@ -7,6 +7,7 @@ ufw limit 22/tcp comment 'ssh (rate limited)'
 ufw allow 80/tcp comment 'acme + https redirect'
 ufw allow 443/tcp comment 'https'
 ufw allow 443/udp comment 'http/3'
-ufw allow 3478/udp comment 'stun'
+ufw allow 3478/udp comment 'stun + turn'
+ufw allow 3478/tcp comment 'turn'
 ufw --force enable
 ufw status verbose

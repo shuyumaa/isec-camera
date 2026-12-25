@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { firstFrame, parseLink, watch } from '../public/watch.js';
 // @ts-ignore browser module (plain JS)
 import { createSharer, GRACE_MS } from '../public/direct.js';
+// @ts-ignore browser module (plain JS)
+import { iceGathered } from '../public/player-core.js';
 import { createDirect } from '../src/direct.js';
 
+const ICE = [{ urls: ['stun:cam.test:3478'] }, { urls: ['turn:cam.test:3478'], username: 'u', credential: 'c' }];
 const TOKEN = 'T'.repeat(43), STREAM = 'abcdefghij12';
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const deferred = <T>() => { let resolve!: (v: T) => void, reject!: (e: Error) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
@@ -28,7 +31,9 @@ class FakePC {
     this.remote = d;
     if (d.type === 'offer') this.addTransceiver('video', { direction: 'recvonly' });
   }
-  addEventListener(type: string, fn: () => void) { if (type === 'connectionstatechange') this.listeners.push(fn); }
+  gathering = new Set<() => void>();
+  addEventListener(type: string, fn: () => void) { if (type === 'connectionstatechange') this.listeners.push(fn); else this.gathering.add(fn); }
+  removeEventListener(_type: string, fn: () => void) { this.gathering.delete(fn); }
   become(state: string) { this.connectionState = state; for (const fn of this.listeners) fn(); }
   close() { this.connectionState = 'closed'; }
 }
@@ -66,6 +71,27 @@ describe('first frame', () => {
   });
 });
 
+describe('looking for ways to connect', () => {
+  const looking = () => { const pc = new FakePC({}), s = { done: false }; pc.iceGatheringState = 'gathering'; iceGathered(pc).then(() => { s.done = true; }); return { pc, s }; };
+  const found = (pc: FakePC, type: string) => { pc.localDescription.sdp += `\r\na=candidate:1 1 udp 1 203.0.113.7 5 typ ${type}`; for (const fn of pc.gathering) fn(); };
+  it('waits for the relay on a slow network, and only briefly after it', async () => {
+    const { pc, s } = looking();
+    found(pc, 'srflx');
+    await vi.advanceTimersByTimeAsync(3000); expect(s.done).toBe(false);
+    found(pc, 'relay');
+    await vi.advanceTimersByTimeAsync(299); expect(s.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); expect(s.done).toBe(true);
+    expect(pc.gathering.size).toBe(0);
+  });
+  it('goes on without a relay after 5 s, or at once when there is nothing left to find', async () => {
+    const { s } = looking();
+    await vi.advanceTimersByTimeAsync(4999); expect(s.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); expect(s.done).toBe(true);
+    const all = looking(); all.pc.iceGatheringState = 'complete'; for (const fn of all.pc.gathering) fn();
+    await flush(); expect(all.s.done).toBe(true);
+  });
+});
+
 describe('watch', () => {
   const url = `/api/direct/${STREAM}`, session = `https://cam.test${url}/123`;
   const video = () => ({ srcObject: null as unknown });
@@ -81,7 +107,7 @@ describe('watch', () => {
   }
   const start = (o: object = {}) => {
     const el = video(), onFail = vi.fn();
-    const p = watch({ url, token: TOKEN, stun: ['stun:cam.test:3478'], video: el, onFail, ...o });
+    const p = watch({ url, token: TOKEN, ice: ICE, video: el, onFail, ...o });
     p.catch(() => {});
     return { p, el, onFail };
   };
@@ -91,7 +117,7 @@ describe('watch', () => {
     const { p, el, onFail } = start();
     await flush();
     const pc = pcs[0]!;
-    expect(pc.config).toEqual({ iceServers: [{ urls: ['stun:cam.test:3478'] }] });
+    expect(pc.config).toEqual({ iceServers: ICE });
     expect(pc.transceivers).toHaveLength(1);
     expect(pc.transceivers[0].direction).toBe('recvonly');
     expect(pc.transceivers[0].setCodecPreferences.mock.calls[0][0][0].mimeType).toBe('video/H264');
@@ -118,17 +144,17 @@ describe('watch', () => {
     }
     expect(pcs.every(pc => pc.connectionState === 'closed')).toBe(true);
   });
-  it('rejects after 8 s without a frame and ends the session', async () => {
+  it('rejects after 15 s without a frame and ends the session', async () => {
     serve(answer);
     const { p } = start(), failed = vi.fn();
     p.catch(failed);
-    await vi.advanceTimersByTimeAsync(7000);
+    await vi.advanceTimersByTimeAsync(14_000);
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1600);
     expect(failed).toHaveBeenCalledOnce();
     expect(deletes).toEqual([session]);
   });
-  it('gives the connection its 8 s from the answer, however long the player took', async () => {
+  it('gives the connection its 15 s from the answer, however long the player took', async () => {
     const late = deferred<unknown>();
     serve(() => late.promise);
     const { p } = start(), failed = vi.fn();
@@ -136,7 +162,7 @@ describe('watch', () => {
     await vi.advanceTimersByTimeAsync(10_000);            // the server allows the player this long, then says 504
     expect(failed).not.toHaveBeenCalled();
     late.resolve(answer());
-    await vi.advanceTimersByTimeAsync(7000);
+    await vi.advanceTimersByTimeAsync(14_000);
     expect(failed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1600);
     expect(failed).toHaveBeenCalledOnce();
@@ -144,7 +170,7 @@ describe('watch', () => {
     serve(() => new Promise(() => {}));
     const lost = vi.fn();
     start().p.catch(lost);
-    await vi.advanceTimersByTimeAsync(12_600);
+    await vi.advanceTimersByTimeAsync(15_600);
     expect(lost).toHaveBeenCalledOnce();
     expect(posts[0][1].signal.aborted).toBe(true);
   });
@@ -211,8 +237,8 @@ describe('sharer', () => {
   const events = () => ({ onViews: vi.fn(), onBlocked: vi.fn(), onEnd: vi.fn(), onOnline: vi.fn() });
   let ev: ReturnType<typeof events>, camera: unknown, tuned: unknown[];
   const res = (status: number, body?: object) => ({ ok: status < 300, status, headers: new Headers(body ? { 'content-type': 'application/json' } : {}), json: async () => body });
-  const state = (offers: string[] = [], keep = offers) => ({ offers: offers.map(id => ({ id, sdp: 'v=0 ' + id })), keep });
-  const make = (limit = 4) => createSharer({ token: TOKEN, stun: ['stun:cam.test:3478'], limit, track: () => camera, tune: async (s: unknown) => { tuned.push(s); }, ...ev });
+  const state = (offers: string[] = [], keep = offers) => ({ offers: offers.map(id => ({ id, sdp: 'v=0 ' + id })), keep, ice: ICE });
+  const make = (limit = 4) => createSharer({ token: TOKEN, limit, track: () => camera, tune: async (s: unknown) => { tuned.push(s); }, ...ev });
   const last = () => held.at(-1)!;
 
   beforeEach(() => {
@@ -238,6 +264,7 @@ describe('sharer', () => {
     expect(polls).toHaveLength(2);
     expect(polls[1]).toMatchObject({ start: false, have: ['a'], tab: polls[0]!.tab });
     expect(answers).toEqual([{ token: TOKEN, id: 'a', sdp: 'v=0 local' }]);
+    expect(pcs[0]!.config).toEqual({ iceServers: ICE });
     const tr = pcs[0]!.transceivers[0];
     expect(tr.direction).toBe('sendonly');
     expect(tr.sender.track).toBe('front');

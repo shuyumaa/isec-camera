@@ -5,7 +5,8 @@ import { startSweep, sweep } from '../src/sweep.js';
 import { createDirect } from '../src/direct.js';
 import { makeCtx, buildApp, dropStream } from '../src/app.js';
 import { openDb } from '../src/db.js';
-import { newToken } from '../src/tokens.js';
+import { hashToken, newToken } from '../src/tokens.js';
+import { iceServers } from '../src/turn.js';
 import { ORIGIN, login, sdp, setup, testConfig } from './helpers.js';
 
 const SDP = sdp(), ANSWER = sdp('a=sendonly\r\n');
@@ -40,9 +41,9 @@ async function connect(m: Awaited<ReturnType<typeof mk>>) {
 }
 
 describe('player session', () => {
-  it('gives the page a name and STUN servers, and nowhere to upload to', async () => {
+  it('gives the page a name, and neither a relay login nor anywhere to upload to', async () => {
     const m = await mk();
-    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, match: null, endsIn: null, check: null, stun: ['stun:cam.example.test:3478'] });
+    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, match: null, endsIn: null, check: null });
   });
 });
 
@@ -124,7 +125,7 @@ describe('signalling', () => {
     const m = await mk();
     expect((await m.poll({ token: newToken().token })).statusCode).toBe(404);
     const first = await m.poll({ start: true });
-    expect(first.json()).toEqual({ offers: [], keep: [], endsIn: null });
+    expect(first.json()).toEqual({ offers: [], keep: [], ice: iceServers(m.cfg, m.p.id), endsIn: null });
     expect(first.headers['cache-control']).toBe('no-store');
     expect((await m.poll({ tab: 'tab2', start: true })).statusCode).toBe(200);
     expect((await m.poll()).statusCode).toBe(409);
@@ -318,7 +319,7 @@ describe('what viewers and the admin see', () => {
 
   it('tells a live view which cameras are live', async () => {
     const m = await mk(), version = expect.stringMatching(/^[\w-]{16,}$/);
-    const feed = (live: boolean) => ({ stun: ['stun:cam.example.test:3478'], feeds: [{ stream: m.p.stream, name: 'a', live, version, endsIn: null }] });
+    const feed = (live: boolean) => ({ ice: iceServers(m.cfg, hashToken(m.viewer.token)), feeds: [{ stream: m.p.stream, name: 'a', live, version, endsIn: null }] });
     expect(await grid(m)).toEqual(feed(false));
     await m.poll({ start: true });
     expect(await grid(m)).toEqual(feed(true));

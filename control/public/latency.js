@@ -50,7 +50,7 @@ $('setup').onsubmit = async e => {
     say('Connecting…');
     const { token } = await api('GET', `/api/viewers/${$('access').value}/token`), grid = await (await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit' })).json();
     let pc = null;
-    await watch({ url: `/api/direct/${$('player').value}`, token, stun: grid.stun, video, signal: ended.signal, onFail: () => ended.abort(), onPeer: x => { pc = x; } });
+    await watch({ url: `/api/direct/${$('player').value}`, token, ice: grid.ice, video, signal: ended.signal, onFail: () => ended.abort(), onPeer: x => { pc = x; } });
     await firstFrame(video);
     say('Finding the box in the picture…');
     const samples = [];

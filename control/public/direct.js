@@ -2,7 +2,7 @@
 import { iceGathered, post } from './player-core.js';
 
 export const GRACE_MS = 60_000;
-const GATHER_MS = 1500, BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
+const BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
@@ -10,10 +10,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
  * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onEnding`
  * gets the time left once the match is over (null: no end in sight), and `onEnd` why sharing has stopped for good.
  */
-export function createSharer({ token, device, stun, limit, track, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
+export function createSharer({ token, device, limit, track, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
   const tab = crypto.randomUUID();
   const views = new Map();   // id → { pc, sender, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
-  let run = 0, poll, grace, online, shown = 0;
+  let run = 0, ice = [], poll, grace, online, shown = 0;
 
   function count() {
     const n = [...views.values()].filter(v => v.up).length;
@@ -39,7 +39,7 @@ export function createSharer({ token, device, stun, limit, track, tune, onViews,
   }
 
   async function negotiate(id, view, sdp) {
-    const pc = view.pc = new RTCPeerConnection({ iceServers: [{ urls: stun }] });
+    const pc = view.pc = new RTCPeerConnection({ iceServers: ice });
     pc.addEventListener('connectionstatechange', () => {
       if (views.get(id) !== view) return;
       if (pc.connectionState === 'failed') return lost(id, 0);
@@ -55,7 +55,7 @@ export function createSharer({ token, device, stun, limit, track, tune, onViews,
     await view.sender.replaceTrack(track());
     await pc.setLocalDescription();
     await tune(view.sender);   // some browsers have no encodings to limit before this point
-    await iceGathered(pc, GATHER_MS);
+    await iceGathered(pc);
     return pc.localDescription.sdp;
   }
 
@@ -82,6 +82,7 @@ export function createSharer({ token, device, stun, limit, track, tune, onViews,
     if (!r?.ok || !r.body) return;
     clearTimeout(grace);
     grace = setTimeout(closeAll, GRACE_MS);   // permission can no longer be checked
+    ice = r.body.ice;
     const keep = new Set(r.body.keep);
     for (const id of [...views.keys()]) if (!keep.has(id)) lost(id, BLOCKED_MS);
     for (const offer of r.body.offers) if (!views.has(offer.id)) answer(offer);

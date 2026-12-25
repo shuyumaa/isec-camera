@@ -4,6 +4,15 @@ import { STRINGS, pickLang } from './player-i18n.js';
 import { createSetup } from './setup.js';
 
 const $ = id => document.getElementById(id);
+// On a poor mobile connection a stylesheet can get lost, and the page would stay unstyled. Ask for it again.
+for (const link of document.querySelectorAll('link[rel=stylesheet]')) (function look(from, tries) {
+  let rules = 0;
+  try { rules = from.sheet.cssRules.length; } catch { /* it never arrived */ }
+  if (rules || !tries) return;
+  const again = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${link.getAttribute('href')}?again=${tries}` });
+  again.onerror = () => { again.remove(); setTimeout(look, 2000, from, tries - 1); };
+  document.head.append(again);
+})(link, 5);
 const ui = { who: $('who'), state: $('state'), video: $('preview'), hint: $('hint'), cam: $('camera'), quality: $('quality'), go: $('go'),
   facing: $('facing'), lang: $('lang'), pre: $('pre'), res: $('s-res'), fps: $('s-fps'), br: $('s-br'), codec: $('s-codec'), msg: $('msg') };
 
@@ -62,7 +71,7 @@ async function init() {
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
   setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), lang: () => lang, openCamera, hasCamera: () => !!stream, closeCamera: releaseCamera, goLive: start });
-  sharer = createSharer({ token, device, stun: session.stun, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
+  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   if (!setup.begin()) await openCamera();
