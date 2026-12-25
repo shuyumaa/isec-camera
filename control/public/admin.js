@@ -148,8 +148,6 @@ function conceal() {
   $('manual').querySelector('textarea').value = '';
 }
 dialogs(d => { if (d === linkDialog) conceal(); });
-let lang = 'en';
-try { if (localStorage.getItem('isec-card-lang') === 'zh') lang = 'zh'; } catch { /* optional */ }
 async function showLink(id, data) {
   const p = data?.player ?? state.players.find(p => p.id === id);
   if (!p) return;
@@ -165,24 +163,13 @@ async function showLink(id, data) {
     if (request !== requestId || !linkDialog.open) return;
     linkDialog.dataset.rotation = String(p.rotatedAt);
     const card = cardOf(listed ?? p);
-    let blob;
-    const img = h('img', { class: 'cardimg', alt: 'Invite card with the camera link and its QR code', width: 288, height: 384 });
-    const paint = async () => {
-      const made = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr, lang }));
-      if (request !== requestId) return;
-      blob = made; img.src = await dataUrl(made);
-    };
-    const pick = h('div', { class: 'seg', role: 'group', 'aria-label': 'Card language' }, ...[['en', 'English'], ['zh', '中文']].map(([k, label]) =>
-      h('button', { type: 'button', 'aria-pressed': String(k === lang), onclick: e => {
-        lang = k; try { localStorage.setItem('isec-card-lang', k); } catch {}
-        for (const b of pick.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
-        paint();
-      } }, label)));
+    const blob = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr }));
+    const src = await dataUrl(blob);
+    if (request !== requestId || !linkDialog.open) return;
+    const img = h('img', { class: 'cardimg', src, alt: 'Invite card with the camera link and its QR code', width: 288, height: 384 });
     const file = () => new File([blob], fileName(card.p), { type: 'image/png' });
     const sharing = navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] }) && matchMedia('(pointer: coarse)').matches;
-    await paint();
-    if (request !== requestId || !linkDialog.open) return;
-    $('secret').replaceChildren(img, pick,
+    $('secret').replaceChildren(img,
       h('div', { class: 'row' },
         sharing ? press(h('button', { class: 'btn' }, 'Share card'), () => navigator.share({ files: [file()] }).catch(() => {}))
           : press(h('button', { class: 'btn' }, icon('copy'), 'Copy card'), async () => {
@@ -202,7 +189,7 @@ async function saveCards(n) {
   const files = [];
   for (const p of state.players.filter(p => p.seat?.startsWith(`M${n}-`))) {
     const r = await api('GET', `/api/players/${p.id}/link`), card = cardOf(p);
-    const blob = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr, lang }));
+    const blob = await toBlob(await drawCard({ ...card, link: r.link, qr: r.qr }));
     files.push({ name: fileName(card.p), bytes: new Uint8Array(await blob.arrayBuffer()) });
   }
   if (files.length) save(zip(files), `ISEC camera station ${n}.zip`);

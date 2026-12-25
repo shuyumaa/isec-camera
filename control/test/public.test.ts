@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { setup, ORIGIN } from './helpers.js';
+import { login, setup, ORIGIN } from './helpers.js';
 import { newToken } from '../src/tokens.js';
 
 describe('public routes', () => {
@@ -12,9 +12,33 @@ describe('public routes', () => {
     expect(r.body).not.toMatch(/<script>(?!<\/script>)/);
     expect(r.headers['permissions-policy']).toMatch(/camera=\(self\)/);
   });
+  it('tells visitors of the home page to use their link, and shows nothing of the board', async () => {
+    const { app } = await setup();
+    const en = await app.inject({ url: '/' });
+    expect(en.statusCode).toBe(200);
+    expect(en.headers['cache-control']).toBe('no-store');
+    expect(en.body).toContain('Scan your QR code or open your camera link');
+    expect(en.body).toContain('/static/tally-wave.webp');
+    expect(en.body).not.toMatch(/csrf|admin\.js|<form|<a |login/);
+  });
+  it('carries the ISEC copyright on every page but the live view, which goes on air', async () => {
+    const { app, secret } = await setup(), { cookie } = await login(app, secret), line = `© ${new Date().getFullYear()} ISEC`;
+    for (const url of ['/', '/login', '/p/', '/join/']) expect((await app.inject({ url })).body, url).toContain(line);
+    for (const url of ['/', '/matches', '/settings', '/latency']) expect((await app.inject({ url, headers: { cookie } })).body, url).toContain(line);
+    expect((await app.inject({ url: '/grid/' })).body).not.toContain('©');
+  });
+  it('gives Tally to its own pages only, not to the address bar or other sites', async () => {
+    const { app } = await setup();
+    const get = async (f: string, dest?: string, site?: string) => (await app.inject({ url: '/static/' + f, headers: { ...(dest && { 'sec-fetch-dest': dest }), ...(site && { 'sec-fetch-site': site }) } })).statusCode;
+    expect(await get('tally-wave.webp', 'image', 'same-origin')).toBe(200);
+    expect(await get('tally-wave.webp')).toBe(200);   // an old browser that doesn't say
+    expect(await get('tally-wave.webp', 'document', 'none')).toBe(404);
+    expect(await get('tally-wave.webp', 'image', 'cross-site')).toBe(404);
+    expect(await get('tally-icon.png', 'image', 'none')).toBe(200);   // the browser fetches the tab's icon itself
+  });
   it('shows Tally in the tab of every page', async () => {
     const { app } = await setup();
-    for (const url of ['/login', '/p/', '/grid/']) {
+    for (const url of ['/', '/login', '/p/', '/grid/']) {
       const hrefs = [...(await app.inject({ url })).body.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]* href="([^"]+)"/g)].map(m => m[1]!);
       expect(hrefs, url).toHaveLength(2);
       for (const href of hrefs) expect((await app.inject({ url: href })).headers['content-type'], href).toBe('image/png');

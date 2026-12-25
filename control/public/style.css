@@ -11,6 +11,8 @@
   * { margin: 0; }
   :where(div, form, label, section, fieldset) { min-inline-size: 0; }
   button, input, select, textarea { min-inline-size: 0; font: inherit; color: inherit; }
+  /* Pictures can't be dragged, long-pressed or saved from a menu. The authenticator's QR code can: iPhones add it that way. */
+  img:not(#qr) { pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   img, video { display: block; max-inline-size: 100%; }
 }
 
@@ -136,10 +138,13 @@
 }
 
 @layer layout {
+  body { display: flex; flex-direction: column; }
+  body > main, .player-wrap { flex: 1 0 auto; inline-size: 100%; }
+  .foot { padding: var(--s4) max(var(--s4), (100% - 76rem) / 2); color: var(--text-2); font-size: var(--t-supporting); }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-block-size: 3rem; padding: var(--s2) max(var(--s4), (100% - 76rem) / 2); background: var(--surface); border-block-end: 1px solid var(--border); }
   .brand { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-large); font-weight: 600; }
   .who { display: flex; align-items: center; gap: var(--s2); color: var(--text-2); }
-  .who .btn, .lang { margin-inline-end: calc(var(--s3) * -1); }   /* the word, not its padding, meets the page edge */
+  .who .btn { margin-inline-end: calc(var(--s3) * -1); }   /* the word, not its padding, meets the page edge */
   .who span { max-inline-size: 32vw; overflow: hidden; text-overflow: ellipsis; }
 
   .bar nav { display: flex; gap: var(--s1); margin-inline-end: auto; padding-inline-start: var(--s4); }
@@ -152,7 +157,10 @@
     .bar .brand { margin-inline-end: auto; }
   }
 
-  .login { display: grid; grid-template-columns: minmax(0, 20rem); place-content: center; min-block-size: calc(100dvh - 3rem); padding: var(--s6) var(--s4); }
+  .login { display: grid; grid-template-columns: minmax(0, 20rem); place-content: center; padding: var(--s6) var(--s4); }
+  .home { display: grid; place-content: center; justify-items: center; gap: var(--s6); padding: var(--s6) var(--s4); text-align: center; }
+  .home img { inline-size: min(18rem, 40dvh); block-size: auto; }
+  .home h1 { max-inline-size: 24ch; }
   .login form { display: grid; gap: var(--s4); }
   .login .btn { margin-block-start: var(--s2); }
 }

@@ -1,6 +1,6 @@
 import { acquire, createEaser, connectionWarning, limitEncoding, post, sending, sendingAdvice } from './player-core.js';
 import { createSharer } from './direct.js';
-import { STRINGS, pickLang } from './player-i18n.js';
+import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
 
 const $ = id => document.getElementById(id);
@@ -14,23 +14,9 @@ for (const link of document.querySelectorAll('link[rel=stylesheet]')) (function 
   document.head.append(again);
 })(link, 5);
 const ui = { who: $('who'), state: $('state'), video: $('preview'), hint: $('hint'), cam: $('camera'), quality: $('quality'), go: $('go'),
-  facing: $('facing'), lang: $('lang'), pre: $('pre'), res: $('s-res'), fps: $('s-fps'), br: $('s-br'), codec: $('s-codec'), msg: $('msg') };
+  facing: $('facing'), pre: $('pre'), res: $('s-res'), fps: $('s-fps'), br: $('s-br'), codec: $('s-codec'), msg: $('msg') };
 
-// ---- language (English / Simplified Chinese) ----
-let saved;
-try { saved = localStorage.getItem('isec-cam-lang'); } catch { /* Private browsing */ }
-let lang = pickLang(saved, navigator.languages);
-const t = (k, ...a) => { const v = STRINGS[lang][k]; return typeof v === 'function' ? v(...a) : v; };
-function applyLang() {
-  document.documentElement.lang = lang;
-  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
-  ui.lang.textContent = lang === 'en' ? '中文' : 'English';
-  ui.lang.lang = lang === 'en' ? 'zh-CN' : 'en';
-  if (msgKey === 'ending') tick(); else if (msgKey) ui.msg.textContent = t(msgKey);
-  if (stream) showPreflight();
-  setup?.render();
-}
-ui.lang.addEventListener('click', () => { lang = lang === 'en' ? 'zh-CN' : 'en'; try { localStorage.setItem('isec-cam-lang', lang); } catch {} applyLang(); });
+const t = (k, ...a) => { const v = STRINGS[k]; return typeof v === 'function' ? v(...a) : v; };
 
 // Token comes from the URL fragment (QR code or link; never sent to the server in a URL). Move it out of the
 // address bar so it can't leak through screenshots or screen shares; keep it for this tab only.
@@ -61,7 +47,7 @@ const say = (k, kind = '') => { msgKey = k; ui.msg.textContent = k ? t(k) : ''; 
 const mobile = matchMedia('(pointer: coarse)').matches;
 
 async function init() {
-  applyLang();
+  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return fatal('noLink');
   const r = await post('/api/player/session', { token, device }).catch(() => null);
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
@@ -70,7 +56,7 @@ async function init() {
   ui.who.textContent = session.name;
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
-  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), lang: () => lang, openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, goLive: start });
+  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, goLive: start });
   sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }

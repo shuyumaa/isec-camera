@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { dropStream, type Ctx } from '../app.js';
-import { requireAdmin } from './auth.js';
+import { requireAdmin, session } from './auth.js';
 import { newToken, isStreamId } from '../tokens.js';
-import { dashboardPage } from '../views/pages.js';
+import { dashboardPage, homePage } from '../views/pages.js';
 import { qrSvg } from '../qr.js';
 import { endsIn, matchInfo } from '../stations.js';
 
@@ -14,11 +14,14 @@ export const cleanName = (v: unknown, max = 48): string | null => {
 };
 
 export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
-  const page = requireAdmin(ctx, 'page'), api = requireAdmin(ctx, 'api');
+  const api = requireAdmin(ctx, 'api');
   const noStore = { 'Cache-Control': 'no-store' };
 
-  app.get('/', { preHandler: page }, async (req, reply) =>
-    reply.headers(noStore).type('text/html').send(dashboardPage({ csrf: (req as any).session.csrf, user: ctx.db.adminById((req as any).session.adminId)?.username ?? '' }).v));
+  app.get('/', async (req, reply) => {
+    const s = session(ctx, req);
+    return reply.headers(noStore).type('text/html').send((s ? dashboardPage({ csrf: s.csrf, user: ctx.db.adminById(s.adminId)?.username ?? '' })
+      : homePage()).v);
+  });
 
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
