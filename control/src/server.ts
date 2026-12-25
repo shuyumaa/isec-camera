@@ -17,6 +17,8 @@ const mtx = createMtx(cfg.mtxApi, cfg.hookSecret);
 const pk = createPackager({ cfg, keyring: ctx.keyring, onEvent: (s, m) => console.warn(`[packager ${s}] ${m}`) });
 ctx.onRevoke = async (stream) => { ctx.direct.drop(stream); const ok = await mtx.kick(stream).catch(() => false); await pk.stop(stream); ctx.live.delete(stream); return ok; };
 
+ctx.kickReader = id => mtx.kickSession(id);
+
 const app = await buildApp({ db, cfg, ctx });
 const internal = await buildInternal(ctx);
 await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT ?? 3000) });

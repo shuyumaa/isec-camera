@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import http from 'node:http';
 import { buildInternal } from '../src/internal.js';
-import { pollOnce, startPoller, sweepDirect } from '../src/live.js';
+import { pollOnce, startPoller, sweepDirect, sweepReaders } from '../src/live.js';
 import { createDirect } from '../src/direct.js';
 import { makeCtx, buildApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
@@ -15,6 +15,7 @@ const SDP = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n';
 async function mk(holdMs = 100) {
   const db = openDb(':memory:'), cfg = testConfig(), ctx = makeCtx(db, cfg);
   ctx.direct = createDirect({ holdMs, answerMs: 300 });
+  ctx.lastPoll = Date.now();
   const app = await buildApp({ db, cfg, ctx });
   const internal = await buildInternal(ctx);
   const t = newToken(), p = db.createPlayer('a', t.hash);
@@ -213,12 +214,102 @@ describe('signalling', () => {
     expect((await held).statusCode).toBeDefined();
   });
 
-  it('rate limits polls per player and offers per PD token', async () => {
+  it('rate limits polls and answers per player, offers and deletes per PD token', async () => {
     const m = await mk();
-    for (let i = 0; i < 120; i++) m.ctx.limit.poll.hit(m.p.id);
+    m.db.setDelivery('both');
+    const answer = () => m.answer({ id: 'a', sdp: 'v=0' });
+    const del = (stream = m.p.stream, token = m.viewer.token) => m.app.inject({ method: 'DELETE', url: `/api/direct/${stream}/x`, headers: { origin: ORIGIN, authorization: 'Bearer ' + token } });
+    for (let i = 0; i < 239; i++) { m.ctx.limit.poll.hit(m.p.id); m.ctx.limit.answer.hit(m.p.id); }
+    expect((await m.poll()).statusCode).toBe(200);
     expect((await m.poll()).statusCode).toBe(429);
-    for (let i = 0; i < 240; i++) m.ctx.limit.offer.hit(hashToken(m.viewer.token));
+    expect((await answer()).statusCode).toBe(404);
+    expect((await answer()).statusCode).toBe(429);
+    m.ctx.direct.leave(m.p.stream, 'tab1');   // nobody live: offers answer at once
+
+    const all = m.pd(null), others = [m.p, m.db.createPlayer('b', newToken().hash)];
+    for (let i = 0; i < 20; i++) {
+      expect((await m.offer({ token: all.token })).statusCode).not.toBe(429);
+      expect((await del(m.p.stream, all.token)).statusCode).toBe(404);
+    }
+    expect((await m.offer({ token: all.token })).statusCode).toBe(429);
+    expect((await del(m.p.stream, all.token)).statusCode).toBe(429);
+    expect((await m.offer({ token: all.token, stream: others[1]!.stream })).statusCode).toBe(404);   // per stream
+    expect((await del(others[1]!.stream, all.token)).statusCode).toBe(404);
+    expect((await m.offer()).statusCode).not.toBe(429);                                             // and per token
+
+    for (let i = 0; i < 240; i++) { m.ctx.limit.offer.hit(hashToken(m.viewer.token)); m.ctx.limit.end.hit(hashToken(m.viewer.token)); }
     expect((await m.offer()).statusCode).toBe(429);
+    expect((await del()).statusCode).toBe(429);
+  });
+
+  it('keeps a rate limited player on air', async () => {
+    const m = await mk();
+    m.db.setDelivery('both');
+    m.ctx.direct = createDirect({ holdMs: 10, ttlMs: 80 });
+    await m.poll({ start: true });
+    for (let i = 0; i < 240; i++) { m.ctx.limit.poll.hit(m.p.id); m.ctx.limit.answer.hit(m.p.id); }
+    for (const limited of [() => m.poll(), () => m.answer({ id: 'a', sdp: 'v=0' })]) {
+      await sleep(50);
+      expect((await limited()).statusCode).toBe(429);
+      await sleep(50);
+      expect(m.ctx.direct.online(m.p.stream)).toBeDefined();
+    }
+  });
+
+  it("does not let one PD token looping offers end another viewer's view", async () => {
+    const m = await mk(2000);
+    m.db.setDelivery('both');
+    const { id } = await connect(m);
+    const attacker = m.pd();
+    let held = m.poll({ have: [id] });
+    for (let i = 0; i < 150; i++) {
+      await sleep(1);
+      const res = m.offer({ token: attacker.token });
+      const first = await Promise.race([res.then(r => r.statusCode), held.then(() => 0)]);
+      if (first === 429) continue;
+      const state = await held;
+      expect(state.statusCode).toBe(200);
+      expect(state.json().keep).toContain(id);
+      const offered = state.json().offers[0].id;
+      expect((await m.answer({ id: offered, sdp: 'v=0' })).statusCode).toBe(204);
+      expect((await res).statusCode).toBe(201);
+      held = m.poll({ have: [id, offered] });
+      await sleep(1);
+      await m.app.inject({ method: 'DELETE', url: `/api/direct/${m.p.stream}/${offered}`, headers: { origin: ORIGIN, authorization: 'Bearer ' + attacker.token } });
+      const after = await held;
+      expect(after.statusCode).toBe(200);
+      expect(after.json().keep).toEqual([id]);
+      held = m.poll({ have: [id] });
+    }
+    m.ctx.direct.wake();
+    expect((await held).json().keep).toEqual([id]);
+  });
+
+  it('frees the view of a viewer who hangs up before the answer', async () => {
+    const m = await mk(5000);
+    m.db.setDelivery('both');
+    await m.app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      await m.poll({ start: true, delivery: 'server' });
+      const req = http.request({ host: '127.0.0.1', port: (m.app.server.address() as any).port, method: 'POST', path: '/api/direct/' + m.p.stream,
+        headers: { origin: ORIGIN, authorization: 'Bearer ' + m.viewer.token, 'content-type': 'application/sdp', 'content-length': Buffer.byteLength(SDP) } });
+      req.on('error', () => {});
+      req.end(SDP);
+      await sleep(80);
+      expect(m.ctx.direct.online(m.p.stream)!.views).toBe(1);
+      req.destroy();
+      await sleep(80);
+      expect(m.ctx.direct.online(m.p.stream)!.views).toBe(0);
+    } finally { await m.app.close(); }
+  });
+
+  it('ends a view only through its own stream', async () => {
+    const m = await mk(2000);
+    m.db.setDelivery('both');
+    const { id } = await connect(m);
+    const del = (stream: string) => m.app.inject({ method: 'DELETE', url: `/api/direct/${stream}/${id}`, headers: { origin: ORIGIN, authorization: 'Bearer ' + m.viewer.token } });
+    expect((await del('bbbbbbbbbbbb')).statusCode).toBe(404);
+    expect((await del(m.p.stream)).statusCode).toBe(204);
   });
 });
 
@@ -258,6 +349,27 @@ describe('what viewers and the admin see', () => {
     for (const bad of [-1, 100_001, 1.5, '5']) expect((await stats(bad)).statusCode).toBe(400);
     expect((await stats(4200)).statusCode).toBe(204);
     expect(await status()).toMatchObject({ delivery: 'direct', players: [{ live: { direct: true, bitrateKbps: 4200, width: 1920, height: 1080, fps: 30 } }] });
+  });
+});
+
+describe('when MediaMTX falls silent', () => {
+  it('stops listing server paths, and lets the direct feed show', async () => {
+    const m = await mk();
+    const { hashPassword, newTotpSecret } = await import('../src/auth.js');
+    const secret = newTotpSecret();
+    m.db.createAdmin('sean', await hashPassword('correct horse battery'), secret);
+    const { cookie } = await login(m.app, secret);
+    m.db.setDelivery('both');
+    await m.poll({ start: true });
+    m.ctx.live.set(m.p.stream, { since: 1, bytesReceived: 1, bitrateKbps: 1, codec: 'H264', packaging: true });
+    m.ctx.lastPoll = Date.now() - 6000;
+    const grid = async () => (await m.app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + m.viewer.token } })).json().feeds[0].paths;
+    const live = async () => (await m.app.inject({ url: '/api/status', headers: { cookie } })).json().players[0].live;
+    expect(await grid()).toEqual(['direct']);
+    m.db.setDelivery('direct');
+    expect(await live()).toMatchObject({ direct: true });
+    m.ctx.lastPoll = null;
+    expect(await grid()).toEqual(['direct']);
   });
 });
 
@@ -317,15 +429,15 @@ describe('enforcement', () => {
     m.db.revokeViewer(second.viewer.id);
     const readers = ['ok', 'bad', 'mystery'].map(id => ({ id, stream: m.p.stream }));
     const mtx = fakeMtx({ readers });
-    await pollOnce(m.ctx, mtx, pk());
+    await sweepReaders(m.ctx, mtx);
     expect(mtx.sessions).toEqual(['bad', 'mystery']);
     expect(m.ctx.readers.has('closed')).toBe(true);
-    await pollOnce(m.ctx, mtx, pk(), Date.now() + 16_000);
+    await sweepReaders(m.ctx, mtx, Date.now() + 16_000);
     expect(m.ctx.readers.has('closed')).toBe(false);
     expect(m.ctx.readers.has('ok')).toBe(true);
     m.db.setDelivery('direct');
     mtx.sessions.length = 0;
-    await pollOnce(m.ctx, mtx, pk());
+    await sweepReaders(m.ctx, mtx);
     expect(mtx.sessions).toEqual(['ok', 'bad', 'mystery']);
   });
 
@@ -343,6 +455,60 @@ describe('enforcement', () => {
       await sleep(40);
       expect(m.ctx.direct.online(m.p.stream)).toBeUndefined();
     } finally { stop(); }
+  });
+
+  it('kicks relay readers while the path list is failing', async () => {
+    const m = await mk();
+    const second = m.pd();
+    await m.hook({ id: 'ok' });
+    await m.hook({ id: 'bad', token: second.token });
+    const mtx = fakeMtx({ down: true, readers: [{ id: 'ok', stream: m.p.stream }, { id: 'bad', stream: m.p.stream }] });
+    const stop = startPoller(m.ctx, mtx as any, pk() as any, 10);
+    try {
+      m.db.revokeViewer(second.viewer.id);
+      await sleep(40);
+      expect(mtx.sessions).toContain('bad');
+      expect(mtx.sessions).not.toContain('ok');
+    } finally { stop(); }
+  });
+
+  it('kicks from its own records while the session list is failing, and locks no one out', async () => {
+    const m = await mk();
+    const second = m.pd();
+    for (let i = 0; i < 6; i++) await m.hook({ id: 's' + i });
+    await m.hook({ id: 'bad', token: second.token });
+    const mtx = fakeMtx();
+    mtx.readers = async () => { throw new Error('down'); };
+    m.ctx.kickReader = mtx.kickSession;
+    m.db.revokeViewer(second.viewer.id);
+    expect((await m.hook({ id: 's6' })).statusCode).toBe(401);
+    const stop = startPoller(m.ctx, mtx as any, pk() as any, 10);
+    try {
+      await sleep(40);
+      expect(mtx.sessions).toContain('bad');
+      expect(m.ctx.readers.has('bad')).toBe(false);
+      expect(mtx.sessions).not.toContain('s0');
+      // Sessions that may have closed cannot be told apart: the oldest makes room, and is kicked.
+      expect((await m.hook({ id: 's6' })).statusCode).toBe(200);
+      expect(mtx.sessions).toContain('s0');
+      expect([...m.ctx.readers.keys()]).toEqual(['s1', 's2', 's3', 's4', 's5', 's6']);
+      mtx.readers = async () => [];
+      await sleep(40);
+      expect((await m.hook({ id: 's7' })).statusCode).toBe(401);
+    } finally { stop(); }
+  });
+
+  it('refuses a pending offer with 404 when delivery returns to server', async () => {
+    const m = await mk();
+    await m.poll({ start: true });
+    const pending = m.ctx.direct.offer(m.p.stream, m.viewer.hash, SDP).then(() => 0, e => e.code);
+    sweepDirect(m.ctx);
+    expect(await pending).toBe(404);
+    m.db.setDelivery('both');
+    const revoked = m.ctx.direct.offer(m.p.stream, m.viewer.hash, SDP).then(() => 0, e => e.code);
+    m.db.revokeViewer(m.viewer.viewer.id);
+    sweepDirect(m.ctx);
+    expect(await revoked).toBe(403);
   });
 
   it('drops direct views when delivery returns to server', async () => {

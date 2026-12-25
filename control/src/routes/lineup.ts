@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../app.js';
+import { serverFresh } from '../live.js';
 import { hashToken, isToken } from '../tokens.js';
 import { html } from '../html.js';
 
@@ -33,8 +34,9 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
     const players = feeds(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
     if (!players) return reply.code(403).send();
     const delivery = ctx.db.delivery();
+    const fresh = serverFresh(ctx);
     return reply.send({ delivery, stun: ctx.cfg.stun, feeds: players.map(p => {
-      const live = ctx.live.get(p.stream);
+      const live = fresh ? ctx.live.get(p.stream) : undefined;
       // Ways to watch, best first.
       const paths = [
         delivery !== 'server' && ctx.direct.online(p.stream) && 'direct',

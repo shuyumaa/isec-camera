@@ -25,11 +25,27 @@ export function directRoutes(ctx: Ctx) {
 
     const player = (token: unknown) => isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
     const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link is not valid. Ask the admin for a new one.' });
+    const viewer = (req: FastifyRequest) => {
+      const token = bearer(req), hash = isToken(token) ? hashToken(token) : undefined;
+      return { hash, known: hash !== undefined && ctx.db.viewerScope(hash) !== undefined };
+    };
+    /** Per PD token and stream first, so a token looping on one stream does not use up its allowance for the others. */
+    const within = (which: 'offer' | 'end', req: FastifyRequest, stream: string) => {
+      const { hash, known } = viewer(req);
+      if (known && isStreamId(stream) && ctx.db.viewerAllows(hash!, stream) && !ctx.limit[`${which}Stream`].hit(hash + ':' + stream)) return false;
+      return ctx.limit[which].hit(known ? hash! : ipKey(req.ip));
+    };
+    const slow = (reply: FastifyReply) => reply.code(429).header('Retry-After', '2').send({ error: 'slow down' });
+    /** A player who is over a limit is still there. */
+    const limited = (reply: FastifyReply, p: { id: string; stream: string } | undefined) => {
+      if (p) ctx.direct.touch(p.stream, p.id);
+      return slow(reply);
+    };
 
     app.post('/api/player/direct', async (req, reply) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const p = player(b.token);
-      if (!ctx.limit.poll.hit(p?.id ?? ipKey(req.ip))) return reply.code(429).header('Retry-After', '2').send({ error: 'slow down' });
+      if (!ctx.limit.poll.hit(p?.id ?? ipKey(req.ip))) return limited(reply, p);
       if (!p) return gone(reply);
       const { tab, start, have, stop, delivery } = b;
       const bad = () => reply.code(400).send({ error: 'bad request' });
@@ -49,7 +65,7 @@ export function directRoutes(ctx: Ctx) {
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const p = player(b.token);
-      if (!ctx.limit.poll.hit(p ? 'answer:' + p.id : ipKey(req.ip))) return reply.code(429).header('Retry-After', '2').send({ error: 'slow down' });
+      if (!ctx.limit.answer.hit(p?.id ?? ipKey(req.ip))) return limited(reply, p);
       if (!p) return gone(reply);
       const sdp = b.refuse === true ? null : b.sdp;
       if (!isId(b.id) || (sdp !== null && !isSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
@@ -57,9 +73,10 @@ export function directRoutes(ctx: Ctx) {
     });
 
     app.delete<{ Params: { stream: string; id: string } }>('/api/direct/:stream/:id', async (req, reply) => {
-      const token = bearer(req);
-      if (!isToken(token)) return reply.code(403).send();
-      return reply.code(ctx.direct.end(req.params.id, hashToken(token)) ? 204 : 404).send();
+      const { hash } = viewer(req), { stream, id } = req.params;
+      if (!within('end', req, stream)) return slow(reply);
+      if (!hash) return reply.code(403).send();
+      return reply.code(ctx.direct.end(id, hash, stream) ? 204 : 404).send();
     });
 
     // Its own scope: this route takes SDP and nothing else.
@@ -68,20 +85,18 @@ export function directRoutes(ctx: Ctx) {
       sdpOnly.addContentTypeParser('application/sdp', { parseAs: 'string' }, (_req, body, done) => done(null, body));
 
       sdpOnly.post<{ Params: { stream: string } }>('/api/direct/:stream', { bodyLimit: BODY }, async (req, reply) => {
-        const token = bearer(req), { stream } = req.params;
-        const hash = isToken(token) ? hashToken(token) : undefined;
-        const known = hash !== undefined && ctx.db.viewerScope(hash) !== undefined;
-        if (!ctx.limit.offer.hit(known ? hash : ipKey(req.ip))) return reply.code(429).header('Retry-After', '2').send();
+        const { hash, known } = viewer(req), { stream } = req.params;
+        if (!within('offer', req, stream)) return slow(reply);
         const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
         if (!known || !allowed()) return reply.code(403).send();
         if (ctx.db.delivery() === 'server') return reply.code(404).send();
         if (!isSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
-          const { id, sdp } = await ctx.direct.offer(stream, hash, req.body);
+          const { id, sdp } = await ctx.direct.offer(stream, hash!, req.body, signal);
           // Access or delivery may have changed, or the viewer left, while the player was answering.
           const status = !allowed() ? 403 : ctx.db.delivery() === 'server' || signal.aborted ? 404 : 201;
-          if (status !== 201) { ctx.direct.end(id, hash); return reply.code(status).send(); }
+          if (status !== 201) { ctx.direct.end(id, hash!); return reply.code(status).send(); }
           return reply.code(201).header('Location', `/api/direct/${stream}/${id}`).type('application/sdp').send(sdp);
         } catch (e) {
           if (e instanceof DirectError) return reply.code(e.code).send();

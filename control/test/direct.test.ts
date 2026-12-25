@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createDirect, DirectError, MAX_VIEWS } from '../src/direct.js';
+import { createDirect, DirectError, MAX_VIEWS, MAX_VIEWS_PER_TOKEN, VIEW_MEMORY_MS } from '../src/direct.js';
 
 const S = 'aaaaaaaaaaaa';
 const mk = (opts = {}) => {
@@ -202,5 +202,76 @@ describe('direct view broker', () => {
     expect(d.online(S)).toMatchObject({ player: 'p2', views: 0 });
     d.drop(S);
     await next;
+  });
+
+  it('lets one viewer token hold three of a player\'s views', async () => {
+    const { d, state } = mk();
+    await state({ start: true });
+    expect(MAX_VIEWS_PER_TOKEN).toBe(3);
+    for (let i = 0; i < MAX_VIEWS_PER_TOKEN; i++) d.offer(S, 'greedy', 'v=0').catch(() => {});
+    expect(await code(d.offer(S, 'greedy', 'v=0'))).toBe(503);
+    d.offer(S, 'other', 'v=0').catch(() => {});
+    expect(d.online(S)!.views).toBe(MAX_VIEWS);
+    d.drop(S);
+  });
+
+  it('removes a pending view when its viewer disconnects', async () => {
+    const { d, state } = mk({ holdMs: 5000, answerMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const gone = new AbortController();
+    const answer = d.offer(S, 'v1', 'v=0', gone.signal);
+    const { offers } = await state();
+    const held = state({ have: [offers[0]!.id] });
+    gone.abort();
+    expect(await code(answer)).toBe(404);
+    expect((await held).keep).toEqual([]);
+    expect(await code(d.offer(S, 'v1', 'v=0', gone.signal))).toBe(404);
+    expect(d.online(S)!.views).toBe(0);
+  });
+
+  it('remembers an offline station and its views, so a returning tab keeps its pictures', async () => {
+    const { d, state, poll, answered } = mk({ ttlMs: 40, memoryMs: 400 });
+    expect(VIEW_MEMORY_MS).toBe(75_000);
+    await state({ start: true });
+    const id = await answered();
+    const before = d.online(S)!.since;
+    await sleep(60);
+    expect(d.online(S)).toBeUndefined();
+    expect(await code(d.offer(S, 'v2', 'v=0'))).toBe(404);
+    expect(await poll({ tab: 't2' })).toBe('replaced');
+    expect((await state({ have: [id] })).keep).toEqual([id]);
+    expect(d.online(S)!.views).toBe(1);
+    expect(d.online(S)!.since).toBeGreaterThan(before);
+  });
+
+  it('keeps enforcing while a station is offline, and forgets it in the end', async () => {
+    const { d, state, answered } = mk({ ttlMs: 30, memoryMs: 150 });
+    await state({ start: true });
+    const a = await answered('gone'), b = await answered('stays', [a]);
+    await sleep(40);
+    d.sweep({ station: () => true, view: hash => hash !== 'gone' });
+    expect((await state({ have: [a, b] })).keep).toEqual([b]);
+    await sleep(200);
+    expect((await state({ have: [b] })).keep).toEqual([]);
+  });
+
+  it('counts a touch as the player still being there', async () => {
+    const { d, state } = mk({ holdMs: 10, ttlMs: 60 });
+    await state({ start: true });
+    for (let i = 0; i < 4; i++) { await sleep(25); d.touch(S, 'p1'); }
+    expect(d.online(S)).toBeDefined();
+    await sleep(80);
+    d.touch(S, 'somebody-else');
+    expect(d.online(S)).toBeUndefined();
+    d.touch(S, 'p1');
+    expect(d.online(S)).toBeDefined();
+  });
+
+  it('ends a view only on the stream it belongs to', async () => {
+    const { d, state, answered } = mk();
+    await state({ start: true });
+    const id = await answered();
+    expect(d.end(id, 'v1', 'bbbbbbbbbbbb')).toBe(false);
+    expect(d.end(id, 'v1', S)).toBe(true);
   });
 });

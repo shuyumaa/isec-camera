@@ -28,7 +28,7 @@ export interface Config {
 export interface Ctx {
   db: Db; cfg: Config; keyring: Keyring; box: ReturnType<typeof createBox>;
   totpUsed: TotpStore;
-  limit: Record<'login' | 'loginUser' | 'player' | 'stats' | 'poll' | 'offer', Limiter>;
+  limit: Record<'login' | 'loginUser' | 'player' | 'stats' | 'poll' | 'answer' | 'offer' | 'offerStream' | 'end' | 'endStream', Limiter>;
   login: { run<T>(fn: () => Promise<T>): Promise<T> };
   lastPoll: number | null;
   strikes: Map<string, number>;
@@ -36,6 +36,8 @@ export interface Ctx {
   reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
   readers: Map<string, { hash: string; stream: string; at: number }>; // relay session id -> who the hook let in
+  readersDown: boolean;                       // the last attempt to list relay sessions failed
+  kickReader: (id: string) => Promise<boolean>;
   /** Kick the live session and stop packaging. Resolves false if MediaMTX could not be told (the poller retries). */
   onRevoke: (stream: string) => Promise<boolean>;
 }
@@ -45,11 +47,14 @@ export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img
 
 export function makeCtx(db: Db, cfg: Config): Ctx {
   const ctx: Ctx = {
-    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, lastPoll: null, strikes: new Map(), live: new Map(), reported: new Map(), direct: createDirect(), readers: new Map(),
+    db, cfg, keyring: createKeyring(cfg.keysDir), box: createBox(cfg.dataKey), totpUsed: { get: id => db.totpStep(id), set: (id, step) => db.setTotpStep(id, step) }, lastPoll: null, strikes: new Map(), live: new Map(), reported: new Map(), direct: createDirect(), readers: new Map(), readersDown: false, kickReader: async () => false,
     limit: {
       login: createLimiter(5, 60_000), loginUser: createLimiter(10, 15 * 60_000),
       player: createLimiter(30, 60_000), stats: createLimiter(30, 60_000),
-      poll: createLimiter(120, 60_000), offer: createLimiter(240, 60_000),
+      poll: createLimiter(240, 60_000), answer: createLimiter(240, 60_000),
+      // Each offer or hang-up wakes the player's poll, so one viewer must not be able to spend the player's budget.
+      offer: createLimiter(240, 60_000), offerStream: createLimiter(20, 60_000),
+      end: createLimiter(240, 60_000), endStream: createLimiter(20, 60_000),
     },
     login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
     onRevoke: async stream => { ctx.direct.drop(stream); return true; },

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Ctx, LiveInfo } from '../app.js';
 import { requireAdmin } from './auth.js';
+import { serverFresh } from '../live.js';
 import { newToken, isStreamId } from '../tokens.js';
 import { DELIVERIES, type Delivery, type Player } from '../db.js';
 import { dashboardPage } from '../views/pages.js';
@@ -31,7 +32,9 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       return { since: station.since, bytesReceived: 0, bitrateKbps: sent?.kbps ?? 0, codec: '', packaging: false, direct: true,
         ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) };
     };
-    const players = ctx.db.listPlayers().map(p => ({ ...p, live: ctx.live.get(p.stream) ?? direct(p) }));
+    // In direct mode there is no server feed, so what MediaMTX last reported must not stand in for one.
+    const stale = delivery === 'direct' && !serverFresh(ctx, now);
+    const players = ctx.db.listPlayers().map(p => ({ ...p, live: (stale ? null : ctx.live.get(p.stream)) ?? direct(p) }));
     return reply.headers(noStore).send({ delivery, players, viewers: ctx.db.listViewers(), origin: ctx.cfg.publicOrigin, now: Date.now(), lastPoll: ctx.lastPoll });
   });
 

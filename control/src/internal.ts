@@ -36,9 +36,14 @@ export async function buildInternal(ctx: Ctx) {
         if (b.protocol !== 'webrtc' || typeof id !== 'string' || !ID_RE.test(id) || !isToken(b.token) || ctx.db.delivery() === 'direct') return deny();
         const hash = hashToken(b.token);
         if (!ctx.db.viewerAllows(hash, stream)) return deny();
-        let others = 0;
-        for (const [k, r] of ctx.readers) if (k !== id && r.hash === hash && r.stream === stream) others++;
-        if (others >= MAX_READERS) return deny();
+        const others = [...ctx.readers].filter(([k, r]) => k !== id && r.hash === hash && r.stream === stream);
+        if (others.length >= MAX_READERS) {
+          // While sessions cannot be listed, closed ones are never forgotten: the oldest makes room.
+          if (!ctx.readersDown) return deny();
+          const oldest = others[0]![0];
+          ctx.readers.delete(oldest);
+          void ctx.kickReader(oldest).catch(() => false);
+        }
         ctx.readers.set(id, { hash, stream, at: Date.now() });
         return reply.code(200).send();
       }
