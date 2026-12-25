@@ -10,8 +10,9 @@ async function mk(ops?: string) {
   const { cookie, csrf } = await login(m.app, m.secret);
   const admin = (method: 'GET' | 'POST', url: string, payload?: object) => m.app.inject({ method, url, headers: { cookie, 'x-csrf': csrf, origin: ORIGIN }, ...(payload ? { payload } : {}) });
   const post = (url: string, payload: object) => m.app.inject({ method: 'POST', url, headers: { origin: ORIGIN }, payload });
-  // Signing in used this half minute's code; the next one is accepted too.
-  const code = (ahead = 1) => totpAt(m.secret, Date.now() + ahead * 30_000);
+  // Signing in used up one code; the one after it is accepted.
+  const used = m.db.totpStep(m.db.adminByUsername('sean')!.id)!;
+  const code = (after = 1) => totpAt(m.secret, (used + after) * 30_000);
   return { ...m, admin, post, code, cookie };
 }
 
@@ -25,11 +26,12 @@ describe('admin accounts', () => {
     const join = (over: object) => m.post('/api/join', { token, password: 'a long password', code: totpAt(open.secret, Date.now()), ...over });
     expect((await join({ password: 'short' })).statusCode).toBe(400);
     expect((await join({ code: '000000' })).statusCode).toBe(400);
-    expect((await join({})).statusCode).toBe(200);
+    const at = Date.now();
+    expect((await join({ code: totpAt(open.secret, at) })).statusCode).toBe(200);
     expect((await join({})).statusCode).toBe(404);
     const signIn = (code: string) => m.app.inject({ method: 'POST', url: '/login', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ username: 'pd-one', password: 'a long password', totp: code }).toString() });
-    expect((await signIn(totpAt(open.secret, Date.now()))).statusCode).toBe(401);          // that code joined already
-    expect((await signIn(totpAt(open.secret, Date.now() + 30_000))).statusCode).toBe(303);
+    expect((await signIn(totpAt(open.secret, at))).statusCode).toBe(401);          // that code joined already
+    expect((await signIn(totpAt(open.secret, at + 30_000))).statusCode).toBe(303);
   });
   it('needs a fresh code to add or remove, not just an open browser', async () => {
     const m = await mk();
