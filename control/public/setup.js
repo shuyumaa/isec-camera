@@ -1,4 +1,5 @@
 import { post } from './player-core.js';
+import { lightAdvice } from './light.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
@@ -21,9 +22,10 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
   const p = text => el('p', { textContent: text });
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
-  function go(next) { step = next; note = ''; render(true); }
+  function go(next) { step = next; note = ''; cue(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
   function open(next) { then = next; go('camera'); openCamera(); }
-  function cue(text) { $('cue').hidden = !text; $('cue').textContent = text ?? ''; }
+  /** What to do, over the picture. `phase` is what the ring around the face shows meanwhile. */
+  function cue(text, phase = '') { $('cue').hidden = !text; $('cue').textContent = text ?? ''; $('guide').dataset.phase = phase; }
 
   /** Which picture of Tally, what the step says, and what can be done. */
   function view() {
@@ -36,14 +38,14 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
       case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? p(t('su-passed')) : '', p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p', mobile)), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
   function checkView() {
     if (check.state === 'review') return ['wait', t('su-wait'), p(t('su-wait-p'))];
     if (check.state === 'refused') return ['oops', t('su-refused'), p(t('su-refused-p'))];
-    if (busy) return ['check', t('su-check'), p(t('su-working'))];
+    if (busy) return ['check', t('su-check'), hasCamera() ? '' : p(t('su-working'))]   /* or else the picture says it */;
     const ask = button('su-ask', () => send(() => post('/api/player/check/ask', { token, device })), 'secondary'), hi = t('su-first', session.name);
     if (note) return ['oops', t('su-oops'), p(note()), acts(button('su-again', shoot), ask)];
     const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', shoot);
@@ -78,18 +80,53 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     delete root.dataset.step;
     root.classList.remove('solo');
     panel.hidden = $('guide').hidden = true; stage.hidden = controls.hidden = $('state').hidden = false;
-    cue();
+    cue(); screenLight(false);
+  }
+
+  // ---- light ----
+  // Judged here, so that a picture nobody could recognise costs neither a try nor the server's time.
+  const tiny = Object.assign(document.createElement('canvas'), { width: 48, height: 48 }).getContext('2d', { willReadFrequently: true });
+  function light() {
+    if (!video.videoWidth) return '';
+    square(tiny, 48);
+    return lightAdvice(tiny.getImageData(0, 0, 48, 48).data, 48);
+  }
+  /** The whole page turns white: up close, a screen lights a face quite well. */
+  function screenLight(on) { document.documentElement.toggleAttribute('data-light', on); }
+  async function watchLight() {
+    while (step === 'place') { const bad = light(); cue(bad && t('su-l-' + bad)); await wait(800); }
+  }
+  /** Waits for better light, but only so long: an odd room must not keep anyone out. */
+  async function lit() {
+    for (let i = 0; i < 16; i++) {
+      const bad = light();
+      if (!bad) return;
+      if (bad !== 'bright') screenLight(true);
+      cue(t('su-l-' + bad), 'light');
+      await wait(500);
+    }
   }
 
   // ---- the check ----
-  function shot(context) {
+  function square(context, size) {
     const s = Math.min(video.videoWidth, video.videoHeight);
-    context.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, SIZE, SIZE);
+    context.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, size, size);
+  }
+  function shot(context) {
+    square(context, SIZE);
     const rgba = context.getImageData(0, 0, SIZE, SIZE).data, rgb = new Uint8Array(SIZE * SIZE * 3);
     for (let i = 0, j = 0; i < rgba.length; i += 4) { rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2]; }
     return rgb;
   }
-  async function countdown(k, from = 3) { for (let n = from; n; n--) { cue(`${t(k)}  ${n}`); await wait(900); } }
+  /** Counts down while the ring fills, takes the picture, and ticks it off. */
+  async function picture(context, side, from = 3) {
+    $('guide').style.setProperty('--sweep', `${from * 900}ms`);
+    for (let n = from; n; n--) { cue(`${t('su-' + side)}  ${n}`, side); await wait(900); }
+    const rgb = shot(context);
+    navigator.vibrate?.(40);
+    cue(t('su-got'), 'got'); await wait(700);
+    return rgb;
+  }
 
   function shoot(first) {
     // The first time, the camera has only just opened: leave time to get into the oval.
@@ -99,12 +136,13 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
       const begun = await post('/api/player/check/begin', { token, device });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
-      await countdown('su-front', first === true ? 5 : 3);
-      const front = shot(context), both = new Uint8Array(front.length * 2);
+      await wait(600);   // a camera needs a moment to find its exposure
+      await lit();
+      const front = await picture(context, 'front', first === true ? 5 : 3), both = new Uint8Array(front.length * 2);
       both.set(front);
       if (check.mode === 'manual') both.set(front, front.length);   // one picture is enough for a person
-      else { await countdown('su-' + begun.body.side); both.set(shot(context), front.length); }
-      cue(t('su-working'));
+      else both.set(await picture(context, begun.body.side), front.length);
+      cue(t('su-working'), 'work');
       return post('/api/player/check', null, { body: both, signal: AbortSignal.timeout(45_000), headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': begun.body.id } });
     });
   }
@@ -112,6 +150,7 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     if (busy) return;
     busy = true; render();
     const r = await run().catch(() => null);
+    if (r?.ok && r.body.state === 'passed' && step === 'check') { cue(t('su-yes'), 'yes'); await wait(1300); }
     busy = false; cue();
     if (step !== 'check') return;
     if (!r?.ok) note = () => t('su-late');

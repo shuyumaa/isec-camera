@@ -167,6 +167,26 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await api(`/api/players/${r.player.id}/revoke`, {});
   ok('when no direct path exists, the picture goes through the relay, still encrypted between the browsers');
 
+  // Hidden addresses: open views reconnect through the relay, and neither side is told where the other is.
+  await api('/api/settings/addresses', { hide: true });
+  const met = p => p.evaluate(async () => {
+    const pc = window.connections()[0], all = [];
+    (await pc?.getStats())?.forEach(x => all.push(x));
+    const pair = all.find(x => x.type === 'candidate-pair' && x.nominated);
+    return pair && { types: [pair.localCandidateId, pair.remoteCandidateId].map(id => all.find(x => x.id === id).candidateType).join(), told: pc.remoteDescription.sdp };
+  });
+  for (const [who, p] of [['viewer', single], ['player', cam]]) {
+    const { told } = await until(async () => { const m = await met(p); return m?.types === 'relay,relay' ? m : null; }, 30000, who + ' moves to the relay');
+    const relayIp = '172.30.0.13', others = told.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b|[\w-]+\.local\b/g).filter(x => ![relayIp, '0.0.0.0', '127.0.0.1'].includes(x));
+    assert.ok(told.includes(`${relayIp} `) && !/typ (host|srflx|prflx)/.test(told), who + ' was told ' + told);
+    assert.deepEqual(others, [], who + ' was told another address');
+  }
+  await until(() => advancing(single), 30000, 'plays with addresses hidden');
+  await api('/api/settings/addresses', { hide: false });
+  await until(async () => { const m = await met(cam); return m && !m.types.includes('relay'); }, 40000, 'direct again');
+  await until(() => advancing(single), 30000, 'plays directly again');
+  ok('with IP addresses hidden, open views move to the relay and neither side learns an address');
+
   // Not even the relay can be reached: both sides must say so.
   const c = await api('/api/players', { name: 'Blocked Player' });
   const blockedCam = await goLive(c.link);

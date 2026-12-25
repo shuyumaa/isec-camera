@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import type { Config } from './app.js';
+import type { Config, Ctx } from './app.js';
 
 const HOUR = 3600;
 const hmac = (alg: string, key: string, v: string) => createHmac(alg, key).update(v);
@@ -19,3 +19,9 @@ export function iceServers(cfg: Config, owner: string, now = Date.now()) {
   const username = `${(Math.floor(now / 1000 / HOUR) + 13) * HOUR}:${hmac('sha256', turnSecret(cfg), owner).digest('base64url').slice(0, 16)}`;
   return [{ urls: cfg.stun }, { urls: cfg.turn, username, credential: hmac('sha1', turnSecret(cfg), username).digest('base64') }];
 }
+
+export const HIDE_IPS = 'hide-ips';
+/** Whether players and viewers may only meet at the relay, so that neither learns the other's address. */
+export const hidesIps = (ctx: Ctx) => ctx.db.setting(HIDE_IPS) === 'on';
+/** Without a STUN server in the list, the pages use the relay alone. */
+export const iceFor = (ctx: Ctx, owner: string) => iceServers(ctx.cfg, owner).slice(hidesIps(ctx) ? 1 : 0);

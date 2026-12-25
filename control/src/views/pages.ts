@@ -68,6 +68,8 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic, then an admin</strong><span>Face recognition first. You decide after three misses.</span></label>
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>An admin decides</strong><span>You compare the pictures. No face recognition.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong><span>Anyone with the link can go live.</span></label></div></section>
+<section class="setting" aria-labelledby="s-connection"><div><h2 id="s-connection">Connection</h2></div>
+<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Players and viewers can’t find each other’s. Video then passes through this server, still encrypted. Switching reconnects every camera.</span></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><div><h2 id="s-admins">Admins</h2></div>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin’s username<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
@@ -170,7 +172,7 @@ export function playerPage(): Safe {
 <div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span>
 <button id="lang" class="btn ghost lang" type="button" lang="zh-CN">中文</button></div>
 <div class="stage"><video id="preview" autoplay muted playsinline></video><div class="hint" id="hint"><p id="hint-text" data-t="checking" role="status">Checking your link…</p>
-<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" hidden></div><p class="cue" id="cue" role="status" hidden></p></div>
+<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" aria-hidden="true" hidden><span class="way"><i></i><i></i><i></i></span><b class="tick"></b></div><p class="cue" id="cue" role="status" hidden></p></div>
 <section class="setup" id="setup" aria-labelledby="su-h" hidden><div class="progress" id="su-bar" role="img"><i></i><i></i><i></i><i></i></div>
 <img class="tally" id="su-img" alt="" width="520" height="520"><h2 id="su-h" tabindex="-1"></h2><div id="su-body" class="setup"></div></section>
 <div class="p-controls">

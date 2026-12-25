@@ -6,6 +6,10 @@ for (const r of document.querySelectorAll('[name=mode]')) r.onchange = async () 
   try { await api('POST', '/api/settings/face', { mode: r.value }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
 };
+$('hide-ips').onchange = async () => {
+  try { await api('POST', '/api/settings/addresses', { hide: $('hide-ips').checked }); toast('Saved'); } catch (e) { toast(e.message); }
+  refresh();
+};
 submit($('invite'), async ({ username, code }) => {
   link = (await api('POST', '/api/admins', { username, code })).link;
   $('invite').reset();
@@ -33,6 +37,7 @@ press($('logs'), async () => {
 
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
+  $('hide-ips').checked = data.hideIps;
   const key = JSON.stringify([data.admins, data.invites, data.me]);
   if (key !== previous) {
     previous = key;

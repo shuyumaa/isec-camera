@@ -16,6 +16,25 @@ async function mk(ops?: string) {
   return { ...m, admin, post, code, cookie };
 }
 
+describe('hiding IP addresses', () => {
+  it('is off at first, needs an admin, and reconnects open views when it changes', async () => {
+    const m = await mk(), url = '/api/settings/addresses';
+    const hidden = async () => (await m.admin('GET', '/api/settings')).json().hideIps;
+    expect(await hidden()).toBe(false);
+    expect((await m.post(url, { hide: true })).statusCode).toBe(401);
+    expect((await m.admin('POST', url, { hide: 'yes' })).statusCode).toBe(400);
+    const { stream, id } = m.db.createPlayer('a', 'h');
+    m.ctx.direct.poll({ stream, player: id, tab: 't', start: true, have: [] });
+    const view = m.ctx.direct.offer(stream, 'viewer', 'v=0').then(() => 0, e => e.code);
+    expect((await m.admin('POST', url, { hide: true })).statusCode).toBe(200);
+    expect(await view).toBe(403);
+    expect(m.ctx.direct.online(stream)).toMatchObject({ views: 0 });
+    expect(await hidden()).toBe(true);
+    await m.admin('POST', url, { hide: false });
+    expect(await hidden()).toBe(false);
+  });
+});
+
 describe('admin accounts', () => {
   it('an invite lets someone choose their own password, once', async () => {
     const m = await mk();

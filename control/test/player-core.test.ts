@@ -21,7 +21,7 @@ describe('player-core', () => {
   });
   it('limits a view and leaves shrinking the picture to createEaser', () => {
     const p = limitEncoding({ transactionId: 'x', encodings: [{ active: true }] }, { kbps: 1200, fps: 30, scale: 1.5 });
-    expect(p).toEqual({ transactionId: 'x', degradationPreference: 'maintain-resolution', encodings: [{ active: true, maxBitrate: 1_200_000, maxFramerate: 30, scaleResolutionDownBy: 1.5 }] });
+    expect(p).toEqual({ transactionId: 'x', degradationPreference: 'maintain-resolution', encodings: [{ active: true, networkPriority: 'high', maxBitrate: 1_200_000, maxFramerate: 30, scaleResolutionDownBy: 1.5 }] });
     expect(limitEncoding({}, { kbps: 1200, fps: 30, scale: 1 })).toEqual({ degradationPreference: 'maintain-resolution' });   // no encodings yet
   });
   describe('easing a view that loses frames', () => {

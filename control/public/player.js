@@ -70,7 +70,7 @@ async function init() {
   ui.who.textContent = session.name;
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
-  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), lang: () => lang, openCamera, hasCamera: () => !!stream, closeCamera: releaseCamera, goLive: start });
+  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), lang: () => lang, openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, goLive: start });
   sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
@@ -133,8 +133,11 @@ async function openCamera() {
     track.contentHint = 'motion';
     track.addEventListener('ended', () => {
       if (track !== stream?.getVideoTracks()[0]) return;
+      if (document.hidden) return say('paused', 'warn');   // the phone took it: comeBack() opens it again
       stop(); releaseCamera(); fatal('unplugged');
     });
+    track.addEventListener('mute', () => { if (live) say('paused', 'warn'); });
+    track.addEventListener('unmute', () => { if (msgKey === 'paused') say(''); });
     ui.video.srcObject = stream; ui.hint.hidden = true; setup.cameraReady();
     if (live) {
       // Not awaited: replaceTrack never settles on a connection that closes meanwhile.
@@ -152,7 +155,7 @@ async function openCamera() {
     ui.go.disabled = revoked || !stream;
     ui.quality.disabled = revoked || live;
     buttons.forEach(b => { b.disabled = revoked; b.setAttribute('aria-pressed', String(pick.facing === b.dataset.facing)); });
-    listCameras();
+    listCameras(); keepAwake();
   }
 }
 
@@ -193,7 +196,7 @@ function ended(why) {
   if (why === 'over' || why === 'check') { stop(); return why === 'over' ? setup.over() : setup.recheck(); }
   revoked = why === 'revoked'; stop();
   if (!revoked) return say('replaced', 'warn');
-  releaseCamera();
+  releaseCamera(); keepAwake();
   try { sessionStorage.removeItem(KEY); } catch {}
   hint('revoked'); setState('revokedBadge'); ui.go.disabled = ui.cam.disabled = ui.quality.disabled = true;
   ui.facing.hidden = true; ui.pre.textContent = '';
@@ -220,21 +223,31 @@ function showLive() {
   else if (online && msgKey !== 'unreachable') say('waiting');
 }
 
+/** Keeps the screen on, undimmed, for as long as the camera is. A phone whose screen goes off stops sending. */
 async function keepAwake() {
-  if (!live || wake || document.hidden || !navigator.wakeLock) return;
+  if (!stream) { wake?.release().catch(() => {}); wake = null; return; }
+  if (wake || document.hidden) return;
   try {
-    const lock = await navigator.wakeLock.request('screen');
-    if (!live || wake) { await lock.release(); return; }
-    wake = lock;
+    const lock = wake = await navigator.wakeLock.request('screen');
     lock.addEventListener('release', () => { if (wake === lock) wake = null; });
-  } catch { /* optional */ }
+    if (msgKey === 'awake') say('');
+    if (!stream) keepAwake();
+  } catch { if (live && mobile && !msgKey) say('awake', 'warn'); }
+}
+
+/** Phones stop the camera of a page that isn't in front, and some don't start it again. */
+async function comeBack() {
+  if (live) sharer.wake();
+  await new Promise(r => setTimeout(r, 1000));
+  const track = stream?.getVideoTracks()[0];
+  if (!document.hidden && track && (track.readyState === 'ended' || track.muted)) await openCamera();
+  if (msgKey === 'paused') say('');
 }
 
 function start() {
   if (!stream || opening || revoked) return;
   live = true;
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
-  keepAwake();
   statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 1000);
   online = false; views = 0;
   say(''); setState('connecting');
@@ -244,7 +257,6 @@ function start() {
 function stop() {
   live = false; endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
   measured = null; lastReport = 0; $('stats').hidden = true;
-  wake?.release?.().catch(() => {}); wake = null;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
   ui.go.disabled = opening || !stream;
   ui.quality.disabled = opening;
@@ -281,7 +293,7 @@ async function stats() {
   showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codecs.get(out.codecId));
   if (from.transport?.state === 'connected') {
     const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
-    if (msgKey === 'ending') { /* the countdown matters more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
+    if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
   if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps);
 }
@@ -311,7 +323,8 @@ ui.quality.addEventListener('change', () => openCamera());
 addEventListener('pagehide', () => { stop(); releaseCamera(); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('orientationchange', () => setTimeout(() => stream && showPreflight(), 300));
-document.addEventListener('visibilitychange', keepAwake);
+document.addEventListener('visibilitychange', () => { keepAwake(); if (!document.hidden) comeBack(); });
+setInterval(keepAwake, 15_000);   // a phone may refuse for a while, to save its battery
 init();
 
 // A second link opened in this tab must replace the previous session.

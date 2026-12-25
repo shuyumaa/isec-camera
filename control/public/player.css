@@ -1,4 +1,5 @@
 /* The player page: setup, then the camera. */
+@property --arc { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
 @layer layout {
   /* Player page */
   .player-wrap { container-type: inline-size; }
@@ -54,12 +55,48 @@
   .player:not(.solo) .tally { inline-size: 7.5rem; }
   .player[data-step=place]:not(.solo) .tally { inline-size: 5.5rem; }
   [data-step=place] .setup { order: 1; }   /* after the choice of camera */
+  .setup .done { display: flex; align-items: center; gap: var(--s2); }
+  .setup .done::before { content: ""; flex: none; inline-size: 1.375rem; block-size: 1.375rem; border-radius: 50%; background: var(--check) center / 70% no-repeat var(--success); }
   .guide { position: absolute; block-size: 82%; aspect-ratio: 3 / 4; border: 3px dashed #fff; border-radius: 50%; }
   /* On an upright phone, a check shows exactly the square that is compared. */
   @container (max-width: 53.99rem) {
     [data-step=check] .stage { inline-size: min(100%, 52dvh); justify-self: center; aspect-ratio: 1; }
     [data-step=check] .stage video { object-fit: cover; }
   }
+  /* The check: only the circle that matters shows, in a ring of marks that fills while you hold still or turn. */
+  .guide > * { display: none; }
+  [data-step=check] { --around: var(--body); }
+  [data-step=check] .stage { background: var(--around); border-radius: 0; }
+  [data-step=check] .stage video { scale: -1 1; }   /* like a mirror, so that turning left moves left */
+  [data-step=check] .guide { block-size: 72%; aspect-ratio: 1; border: 0; translate: 0 -5%; box-shadow: 0 0 0 100vmax var(--around); transition: box-shadow var(--medium); }
+  [data-step=check] .guide::before {
+    content: ""; position: absolute; inset: -1.375rem; border-radius: 50%; --at: 0deg;
+    background: conic-gradient(from calc(var(--at) - var(--arc) / 2), var(--success) var(--arc), var(--border-control) 0);
+    mask: radial-gradient(closest-side, #0000 calc(100% - .875rem), #000 0), repeating-conic-gradient(from -.8deg, #000 0 1.6deg, #0000 0 5deg);
+    mask-composite: intersect;
+  }
+  [data-step=check] .guide:is([data-phase=front], [data-phase=left], [data-phase=right])::before { --arc: 360deg; transition: --arc var(--sweep, 2.7s) linear; }
+  [data-step=check] .guide[data-phase=left]::before { --at: 270deg; --arc: 150deg; }
+  [data-step=check] .guide[data-phase=right]::before { --at: 90deg; --arc: 150deg; }
+  [data-step=check] .guide:is([data-phase=got], [data-phase=yes])::before { --arc: 360deg; }
+  [data-step=check] .cue { padding: var(--s2); background: var(--around); color: var(--text); }
+  /* Arrows towards the side to turn to */
+  [data-step=check] .guide:is([data-phase=left], [data-phase=right]) .way { display: flex; position: absolute; inset-block: 0; inset-inline-start: 5%; align-items: center; gap: .125rem; }
+  [data-step=check] .guide[data-phase=right] .way { inset-inline: auto 5%; rotate: 180deg; }
+  [data-step=check] .way i { inline-size: 1.25rem; block-size: 1.25rem; border: solid #fff; border-width: .3rem 0 0 .3rem; border-radius: .2rem; rotate: -45deg; filter: drop-shadow(0 0 3px #0009); margin-inline-end: -.375rem; }
+  [data-step=check] .guide:is([data-phase=got], [data-phase=yes]) .tick { display: block; position: absolute; inset: 0; margin: auto; inline-size: 34%; aspect-ratio: 1; border-radius: 50%; background: var(--check) center / 62% no-repeat var(--success); }
+  [data-step=check] .guide[data-phase=yes] .tick { inline-size: 52%; }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-step=check] .way i { animation: way 1.2s infinite var(--ease); }
+    [data-step=check] .way i:nth-child(2) { animation-delay: -.15s; }
+    [data-step=check] .way i:nth-child(1) { animation-delay: 0s; }
+    [data-step=check] .way i:nth-child(3) { animation-delay: -.3s; }
+    [data-step=check] .tick { animation: tick .45s cubic-bezier(.3, 1.6, .5, 1); }
+  }
+  @keyframes way { 0% { opacity: .25; translate: .5rem 0; } 50% { opacity: 1; translate: 0 0; } 100% { opacity: .25; translate: -.5rem 0; } }
+  @keyframes tick { from { opacity: 0; scale: .4; } }
+  /* Too dark: the page becomes a lamp. */
+  :root[data-light] { color-scheme: light; --body: #fff; --surface: #fff; --text: #000; --text-2: #474747; --neutral: #0000000f; --accent: #1b1b1b; --on-accent: #fff; --border-control: #d4d4d4; --success: #1a8f46; }
   .cue { position: absolute; inset: auto 0 0; padding: var(--s3); background: #000000b3; color: #fff; font-size: 1.25rem; font-weight: 600; text-align: center; }
   @container (min-width: 54rem) {
     .player:not(.solo) #setup { grid-area: 2 / 2 / 4; }
@@ -72,6 +109,10 @@
     .player-wrap .player[data-step] .p-controls { grid-area: 3 / 2; }
     .player[data-step]:not(.solo) .stage { grid-area: 2 / 1 / 5; position: sticky; inset-block-start: var(--s2); }
     .player[data-step]:not(.solo) #su-img { inline-size: 4.5rem; }
+    .player[data-step=check]:not(.solo) .stage { inline-size: min(100%, 100dvh - 7.5rem); aspect-ratio: 1; }
+    [data-step=check] .guide { block-size: 68%; translate: 0 -8%; }
+    [data-step=check] .guide::before { inset: -1.125rem; }
+    [data-step=check] .cue { padding: 0; font-size: 1rem; }
     .solo { grid-template-columns: minmax(0, 40rem) !important; }
     .solo #setup { grid-template-columns: 11rem minmax(0, 1fr); column-gap: var(--s6); align-items: start; }
     .solo .progress { grid-column: 1 / -1; }
