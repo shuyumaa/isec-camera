@@ -6,26 +6,24 @@ import type { Keyring } from './keys.js';
 import { isStreamId } from './tokens.js';
 
 const ROTATE_MS = 10 * 60_000;
-interface Job { proc?: ChildProcess; codec: string; stopping: boolean; restarts: number; rotate: NodeJS.Timeout; restartTimer?: NodeJS.Timeout }
+interface Job { proc?: ChildProcess; stopping: boolean; restarts: number; rotate: NodeJS.Timeout; restartTimer?: NodeJS.Timeout }
 export type Packager = ReturnType<typeof createPackager>;
 
-/** One ffmpeg per live stream: RTSP (internal) → AES-128 HLS on tmpfs. H.264 is remuxed (-c copy), never re-encoded. */
+/** One ffmpeg per live stream: RTSP (internal) → AES-128 HLS on tmpfs. H.264 is copied (-c copy). Nothing is ever
+ * transcoded: a camera sending another codec gets no HLS and is shown by the live view only. */
 export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: string; onEvent?: (stream: string, msg: string) => void }) {
   const jobs = new Map<string, Job>();
   const stopping = new Map<string, Promise<void>>();
   const hlsRoot = resolve(o.cfg.hlsDir);
   const log = o.onEvent ?? (() => {});
 
-  function args(stream: string, codec: string): string[] {
+  function args(stream: string): string[] {
     if (!isStreamId(stream)) throw new Error('bad stream');
     const u = new URL(o.cfg.mtxRtsp);
     const src = `${u.protocol}//${encodeURIComponent(o.cfg.readUser)}:${encodeURIComponent(o.cfg.readPass)}@${u.host}/live/${stream}`;
     const dir = join(hlsRoot, stream);
-    const video = codec === 'H264' ? ['-c:v', 'copy']
-      // fallback for non-H.264 browsers: never transcode above 1080p30 (CPU is shared by every stream)
-      : ['-vf', "scale=-2:'min(1080,ih)',fps=30", '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '60', '-sc_threshold', '0', '-b:v', '6M', '-maxrate', '8M', '-bufsize', '12M'];
     return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-rtsp_transport', 'tcp', '-timeout', '5000000', '-i', src,
-      '-map', '0:v:0', ...video, '-an',
+      '-map', '0:v:0', '-c:v', 'copy', '-an',
       '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6', '-hls_allow_cache', '0',
       // epoch numbering + discontinuity: a restarted packager continues the sequence, so OBS/vMix keep playing
       '-hls_start_number_source', 'epoch',
@@ -35,7 +33,7 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
   }
 
   function launch(stream: string, job: Job) {
-    const p = spawn(o.ffmpeg ?? 'ffmpeg', args(stream, job.codec), { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(o.ffmpeg ?? 'ffmpeg', args(stream), { stdio: ['ignore', 'ignore', 'pipe'] });
     job.proc = p;
     // ffmpeg diagnostics can contain the authenticated RTSP URL. Never forward them.
     p.stderr?.resume();
@@ -66,11 +64,11 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
       try { return readdirSync(join(hlsRoot, s)).reduce((n, f) => { try { return n + statSync(join(hlsRoot, s, f)).size; } catch { return n; } }, 0); }
       catch { return 0; }
     },
-    start(stream: string, codec: string) {
+    start(stream: string) {
       if (jobs.has(stream) || stopping.has(stream) || !isStreamId(stream)) return;
       mkdirSync(join(hlsRoot, stream), { recursive: true, mode: 0o755 });
       o.keyring.rotate(stream);
-      const job: Job = { codec, stopping: false, restarts: 0, rotate: setInterval(() => { try { o.keyring.rotate(stream); } catch (e) { log(stream, `key rotation failed: ${(e as Error).message}`); } }, ROTATE_MS) };
+      const job: Job = { stopping: false, restarts: 0, rotate: setInterval(() => { try { o.keyring.rotate(stream); } catch (e) { log(stream, `key rotation failed: ${(e as Error).message}`); } }, ROTATE_MS) };
       jobs.set(stream, job);
       launch(stream, job);
     },
@@ -101,12 +99,11 @@ export function createPackager(o: { cfg: Config; keyring: Keyring; ffmpeg?: stri
       stopping.set(stream, done);
       return done;
     },
-    /** Make the running set match what MediaMTX reports as live. */
+    /** Make the running set match the H.264 cameras MediaMTX reports as live. */
     async reconcile(live: { stream: string; codec: string }[]) {
-      const want = new Map(live.map(l => [l.stream, l.codec]));
-      const obsolete = [...jobs].filter(([s, job]) => want.get(s) !== job.codec);
-      await Promise.all(obsolete.map(([s]) => this.stop(s)));
-      for (const [s, c] of want) this.start(s, c);
+      const want = new Set(live.filter(l => l.codec === 'H264').map(l => l.stream));
+      await Promise.all([...jobs.keys()].filter(s => !want.has(s)).map(s => this.stop(s)));
+      for (const s of want) this.start(s);
     },
     async stopAll() { await Promise.all([...stopping.values(), ...[...jobs.keys()].map(s => this.stop(s))]); },
   };

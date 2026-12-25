@@ -33,7 +33,7 @@ describe.skipIf(!MTX)('packager (ffmpeg -c copy → AES-128 HLS) against a real 
     const cfg = testConfig({ mtxRtsp: `rtsp://127.0.0.1:${port}`, readUser: 'packager', readPass: 'pw' });
     const keyring = createKeyring(cfg.keysDir);
     const pk = createPackager({ cfg, keyring });
-    pk.start(stream, 'H264');
+    pk.start(stream);
     expect(pk.running(stream)).toBe(true);
 
     const pl = join(cfg.hlsDir, stream, 'index.m3u8');
@@ -55,7 +55,7 @@ describe.skipIf(!MTX)('packager (ffmpeg -c copy → AES-128 HLS) against a real 
 
     const stopped = pk.stop(stream);
     expect(pk.stop(stream)).toBe(stopped);
-    pk.start(stream, 'H264');
+    pk.start(stream);
     await stopped;
     expect(pk.running(stream)).toBe(false);
     expect(existsSync(join(cfg.hlsDir, stream))).toBe(false);
@@ -64,17 +64,27 @@ describe.skipIf(!MTX)('packager (ffmpeg -c copy → AES-128 HLS) against a real 
 });
 
 describe('packager args', () => {
-  it('uses -c copy for H264 and never puts creds outside the rtsp url; transcodes other codecs', () => {
+  it('only repackages, and never puts creds outside the rtsp url', () => {
     const cfg = testConfig({ mtxRtsp: 'rtsp://mediamtx:8554', readUser: 'packager', readPass: 'p@ss/word' });
     const pk = createPackager({ cfg, keyring: createKeyring(cfg.keysDir) });
-    const a = pk.args('abcdefghijkl', 'H264');
-    expect(a).toContain('copy');
+    const a = pk.args('abcdefghijkl');
+    expect(a[a.indexOf('-c:v') + 1]).toBe('copy');
     expect(a).toContain('-an');
     expect(a[a.indexOf('-i') + 1]).toBe('rtsp://packager:p%40ss%2Fword@mediamtx:8554/live/abcdefghijkl');
     expect(a.join(' ')).toMatch(/delete_segments/);
     expect(a.join(' ')).toMatch(/periodic_rekey/);
-    const v = pk.args('abcdefghijkl', 'VP8');
-    expect(v).toContain('libx264');
-    expect(() => pk.args('../etc', 'H264')).toThrow();
+    expect(() => pk.args('../etc')).toThrow();
+  });
+
+  it('never starts for a codec it would have to decode, and stops when a camera changes to one', async () => {
+    const cfg = testConfig();
+    const pk = createPackager({ cfg, keyring: createKeyring(cfg.keysDir), ffmpeg: '/bin/cat' });
+    const a = 'aaaaaaaaaaaa', b = 'bbbbbbbbbbbb';
+    await pk.reconcile([{ stream: a, codec: 'H264' }, { stream: b, codec: 'VP8' }]);
+    expect(existsSync(join(cfg.hlsDir, a))).toBe(true);
+    expect(existsSync(join(cfg.hlsDir, b))).toBe(false);
+    await pk.reconcile([{ stream: a, codec: 'VP9' }]);
+    expect(existsSync(join(cfg.hlsDir, a))).toBe(false);
+    await pk.stopAll();
   });
 });

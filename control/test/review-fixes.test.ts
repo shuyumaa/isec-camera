@@ -64,13 +64,11 @@ describe('security review fixes', () => {
     expect(b.totpUsed.get(adm.id)).toBe(123);
   });
 
-  it('#4 HLS numbering survives packager restarts and the libx264 fallback is capped at 1080p', () => {
+  it('#4 HLS numbering survives packager restarts', () => {
     const pk = createPackager({ cfg: testConfig(), keyring: { keyInfoPath: () => '/k', rotate() {}, get: () => undefined, remove() {} } as any });
-    const a = pk.args('abcdefghijkl', 'H264');
+    const a = pk.args('abcdefghijkl');
     expect(a.join(' ')).toMatch(/-hls_start_number_source epoch/);
     expect(a[a.indexOf('-hls_flags') + 1]).toMatch(/discont_start/);
-    const v = pk.args('abcdefghijkl', 'VP9').join(' ');
-    expect(v).toMatch(/scale=-2:'min\(1080,ih\)'/);
   });
 
   it('#7/#8 the poller kicks revoked, rotated-after-start and over-bitrate publishers', async () => {

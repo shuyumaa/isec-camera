@@ -78,7 +78,7 @@ services:
     tmpfs: [/tmp, "/keys:uid=1000,gid=1000,mode=0700,size=16m"]
     networks: { edge: { ipv4_address: 172.30.0.12 } }
     mem_limit: 2g
-    cpus: "${CONTROL_CPUS:-1.5}"     # caps the rare VP8/VP9→H.264 conversion; must be ≤ the server's cores
+    cpus: "${CONTROL_CPUS:-1.5}"     # must be ≤ the server's cores
     pids_limit: 512
 
   # Tells each side of a direct view its public address. Binding requests only; no secrets, no state.

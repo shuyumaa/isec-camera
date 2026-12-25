@@ -118,6 +118,13 @@ describe('match day monitoring', () => {
     expect(result.visible.map(({p}) => p.seat)).toEqual(['M1-A2','M1-A3']);
   });
 
+  it('says when a camera cannot be repackaged for HLS, and still counts it as live', () => {
+    const live = { since: 0, bitrateKbps: 5200, codec: 'VP8', packaging: false, width: 1920, height: 1080, fps: 30 };
+    expect(feedStatus(live,20_000)).toEqual({ label: 'No HLS (VP8)', kind: 'issue', attention: true });
+    expect(feedStatus(live,1000).label).toBe('No HLS (VP8)');
+    expect(filterPlayers([{ name: 'P', live }],20_000,'','','live').counts.live).toBe(1);
+  });
+
   it('judges a direct camera by its picture, never by HLS it does not have', () => {
     const live = { since: 0, bitrateKbps: 5200, codec: '', packaging: false, direct: true, width: 1920, height: 1080, fps: 30 };
     const now = 20_000;
