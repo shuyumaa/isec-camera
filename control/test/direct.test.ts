@@ -1,0 +1,206 @@
+import { describe, it, expect } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createDirect, DirectError, MAX_VIEWS } from '../src/direct.js';
+
+const S = 'aaaaaaaaaaaa';
+const mk = (opts = {}) => {
+  const d = createDirect({ holdMs: 60, answerMs: 150, ttlMs: 100, ...opts });
+  const poll = (o: Partial<Parameters<typeof d.poll>[0]> = {}) =>
+    d.poll({ stream: S, player: 'p1', tab: 't1', start: false, have: [], changed: () => false, ...o });
+  const state = async (o: Parameters<typeof poll>[0] = {}) => {
+    const r = await poll(o);
+    if (r === 'replaced') throw new Error('replaced');
+    return r;
+  };
+  /** Start a station and put one offer through to it; returns the id the player saw and the viewer's promise. */
+  const offered = async (viewer = 'v1', have: string[] = []) => {
+    const answer = d.offer(S, viewer, 'v=0 offer');
+    answer.catch(() => {});
+    const { offers, keep } = await state({ have });
+    return { id: offers.at(-1)!.id, keep, answer };
+  };
+  const answered = async (viewer = 'v1', have: string[] = []) => {
+    const o = await offered(viewer, have);
+    d.answer(S, 'p1', o.id, 'v=0 answer');
+    await o.answer;
+    return o.id;
+  };
+  return { d, poll, state, offered, answered };
+};
+const code = (p: Promise<unknown>) => p.then(() => 0, e => (e as DirectError).code);
+/** Resolves true when `p` settles without waiting out a hold. */
+const soon = async (p: Promise<unknown>) => Promise.race([p.then(() => true), sleep(20).then(() => false)]);
+
+describe('direct view broker', () => {
+  it('refuses an offer when nobody is live', async () => {
+    const { d } = mk();
+    expect(await code(d.offer(S, 'v1', 'v=0'))).toBe(404);
+  });
+
+  it('wakes a held poll with the offer and resolves it with the answer', async () => {
+    const { d, state } = mk({ holdMs: 5000 });
+    const held = state({ start: true });
+    const answer = d.offer(S, 'v1', 'v=0 offer');
+    const { offers, keep } = await held;
+    expect(offers).toEqual([{ id: offers[0]!.id, sdp: 'v=0 offer' }]);
+    expect(offers[0]!.id).toMatch(/^[\w-]{22}$/);
+    expect(keep).toEqual([offers[0]!.id]);
+    expect(d.answer(S, 'p1', offers[0]!.id, 'v=0 answer')).toBe(true);
+    expect(await answer).toEqual({ id: offers[0]!.id, sdp: 'v=0 answer' });
+    expect(d.answer(S, 'p1', offers[0]!.id, 'v=0 again')).toBe(false);
+    expect(d.online(S)).toMatchObject({ player: 'p1', views: 1 });
+  });
+
+  it('times out an unanswered offer and drops it from keep', async () => {
+    const { d, state, offered } = mk({ holdMs: 5000, answerMs: 40 });
+    await state({ start: true, changed: () => true });
+    const { id, answer } = await offered();
+    const held = state({ have: [id] });
+    expect(await code(answer)).toBe(504);
+    expect((await held).keep).toEqual([]);
+    expect(d.answer(S, 'p1', id, 'v=0 late')).toBe(false);
+  });
+
+  it('rejects a refused offer with 503', async () => {
+    const { d, state, offered } = mk();
+    await state({ start: true });
+    const { id, answer } = await offered();
+    expect(d.answer(S, 'p2', id, null)).toBe(false);
+    expect(d.answer(S, 'p1', id, null)).toBe(true);
+    expect(await code(answer)).toBe(503);
+    expect(d.online(S)!.views).toBe(0);
+  });
+
+  it('allows four views', async () => {
+    const { d, state } = mk();
+    await state({ start: true });
+    for (let i = 0; i < MAX_VIEWS; i++) d.offer(S, 'v' + i, 'v=0').catch(() => {});
+    expect(await code(d.offer(S, 'v5', 'v=0'))).toBe(503);
+    d.drop(S);
+  });
+
+  it('returns at once when the player holds an id it may not keep', async () => {
+    const { state } = mk({ holdMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const poll = state({ have: ['unknown'] });
+    expect(await soon(poll)).toBe(true);
+    expect((await poll).keep).toEqual([]);
+  });
+
+  it('returns at once when delivery changed, and otherwise holds', async () => {
+    const { d, state } = mk();
+    expect(await soon(state({ start: true, changed: () => true }))).toBe(true);
+    const held = state();
+    expect(await soon(held)).toBe(false);
+    d.wake();
+    expect(await soon(held)).toBe(true);
+  });
+
+  it('removes an answered view missing from have, which frees a slot', async () => {
+    const { d, state, answered } = mk();
+    await state({ start: true });
+    const have: string[] = [];
+    for (let i = 0; i < MAX_VIEWS; i++) have.push(await answered('v' + i, [...have]));
+    expect((await state({ have: have.slice(1) })).keep).toEqual(have.slice(1));
+    d.offer(S, 'v9', 'v=0').catch(() => {});
+    expect(d.online(S)!.views).toBe(MAX_VIEWS);
+    d.drop(S);
+  });
+
+  it('does not redeliver an offer in have, nor remove one still waiting that is not', async () => {
+    const { d, state, offered } = mk();
+    await state({ start: true });
+    const { id } = await offered();
+    expect(await state({ have: [id] })).toEqual({ offers: [], keep: [id] });
+    expect((await state()).offers.map(o => o.id)).toEqual([id]);
+    d.drop(S);
+  });
+
+  it('lets only the viewer that made a view end it', async () => {
+    const { d, state, answered } = mk({ holdMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const id = await answered();
+    const held = state({ have: [id] });
+    expect(d.end(id, 'other')).toBe(false);
+    expect(await soon(held)).toBe(false);
+    expect(d.end(id, 'v1')).toBe(true);
+    expect((await held).keep).toEqual([]);
+    expect(d.end(id, 'v1')).toBe(false);
+  });
+
+  it('sweeps views that lost permission and stations that lost their player', async () => {
+    const { d, state, offered, answered } = mk({ holdMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const a = await answered('gone'), b = await answered('stays', [a]);
+    const held = state({ have: [a, b] });
+    d.sweep({ station: () => true, view: hash => hash !== 'gone' });
+    expect((await held).keep).toEqual([b]);
+
+    const pending = await offered('new', [b]);
+    const next = state({ have: [b, pending.id] });
+    d.sweep({ station: () => false, view: () => true });
+    expect(await code(pending.answer)).toBe(404);
+    expect((await next).keep).toEqual([]);
+    expect(d.online(S)).toBeUndefined();
+  });
+
+  it('hands the station to a newer tab', async () => {
+    const { d, state, poll, answered } = mk({ holdMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const id = await answered();
+    const old = poll({ have: [id] });
+    const newer = poll({ tab: 't2', start: true });
+    expect(await old).toBe('replaced');
+    expect(await poll({ have: [id] })).toBe('replaced');
+    expect(d.online(S)!.views).toBe(0);
+    d.leave(S, 't1');                       // the replaced tab cannot end the station
+    expect(d.online(S)).toBeDefined();
+    d.leave(S, 't2');
+    expect(await newer).toEqual({ offers: [], keep: [] });
+    expect(d.online(S)).toBeUndefined();
+  });
+
+  it('releases an earlier held poll when the same tab polls again', async () => {
+    const { d, state } = mk({ holdMs: 5000 });
+    const first = state({ start: true });
+    const second = state();
+    expect(await soon(first)).toBe(true);
+    d.drop(S);
+    await second;
+  });
+
+  it('expires a station some time after its last poll ended, never while one is held', async () => {
+    const { d, state } = mk({ holdMs: 200, ttlMs: 50 });
+    const held = state({ start: true });
+    expect(d.online(S, Date.now() + 60_000)).toBeDefined();
+    await held;
+    expect(d.online(S)).toBeDefined();
+    await sleep(70);
+    expect(d.online(S)).toBeUndefined();
+    await state({ changed: () => true });   // a poll without start creates a station again
+    expect(d.online(S)).toBeDefined();
+  });
+
+  it('ends a held poll when the request is aborted', async () => {
+    const { d, state } = mk({ holdMs: 5000 });
+    const gone = new AbortController();
+    const held = state({ start: true, signal: gone.signal });
+    gone.abort();
+    expect(await soon(held)).toBe(true);
+    expect(await soon(state({ signal: gone.signal }))).toBe(true);
+    d.drop(S);
+  });
+
+  it('lets a different player on the same stream take over', async () => {
+    const { d, state, poll, offered } = mk({ holdMs: 5000 });
+    await state({ start: true, changed: () => true });
+    const { id, answer } = await offered();
+    const old = poll({ have: [id] });
+    const next = poll({ player: 'p2', tab: 't2' });
+    expect(await old).toEqual({ offers: [], keep: [] });
+    expect(await code(answer)).toBe(404);
+    expect(d.online(S)).toMatchObject({ player: 'p2', views: 0 });
+    d.drop(S);
+    await next;
+  });
+});
