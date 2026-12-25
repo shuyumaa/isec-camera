@@ -1,4 +1,5 @@
 // node design/mascot/draw.cjs [out-dir] [size]: exports every pose as WebP, or one sheet with `node draw.cjs sheet file.png`.
+// The invite card's tally-card.webp is tally-wave.webp exported at 1000.
 const { chromium } = require('playwright'), { writeFileSync } = require('node:fs'), { join } = require('node:path');
 (async () => {
   const [a = join(__dirname, '../../control/public'), b = '520'] = process.argv.slice(2);
