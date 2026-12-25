@@ -23,22 +23,29 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
     const players = ctx.db.listPlayers().map(row => {
-      const p = { ...row, check: ctx.faces.summary(row), photo: !!(row.ref && ctx.isec.player(row.ref)?.photo) };
+      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoAt: ctx.db.photoAt(row.id) ?? 0 };
       const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
         ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) } };
     });
-    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(),
+    return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
       stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
   });
 
+  // Everyone on ISEC, for adding one of them without a match. `photo`: face recognition can use it.
+  app.get('/api/roster', { preHandler: api }, async (_req, reply) => reply.headers(noStore).send({
+    players: ctx.isec.feed.teams.flatMap(t => t.players.map(p => ({ ref: p.slug, nickname: p.nickname, team: t.name, photo: !!p.photo && !p.photoByTeam }))) }));
+
   app.post('/api/players', { preHandler: api }, async (req, reply) => {
-    const name = cleanName((req.body as any)?.name);
+    const b = (req.body ?? {}) as Record<string, unknown>, ref = b.ref === undefined ? null : String(b.ref);
+    const known = ref === null ? undefined : ctx.isec.player(ref);
+    if (ref !== null && !known) return reply.code(400).send({ error: 'This player is no longer on ISEC.' });
+    const name = cleanName(known?.nickname ?? b.name);
     if (!name) return reply.code(400).send({ error: 'Enter a name between 1 and 48 characters.' });
     const { token, hash } = newToken();
-    const p = ctx.db.createPlayer(name, hash, ctx.box.seal(token));
+    const p = ctx.db.createPlayer(name, hash, ctx.box.seal(token), { ref, team: ref && (ctx.isec.teamOf(ref)?.name.slice(0, 48) ?? null) });
     const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
     return reply.code(201).headers(noStore).send({ player: p, link, qr: qrSvg(link) });
   });

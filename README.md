@@ -85,7 +85,7 @@ Coming from a version with HLS:
 
 **Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link, in English or Chinese. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
-**Answer checks.** Players waiting for you are at the top of the board, their picture beside their ISEC photo. See [Player check](#player-check).
+**Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
 **When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
 
@@ -113,17 +113,23 @@ A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 216 
 
 ### Player check
 
-Before a player from an ISEC lineup goes live, the system makes sure it's them. Choose how in **Settings**:
+Before a player goes live, the system makes sure it's them, by comparing them with a photo:
+
+- **Players from ISEC**, in a lineup or added by hand, are compared with their ISEC photo. ISEC must have one, and if the team uploaded it, an ISEC admin has to confirm it on the player's page there. **Matches** lists who is missing.
+- **Anyone else** isn't checked until you add a photo, in **Add player** or under **Camera link**. It must show one person, close up and looking straight ahead. A photo you add is also used instead of the ISEC one. A new photo ends an earlier pass, so the player has to be checked again.
+
+Choose how in **Settings**:
 
 | | What happens |
 |---|---|
-| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the ISEC photo. After three misses an admin decides. An admin also decides if there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
-| **An admin decides** | You compare the picture with the ISEC photo. No face recognition runs |
+| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the photo. After three misses an admin decides. An admin also decides if there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
+| **An admin decides** | You compare the picture with the photo. No face recognition runs |
 | **Off** | Anyone with the camera link can go live |
 
 - A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device.
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
-- Pictures stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
+- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Ask the player before you add one.
+- Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. No face data is stored. Nothing goes to another company.
 - One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
 - **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.
 - **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.

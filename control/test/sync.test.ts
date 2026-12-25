@@ -59,7 +59,7 @@ describe('a match on a station', () => {
   });
   it('lists matches with what’s missing', async () => {
     const m = await matchday(), r = (await m.admin('GET', '/api/matches')).json();
-    expect(r.matches[0]).toMatchObject({ id: 'm1', station: 1, ready: true, players: [6, 6], noPhoto: ['A2', 'B2'], event: 'Winter Cup' });
+    expect(r.matches[0]).toMatchObject({ id: 'm1', station: 1, ready: true, players: [6, 6], noPhoto: ['A2', 'B2'], unconfirmed: [], event: 'Winter Cup' });
     expect((await m.app.inject({ url: '/api/matches' })).statusCode).toBe(401);
   });
 

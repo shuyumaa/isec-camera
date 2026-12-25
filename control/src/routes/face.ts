@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import type { Player } from '../db.js';
-import { FRAME_BYTES } from '../face-math.js';
+import { FRAME_BYTES, PHOTO_BYTES } from '../face-math.js';
 import { hashToken, isToken } from '../tokens.js';
 import { requireAdmin } from './auth.js';
 
@@ -43,9 +43,23 @@ export function faceRoutes(ctx: Ctx) {
         const r = Buffer.isBuffer(req.body) ? await ctx.faces.submit(p, device, id, req.body) : null;
         return r ?? reply.code(409).send({ error: 'That took too long. Try again.' });
       });
+      // Raw RGB, made in the admin's browser: this server never decodes an image file.
+      pictures.post<{ Params: { id: string } }>('/api/players/:id/photo', { bodyLimit: PHOTO_BYTES, onRequest: api }, async (req, reply) => {
+        const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
+        if (!p) return reply.code(404).send({ error: 'not found' });
+        if (!Buffer.isBuffer(req.body) || req.body.length !== PHOTO_BYTES) return reply.code(400).send({ error: 'bad request' });
+        const wrong = await ctx.faces.setPhoto(p, req.body);
+        return wrong ? reply.code(wrong.code).send({ error: wrong.error }) : { ok: true };
+      });
     });
 
     // ---- admin ----
+    app.post<{ Params: { id: string } }>('/api/players/:id/photo/remove', { preHandler: api }, async (req, reply) => {
+      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
+      if (!p) return reply.code(404).send({ error: 'not found' });
+      ctx.faces.removePhoto(p);
+      return { ok: true };
+    });
     app.post<{ Params: { id: string } }>('/api/checks/:id', { preHandler: api }, async (req, reply) => {
       const action = (req.body as any)?.action;
       if (!['approve', 'refuse', 'retry'].includes(action)) return reply.code(400).send({ error: 'bad request' });
@@ -63,7 +77,9 @@ export function faceRoutes(ctx: Ctx) {
       return { ok: true };
     });
     app.get<{ Params: { id: string } }>('/api/players/:id/photo', { preHandler: api }, async (req, reply) => {
-      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined, photo = p?.ref ? ctx.isec.player(p.ref)?.photo : undefined;
+      const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined, own = p && ctx.faces.ownPhoto(p);
+      if (own) return reply.type('image/bmp').send(own);
+      const photo = p?.ref ? ctx.isec.player(p.ref)?.photo : undefined;
       const body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
       return body ? reply.type('image/webp').send(body) : reply.code(404).send();
     });

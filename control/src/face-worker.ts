@@ -27,8 +27,9 @@ export interface Look { faces: number; size: number; turn: number }
 export interface Result { photo: Look; front: Look; side: Look; match: number; same: number }
 const look = (f: Face[]): Look => ({ faces: f.length, size: f[0] ? Math.min(f[0].w, f[0].h) : 0, turn: f[0] ? turn(f[0]) : 0 });
 
-parentPort!.on('message', async (job: { id: number; photo: Uint8Array; front: Uint8Array; side: Uint8Array }) => {
+parentPort!.on('message', async (job: { photo: Uint8Array; front?: Uint8Array; side?: Uint8Array }) => {
   try {
+    if (!job.front || !job.side) return parentPort!.postMessage({ look: look(await faces(job.photo)) });
     const [p, f, s] = [await faces(job.photo), await faces(job.front), await faces(job.side)];
     const result: Result = { photo: look(p), front: look(f), side: look(s), match: 0, same: 0 };
     if (p[0] && f[0]) {
@@ -36,7 +37,7 @@ parentPort!.on('message', async (job: { id: number; photo: Uint8Array; front: Ui
       result.match = cosine(await features(job.photo, p[0]), front);
       if (s[0]) result.same = cosine(front, await features(job.side, s[0]));
     }
-    parentPort!.postMessage({ id: job.id, result });
-  } catch (e) { parentPort!.postMessage({ id: job.id, error: (e as Error).message }); }
+    parentPort!.postMessage({ result });
+  } catch (e) { parentPort!.postMessage({ error: (e as Error).message }); }
 });
 parentPort!.postMessage({ ready: true });

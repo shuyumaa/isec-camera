@@ -44,8 +44,9 @@ export function createSetup({ token, device, session, mobile, video, t, lang, op
     const ask = button('su-ask', () => send(() => post('/api/player/check/ask', { token, device })), 'secondary');
     if (note) return ['oops', t('su-oops'), p(note()), acts(button('su-again', shoot), ask)];
     const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', shoot);
-    if (check.under14) { agree.disabled = true; parent.onchange = () => { agree.disabled = !parent.checked; }; }
-    return ['check', t('su-check'), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), check.under14 ? el('label', { className: 'consent' }, parent, t('su-parent')) : '', acts(agree, ask)];
+    const ask14 = check.under14 !== false;
+    if (ask14) { agree.disabled = true; parent.onchange = () => { agree.disabled = !parent.checked; }; }
+    return ['check', t('su-check'), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(agree, ask)];
   }
 
   function render(moved) {

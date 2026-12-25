@@ -23,7 +23,7 @@ Match-day production: OBS/vMix on the PD machine, players spread across homes or
 - Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and under 65 KiB of HTML, CSS and JS per page, about 20 KiB compressed (fonts and pictures excluded).
 - Direct delivery only. No relay, no server video, no choice of delivery.
 - Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it.
-- Player check for ISEC lineups: automatic then an admin, admin only, or off. Asking an admin is always possible.
+- Player check, against the ISEC photo or one an admin added: automatic then an admin, admin only, or off. Asking an admin is always possible.
 - Matches: teams and matches synced from ISEC, put on a station, stopped one minute after they finish.
 - Invite card: one picture with the player's name, photo, match, QR code and link.
 - Settings: player check, admins, server version, updates and logs, latency test.

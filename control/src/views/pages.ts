@@ -59,7 +59,7 @@ export function settingsPage(o: Signed): Safe {
   return layout('Settings', html`<main class="shell">
 <div class="board-head"><h1>Settings</h1><a class="btn secondary" href="/latency">Latency test</a></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
-<section class="setting" aria-labelledby="s-face"><div><h2 id="s-face">Player check</h2><p class="muted">For players from ISEC lineups</p></div>
+<section class="setting" aria-labelledby="s-face"><div><h2 id="s-face">Player check</h2><p class="muted">For ISEC players, and anyone you add a photo of</p></div>
 <div id="face" role="radiogroup" aria-labelledby="s-face">
 <label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic, then an admin</strong><span>Face recognition first. You decide after three misses.</span></label>
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>An admin decides</strong><span>You compare the pictures. No face recognition.</span></label>
@@ -137,12 +137,15 @@ export function dashboardPage(o: Signed): Safe {
 </main>
 <dialog id="create" aria-labelledby="create-title">
 <header><h2 id="create-title">Add player</h2>${closeButton}</header>
-<form id="add-player"><label class="field">Player name<input name="name" required maxlength="48" autocomplete="off" autofocus></label>
+<form id="add-player"><label class="field">Player<input name="name" list="roster" required maxlength="120" autocomplete="off" autofocus></label><datalist id="roster"></datalist>
+<div id="add-photo"><label class="field">Photo for the player check<input type="file" name="photo" accept="image/*" aria-describedby="add-photo-help"></label><p class="muted" id="add-photo-help"></p></div>
 <p class="err" role="alert"></p><button class="btn" type="submit">Create camera link</button></form>
 </dialog>
 <dialog id="player-link" aria-labelledby="link-title">
 <header><h2 id="link-title"></h2>${closeButton}</header>
 <div id="secret"></div>
+<div class="photo"><img id="photo-img" alt="Photo used for the player check" hidden><div><p id="photo-text"></p><p class="muted" id="photo-live" hidden>A new photo stops this camera until they pass.</p>
+<div class="row"><button class="btn secondary" id="photo-pick">Add photo</button><button class="btn ghost" id="photo-remove" hidden>Remove photo</button></div></div><input type="file" id="photo-file" accept="image/*" hidden></div>
 <div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">

@@ -83,6 +83,13 @@
   /* Dialog contents */
   #secret { justify-items: center; text-align: center; }
   #secret img { background: #fff; padding: var(--s3); border-radius: var(--r-inner); }
+  #add-photo { display: grid; gap: var(--s1); }
+  #add-photo[hidden] { display: none; }
+  input[type=file] { block-size: auto; padding: var(--s1); font-weight: 400; }
+  input[type=file]::file-selector-button { margin-inline-end: var(--s2); padding: var(--s1) var(--s3); border: 0; border-radius: var(--r-inner); background: var(--neutral); color: var(--text); font: inherit; }
+  .photo { display: flex; align-items: center; gap: var(--s3); margin-block-start: var(--s4); padding-block-start: var(--s4); border-block-start: 1px solid var(--border); }
+  .photo img { inline-size: 5rem; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-element); background: var(--neutral); }
+  .photo .row { margin-block-start: var(--s2); }
   .manage { display: flex; justify-content: center; gap: var(--s2); margin-block-start: var(--s4); padding-block-start: var(--s4); border-block-start: 1px solid var(--border); }
   #pd { inline-size: min(31rem, 100vw - 2rem); }
   .list { padding: 0; margin-block: var(--s4); border-block: 1px solid var(--border); list-style: none; }
