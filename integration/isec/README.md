@@ -8,6 +8,8 @@ Deploy the match admin changes from the companion ISEC repository together with 
 4. Send the lineup and expand a player's name to show their QR or copy their personal link. Confirm the seat on the camera board. If a send times out, check the station again before retrying.
 5. After a substitution or roster edit, sync the lineup again. Each team gets its first six active players in roster order. Team A uses seats A1 through A6 and team B uses B1 through B6. Unchanged occupants keep their credentials. Changed occupants get new camera links while the PD's seat URLs stay fixed. Vacant seats disappear.
 
+In the camera admin's **Direct only** delivery setting, HLS URLs and playlists stop working and only the live view URLs play. Choose **Through the server** or **Direct, with server backup** if the PD's inputs use HLS. A camera that sends VP8 or VP9 has no HLS in any setting. See [Delivery](../../README.md#delivery).
+
 The camera section stays hidden when the secret is absent or the origin is invalid. The camera server disables the provisioning API without its secret. Camera links grant publishing access. Share each only with the assigned player. Issue separate, expiring viewing access in ISEC Camera.
 
 ## Protocol for other clients
