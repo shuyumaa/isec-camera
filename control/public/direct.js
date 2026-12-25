@@ -1,5 +1,5 @@
 // The player's side of direct views: a long poll that brings offers and says which views are still permitted.
-import { iceGathered, post } from './player-core.js';
+import { connection, iceGathered, post } from './player-core.js';
 
 export const GRACE_MS = 60_000;
 const BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
@@ -13,7 +13,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export function createSharer({ token, device, limit, track, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
   const tab = crypto.randomUUID();
   const views = new Map();   // id → { pc, sender, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
-  let run = 0, ice = [], poll, grace, online, shown = 0;
+  let run = 0, hurry = false, ice = [], poll, grace, online, shown = 0;
 
   function count() {
     const n = [...views.values()].filter(v => v.up).length;
@@ -39,7 +39,7 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
   }
 
   async function negotiate(id, view, sdp) {
-    const pc = view.pc = new RTCPeerConnection({ iceServers: ice });
+    const pc = view.pc = connection(ice);
     pc.addEventListener('connectionstatechange', () => {
       if (views.get(id) !== view) return;
       if (pc.connectionState === 'failed') return lost(id, 0);
@@ -101,6 +101,7 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;
+      if (hurry) { hurry = false; if (!r) continue; }
       const wait = handle(r);
       if (wait === undefined) setOnline(false);
       failures = wait === undefined ? failures + 1 : 0;
@@ -115,6 +116,8 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
       halt();
       post('/api/player/direct', { token, tab, stop: true }, { keepalive: true }).catch(() => {});
     },
+    /** The page was asleep: whatever it was waiting for may be long gone. */
+    wake() { if (poll) { hurry = true; poll.abort(); } },
     senders: () => [...views.values()].flatMap(v => v.sender ?? []),
   };
 }

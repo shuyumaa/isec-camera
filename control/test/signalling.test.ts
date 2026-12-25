@@ -7,6 +7,7 @@ import { makeCtx, buildApp, dropStream } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { hashToken, newToken } from '../src/tokens.js';
 import { iceServers } from '../src/turn.js';
+import { hideAddresses } from '../src/sdp.js';
 import { ORIGIN, login, sdp, setup, testConfig } from './helpers.js';
 
 const SDP = sdp(), ANSWER = sdp('a=sendonly\r\n');
@@ -365,6 +366,48 @@ describe('what viewers and the admin see', () => {
     expect(await live()).toEqual({ since, views: 1, kbps: 4200, width: 1920, height: 1080, fps: 30 });
     sweep(m.ctx, Date.now() + 11_000);
     expect(m.ctx.reported.size).toBe(0);
+  });
+});
+
+describe('hidden addresses', () => {
+  const host = 'a=candidate:1 1 udp 2113937151 192.168.1.20 50000 typ host generation 0\r\n', srflx = 'a=candidate:2 1 udp 1677729535 203.0.113.9 50000 typ srflx raddr 192.168.1.20 rport 50000\r\n';
+  const relay = 'a=candidate:3 1 udp 33562623 172.30.0.13 49200 typ relay raddr 203.0.113.9 rport 50000\r\n';
+  const full = sdp(`c=IN IP4 203.0.113.9\r\na=rtcp:50000 IN IP4 203.0.113.9\r\n${host}${srflx}${relay}`).replace('m=video 9', 'm=video 50000').replace('IP4 127.0.0.1', 'IP4 192.168.1.20');
+  const PRIVATE = /203\.0\.113\.9|192\.168\.1\.20|50000/;
+
+  it('takes every address but the relay’s out of what each side gets', async () => {
+    const m = await mk(2000);
+    m.db.setSetting('hide-ips', 'on');
+    await m.poll({ start: true });
+    const held = m.poll();
+    await sleep(20);
+    const viewer = m.offer({ body: full });
+    const { offers, ice } = (await held).json();
+    expect(ice).toHaveLength(1);
+    expect(ice[0].urls[0]).toMatch(/^turn:/);
+    await m.answer({ id: offers[0].id, sdp: full });
+    for (const got of [offers[0].sdp, (await viewer).body]) {
+      expect(got).not.toMatch(PRIVATE);
+      expect(got).toContain('172.30.0.13 49200 typ relay');
+      expect(got).toContain('a=fingerprint:sha-256');
+    }
+    const grid = await m.app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + m.viewer.token } });
+    expect(grid.json().ice).toHaveLength(1);
+  });
+  it('drops a candidate that only claims to be a relay’s, whatever its spelling', () => {
+    for (const c of ['a=candidate:1 1 udp 1 203.0.113.9 1 typ host typ relay', 'a=CANDIDATE:1 1 udp 1 203.0.113.9 1 typ host', 'a=remote-candidates:1 203.0.113.9 1'])
+      expect(hideAddresses(sdp(c + '\r\n')), c).not.toMatch(PRIVATE);
+  });
+  it('leaves both sides as they are when it is off', async () => {
+    const m = await mk(2000);
+    await m.poll({ start: true });
+    const held = m.poll();
+    await sleep(20);
+    const viewer = m.offer({ body: full }), { offers, ice } = (await held).json();
+    expect(offers[0].sdp).toBe(full);
+    expect(ice).toHaveLength(2);
+    await m.answer({ id: offers[0].id, sdp: full });
+    expect((await viewer).body).toBe(full);
   });
 });
 

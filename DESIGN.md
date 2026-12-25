@@ -35,6 +35,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 - **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
 - **Player:** name and status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
+- **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
 - **Live view:** black, names only in the grid. A single camera shows no text in OBS.
 - **Sign-in:** a heading, three fields, a button. No panel.
 

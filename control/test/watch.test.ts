@@ -117,7 +117,7 @@ describe('watch', () => {
     const { p, el, onFail } = start();
     await flush();
     const pc = pcs[0]!;
-    expect(pc.config).toEqual({ iceServers: ICE });
+    expect(pc.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'all' });
     expect(pc.transceivers).toHaveLength(1);
     expect(pc.transceivers[0].direction).toBe('recvonly');
     expect(pc.transceivers[0].setCodecPreferences.mock.calls[0][0][0].mimeType).toBe('video/H264');
@@ -174,6 +174,12 @@ describe('watch', () => {
     expect(lost).toHaveBeenCalledOnce();
     expect(posts[0][1].signal.aborted).toBe(true);
   });
+  it('uses only the relay when the server lists no STUN, which is how it says that addresses are hidden', async () => {
+    serve(answer);
+    start({ ice: ICE.slice(1) });
+    expect(pcs[0]!.config).toEqual({ iceServers: ICE.slice(1), iceTransportPolicy: 'relay' });
+  });
+
   it('fails once after 5 s without a new frame, or 3 s disconnected, or at once when the connection fails or the other side hangs up', async () => {
     for (const [ms, stop] of [[5000, () => {}], [3000, (pc: FakePC) => { pc.connectionState = 'disconnected'; }], [0, (pc: FakePC) => { pc.connectionState = 'failed'; }], [0, (pc: FakePC) => { pc.transceivers[0].receiver.transport.state = 'closed'; }]] as [number, (pc: FakePC) => void][]) {
       serve(answer);
@@ -264,7 +270,7 @@ describe('sharer', () => {
     expect(polls).toHaveLength(2);
     expect(polls[1]).toMatchObject({ start: false, have: ['a'], tab: polls[0]!.tab });
     expect(answers).toEqual([{ token: TOKEN, id: 'a', sdp: 'v=0 local' }]);
-    expect(pcs[0]!.config).toEqual({ iceServers: ICE });
+    expect(pcs[0]!.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'all' });
     const tr = pcs[0]!.transceivers[0];
     expect(tr.direction).toBe('sendonly');
     expect(tr.sender.track).toBe('front');
@@ -384,6 +390,20 @@ describe('sharer', () => {
     s.stop();
     s.start(); await flush();
     expect(polls.at(-1)!.start).toBe(true);
+  });
+  it('asks again at once when the page comes back to the front, without calling itself offline', async () => {
+    const online: boolean[] = [];
+    let polls = 0;
+    vi.stubGlobal('fetch', (_u: string, o: any) => ++polls === 1
+      ? Promise.resolve({ ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ offers: [], keep: [], ice: ICE }) })
+      : new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('aborted')))));
+    const s = createSharer({ token: TOKEN, limit: 4, track: () => null, tune: async () => {}, onOnline: (up: boolean) => online.push(up), onEnd: () => {} });
+    s.start(); await flush();
+    expect(polls).toBe(2);
+    s.wake(); await flush();
+    expect(polls).toBe(3);
+    expect(online).toEqual([true]);
+    s.stop();
   });
   it('waits 2 s after a 429', async () => {
     const s = make();

@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import { DirectError } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
-import { isVideoSdp } from '../sdp.js';
-import { iceServers } from '../turn.js';
+import { hideAddresses, isVideoSdp } from '../sdp.js';
+import { hidesIps, iceFor } from '../turn.js';
 import { endsIn, hasEnded, stationOf } from '../stations.js';
 
 const ID = /^[\w-]{1,64}$/;
@@ -20,6 +20,7 @@ const bearer = (req: FastifyRequest) => /^Bearer (.+)$/.exec(req.headers.authori
 
 /** Signalling for direct views: viewers make a WHEP-shaped request, the player page answers it through a long poll. */
 export function directRoutes(ctx: Ctx) {
+  const shown = (sdp: string) => hidesIps(ctx) ? hideAddresses(sdp) : sdp;
   return async (app: FastifyInstance) => {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
 
@@ -69,7 +70,7 @@ export function directRoutes(ctx: Ctx) {
       if (over()) return ended();
       if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live on another device.' });
-      return reply.send({ ...state, ice: iceServers(ctx.cfg, p.id), endsIn: endsIn(stationOf(ctx, p)) });
+      return reply.send({ ...state, ice: iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
     });
 
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {
@@ -79,7 +80,7 @@ export function directRoutes(ctx: Ctx) {
       if (!p) return gone(reply);
       const sdp = b.refuse === true ? null : b.sdp;
       if (!isId(b.id) || (sdp !== null && !isVideoSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
-      return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp) ? 204 : 404).send();
+      return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp)) ? 204 : 404).send();
     });
 
     app.delete<{ Params: { stream: string; id: string } }>('/api/direct/:stream/:id', async (req, reply) => {
@@ -102,7 +103,7 @@ export function directRoutes(ctx: Ctx) {
         if (!isVideoSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
-          const { id, sdp } = await ctx.direct.offer(stream, hash!, req.body, signal);
+          const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal);
           // Access may have ended, or the viewer left, while the player was answering.
           const status = !allowed() ? 403 : signal.aborted ? 404 : 201;
           if (status !== 201) { ctx.direct.end(id, hash!); return reply.code(status).send(); }

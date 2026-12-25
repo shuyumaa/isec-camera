@@ -6,6 +6,7 @@ import { ACTIONS, type Action } from '../ops.js';
 import { hashToken, isToken, newToken } from '../tokens.js';
 import { qrSvg } from '../qr.js';
 import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
+import { HIDE_IPS, hidesIps } from '../turn.js';
 import { ipKey } from '../ratelimit.js';
 
 const NAME = /^[a-zA-Z0-9_.-]{2,32}$/, INVITE_MS = 24 * 3600_000;
@@ -30,7 +31,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     reply.header('Cache-Control', 'no-store').type('text/html').send(latencyPage({ csrf: (req as any).session.csrf, user: me(req)?.username ?? '' }).v));
 
   app.get('/api/settings', { preHandler: api }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({
-    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(),
+    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx),
     server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
   }));
 
@@ -38,6 +39,16 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const mode = (req.body as any)?.mode;
     if (mode !== 'auto' && mode !== 'manual' && mode !== 'off') return reply.code(400).send({ error: 'bad request' });
     ctx.faces.setMode(mode);
+    return { ok: true };
+  });
+
+  app.post('/api/settings/addresses', { preHandler: api }, async (req, reply) => {
+    const hide = (req.body as any)?.hide;
+    if (typeof hide !== 'boolean') return reply.code(400).send({ error: 'bad request' });
+    if (hide !== hidesIps(ctx)) {
+      ctx.db.setSetting(HIDE_IPS, hide ? 'on' : 'off');
+      ctx.direct.sweep({ station: () => true, view: () => false });   // open views reconnect the new way
+    }
     return { ok: true };
   });
 

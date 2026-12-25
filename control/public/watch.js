@@ -1,5 +1,5 @@
 // Plays one camera over WebRTC, straight from the player's browser.
-import { endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
+import { connection, endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
 
 const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000;
 
@@ -23,7 +23,7 @@ export const firstFrame = video => new Promise(resolve => {
 export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
-    const pc = new RTCPeerConnection({ iceServers: ice }), request = new AbortController();
+    const pc = connection(ice), request = new AbortController();
     onPeer?.(pc);
     let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
 

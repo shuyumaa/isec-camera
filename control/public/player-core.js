@@ -30,7 +30,7 @@ export const connectionWarning = (availableKbps, targetKbps) =>
 /** Limits what one view may use. The browser must not shrink the picture as well: createEaser does, and sooner. */
 export function limitEncoding(p, { kbps, fps, scale }) {
   p.degradationPreference = 'maintain-resolution';
-  for (const e of p.encodings ?? []) { e.maxBitrate = kbps * 1000; e.maxFramerate = fps; e.scaleResolutionDownBy = scale; }
+  for (const e of p.encodings ?? []) { e.networkPriority = 'high'; e.maxBitrate = kbps * 1000; e.maxFramerate = fps; e.scaleResolutionDownBy = scale; }
   return p;
 }
 
@@ -102,6 +102,9 @@ export async function acquire(getUserMedia, pick, quality) {
 }
 
 // ---- WebRTC and signalling ----
+/** Without a STUN server in the list, addresses are to stay hidden: use only the relay. */
+export const connection = ice => new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: ice.some(s => [s.urls].flat().some(u => u.startsWith('stun'))) ? 'all' : 'relay' });
+
 export function preferCodecs(transceiver, side) {
   const caps = side.getCapabilities?.('video');
   if (caps && transceiver.setCodecPreferences) transceiver.setCodecPreferences(sortCodecs(caps.codecs));

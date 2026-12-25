@@ -30,7 +30,8 @@ Read this before relying on it for a show.
 - **Some pairs need the relay.** Many mobile carriers, campuses and companies don't allow a direct connection. Those pictures go through the server on port 3478, over UDP, or over TCP where UDP is blocked. Browsers choose the direct path whenever there is one. A relayed picture is a little later, and each one uses its bitrate twice on the server, once in and once out: ten relayed 480p views need about 12 Mbps each way. **Rehearse with every player on the network they will use.**
 - **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. Two views use twice that. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
-- **IP addresses are visible.** Anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows a player's address could try to flood it, so give PD access only to crew you trust.
+- **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. It then uses the server's bandwidth, and nothing plays if port 3478 is blocked, so try it before a match day.
+- **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing, and waits a little longer on a network that loses many. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
 This has been tested with Chromium on one machine, where the delay from camera to screen was about 0.04 s. Real networks add their own. It has not been tested with Safari, Firefox, OBS, vMix, phones, or across separate networks.
@@ -104,7 +105,16 @@ Coming from a version with HLS:
 
 Anyone who has a view link can watch, so treat it like a password.
 
-**OBS.** Add a **Browser Source** for each player, paste the view link, and set 1920 × 1080. Leave **Shutdown source when not visible** off so that scene switches are instant. With no picture the source is transparent and shows no text.
+**OBS.** Add a **Browser Source** for each player, paste the view link, and set the size of the player's quality: 854 × 480, or 1280 × 720 for 720p. Scale it in the scene; a larger source only makes OBS work harder. Leave **Shutdown source when not visible** off so that scene switches are instant. With no picture the source is transparent and shows no text.
+
+If a camera stutters in OBS, open its view link in Chrome on the same computer. If it is smooth there, the cause is OBS:
+
+- **Use custom frame rate** in the source's properties: off.
+- **Settings, Advanced, Enable Browser Source Hardware Acceleration**: on. If it was on already, try it off. Restart OBS after changing it.
+- **Settings, Video, Common FPS Values**: 60, or at least 30.
+- **View, Docks, Stats**: missed or skipped frames mean that the computer is overloaded. Remove sources or lower the output size.
+
+OBS's own bitrate setting doesn't touch what a Browser Source receives. It limits what OBS sends out, so if only the broadcast looks bad, raise it: about 6000 kbps for 1080p60, if your upload has room to spare.
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
@@ -159,6 +169,7 @@ The server can't read any video, so clips are recorded on the PD's computer. See
 - Containers are read-only and drop all capabilities, except that Caddy and coturn may bind low ports. Control and coturn run without root.
 - The relay (coturn) sends only between its own relay addresses, so it can't be used to reach this server's other services or anyone else. It needs a login that lasts at most 13 hours, given only to players who may go live and to PD access. Its key is its own, made from `DATA_KEY`, which it never sees. It keeps no logs.
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
+- The player's page judges the light before it takes pictures, but the comparison itself happens on the server: a result from the player's own browser could be faked.
 - Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
 - There are no access logs.
 - Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.

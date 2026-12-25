@@ -1,3 +1,15 @@
+/** The relay's own candidate, and the addresses that follow it. */
+const RELAYED = /^(a=candidate:\S+ \d+ (?:udp|tcp) \d+ \S+ \d+ typ relay)(?: raddr \S+ rport \d+)?/i;
+
+/** The same description without the sender's own addresses. Only the relay is left to connect through. */
+export function hideAddresses(sdp: string): string {
+  return sdp.split(/\r?\n/)
+    .filter(l => !/^a=(remote-)?candidate/i.test(l) || RELAYED.test(l))
+    .map(l => l.replace(RELAYED, '$1 raddr 0.0.0.0 rport 0').replace(/^([co]=.*|a=rtcp:\d+ )IN IP[46] \S+$/, '$1IN IP4 0.0.0.0')
+      .replace(/^(m=video|a=rtcp:)( ?)\d+/, '$1$29'))
+    .join('\r\n');
+}
+
 /**
  * What either browser may send: exactly one video stream, encrypted with DTLS-SRTP and tied to a SHA-2 certificate
  * fingerprint. Anything more is refused. A viewer who could ask for simulcast would push a player past their bitrate
