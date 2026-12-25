@@ -90,14 +90,33 @@ describe('an admin’s own photo of a player', () => {
 });
 
 describe('adding a player from ISEC by hand', () => {
-  it('lists every ISEC player, and says whose photo can be used', async () => {
+  it('lists every ISEC player by team, substitutes last', async () => {
     const m = await matchday();
-    m.isec.state.feed.teams[1].players[0].photoByTeam = true; m.isec.state.feed.version = 'v2'; await m.ctx.isec.sync();
-    const { players } = (await m.admin('GET', '/api/roster')).json();
-    expect(players).toHaveLength(14);
-    expect(players[0]).toEqual({ ref: 'a1', nickname: 'A1', team: 'alpha High', photo: true });
-    expect(players.filter((p: any) => !p.photo).map((p: any) => p.ref)).toEqual(['a2', 'b1', 'b2']);
+    m.isec.state.feed.teams.reverse(); m.isec.state.feed.version = 'v2'; await m.ctx.isec.sync();
+    const { teams } = (await m.admin('GET', '/api/roster')).json();
+    expect(teams.map((t: any) => [t.name, t.school])).toEqual([['alpha High', 'School'], ['beta High', 'School']]);
+    expect(teams[0].players[0]).toEqual({ ref: 'a1', name: 'A1', photo: true });
+    expect(teams[0].players[1].photo).toBe(false);
+    expect(teams[0].players.map((p: any) => p.ref)).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a7', 'a6']);
     expect((await m.app.inject({ url: '/api/roster' })).statusCode).toBe(401);
+  });
+  it('shows their photos to admins only, and asks ISEC for each one once', async () => {
+    const m = await matchday(), url = '/api/roster/a1/photo';
+    const got = await Promise.all([m.admin('GET', url), m.admin('GET', url)]);
+    expect(got.map(r => r.statusCode)).toEqual([200, 200]);
+    expect(got[0]!.headers['content-type']).toBe('image/webp');
+    expect(m.isec.state.calls.filter(c => c.url.includes('/photo/'))).toHaveLength(1);
+    expect((await m.admin('GET', '/api/roster/a2/photo')).statusCode).toBe(404);
+    expect((await m.app.inject({ url })).statusCode).toBe(401);
+  });
+  it('adds several at once, in order, or none', async () => {
+    const m = await matchday(), before = m.db.listPlayers().length, many = (refs: unknown) => m.admin('POST', '/api/players/many', { refs });
+    const r = await many(['b3', 'a1', 'b3']);
+    expect(r.statusCode).toBe(201);
+    expect(r.json().ids.map((id: string) => m.db.playerById(id)!.name)).toEqual(['B3', 'A1']);
+    expect((await m.admin('GET', `/api/players/${r.json().ids[0]}/link`)).json().link).toMatch(/\/p\/#/);
+    for (const refs of [['a3', 'nobody'], [], 'a3', [5], Array(301).fill('a3')]) expect((await many(refs)).statusCode, JSON.stringify(refs).slice(0, 30)).toBe(400);
+    expect(m.db.listPlayers()).toHaveLength(before + 2);
   });
   it('takes the name, team and photo from ISEC, without a match', async () => {
     const m = await matchday([result(.8)]), { id, token, player } = await add(m, { ref: 'b3' }), d = device();

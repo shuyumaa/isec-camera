@@ -9,8 +9,10 @@
 		protocols h1 h2 h3
 		timeouts {
 			read_header 10s
+			read_body 30s
 			idle 2m
 		}
+		max_header_size 16KB
 	}
 }
 
@@ -24,6 +26,16 @@
 		X-Frame-Options DENY
 		-Server
 	}
+	# AI crawlers and vulnerability scanners that say who they are, and the paths scanners try on every site. None of it
+	# reaches the app. Whoever hides what they are meets the sign-in, the tokens and the rate limits instead.
+	@bots {
+		header_regexp User-Agent (?i)(GPTBot|ChatGPT|OAI-SearchBot|ClaudeBot|Claude-|anthropic-ai|CCBot|Google-Extended|GoogleOther|PerplexityBot|Perplexity-User|Bytespider|Amazonbot|Applebot-Extended|meta-external|FacebookBot|cohere-|Diffbot|omgili|YouBot|Timpibot|ImagesiftBot|PetalBot|DeepSeek|MistralAI|AhrefsBot|SemrushBot|MJ12bot|DotBot|Scrapy|CensysInspect|zgrab|masscan|nmap|nikto|sqlmap|nuclei|wpscan|gobuster|dirbuster|feroxbuster|ffuf|acunetix|nessus|openvas)
+		not path /robots.txt
+	}
+	respond @bots 403
+	@probes path /.env* /.git* /.aws* /.ssh* /.vscode* /wp-* /wordpress* /phpmyadmin* /cgi-bin* /vendor/* /actuator* /server-status *.php *.asp *.aspx *.jsp *.sql *.bak
+	respond @probes 404
+
 	# A player check and an admin's photo are small uncompressed pictures. Everything else is short.
 	@check path /api/player/check /api/players/*/photo
 	request_body @check {

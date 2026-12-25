@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Ctx } from './app.js';
 import { cleanName } from './routes/admin.js';
 import { followMatches } from './stations.js';
+import { createGate } from './ratelimit.js';
 
 /*
  * Reads teams, rosters, events, matches and player photos from isec.net.cn (GET /api/camera/v1/…), signed with the same
@@ -14,7 +15,7 @@ export type MatchStatus = 'live' | 'upcoming' | 'completed';
 export interface FeedMatch { id: string; event: string; stage: string; bestOf: number; status: MatchStatus; start: string; teamA: string; teamB: string; seriesA: number; seriesB: number }
 export interface Feed { version: string; teams: FeedTeam[]; events: FeedEvent[]; matches: FeedMatch[] }
 
-const MAX_FEED = 8 * 1024 * 1024;
+const MAX_FEED = 8 * 1024 * 1024, MAX_IMAGES = 32 * 1024 * 1024, STALE_MS = 2 * 60_000;
 const SLUG = /^[A-Za-z0-9._-]{1,64}$/;
 export const PHOTO = /^[0-9a-f-]{36}(-a)?\.(png|jpg|webp)$/;
 const slug = (v: unknown) => typeof v === 'string' && SLUG.test(v) ? v : '';
@@ -52,9 +53,12 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
   let feed = EMPTY, etag = '';
   try { if (o.saved) feed = parseFeed(o.saved); } catch { /* fetched again below */ }
   const state: SyncState = { at: null, error: null };
-  const images = new Map<string, { at: number; body: Buffer }>();
+  const images = new Map<string, { at: number; body: Buffer }>(), loading = new Map<string, Promise<Buffer | undefined>>();
+  const gate = createGate(6, 500);   // the player picker asks for every face at once
 
-  async function read(path: string, max: number, headers: Record<string, string> = {}) {
+  /** A connection ISEC had already closed fails at once, and works the second time. */
+  const read = (...a: Parameters<typeof readOnce>) => readOnce(...a).catch(e => { if (e instanceof TypeError) return readOnce(...a); throw e; });
+  async function readOnce(path: string, max: number, headers: Record<string, string> = {}) {
     if (!o.secret) throw new Error('ISEC isn’t connected');
     const full = '/api/camera/v1/' + path, ts = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(18).toString('base64url');
     const sig = createHmac('sha256', o.secret).update(['GET', full, ts, nonce, createHash('sha256').update('').digest('hex')].join('\n')).digest('hex');
@@ -74,6 +78,8 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
     state,
     get feed() { return feed; },
     get configured() { return !!o.secret; },
+    /** What an admin should know: one missed sync isn't worth a warning, the next one is seconds away. */
+    problem: (now = Date.now()) => state.error && (state.at === null || now - state.at > STALE_MS) ? state.error : null,
     /** True when something changed. */
     async sync(): Promise<boolean> {
       try {
@@ -87,6 +93,7 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
         state.at = Date.now(); state.error = null;
         return r.status === 200;
       } catch (e) {
+        if (!state.error) console.error(`ISEC sync: ${(e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message}`);
         state.error = e instanceof TypeError || (e as Error).name === 'TimeoutError' ? 'Couldn’t reach isec.net.cn.' : (e as Error).message;
         return false;
       }
@@ -95,12 +102,19 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
     async image(path: string): Promise<Buffer | undefined> {
       const hit = images.get(path);
       if (hit && Date.now() - hit.at < 3600_000) return hit.body;
-      const r = await read(path, 4 * 1024 * 1024).catch(() => undefined);
-      if (r?.status !== 200) return undefined;
-      images.delete(path);
-      images.set(path, { at: Date.now(), body: r.body });
-      if (images.size > 60) images.delete(images.keys().next().value!);
-      return r.body;
+      const busy = loading.get(path);
+      if (busy) return busy;
+      const load = (async () => {
+        const r = await gate.run(() => read(path, 4 * 1024 * 1024)).catch(() => undefined);
+        if (r?.status !== 200) return undefined;
+        images.delete(path);
+        images.set(path, { at: Date.now(), body: r.body });
+        let size = 0; for (const i of images.values()) size += i.body.length;
+        for (const [k, i] of images) { if (size <= MAX_IMAGES) break; images.delete(k); size -= i.body.length; }
+        return r.body;
+      })().finally(() => loading.delete(path));
+      loading.set(path, load);
+      return load;
     },
     match: (id: string) => feed.matches.find(m => m.id === id),
     teamOf: (ref: string) => feed.teams.find(t => t.players.some(p => p.slug === ref)),
@@ -111,13 +125,13 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
 }
 export type Isec = ReturnType<typeof createIsec>;
 
-/** Keeps the copy fresh: every 10 s, and once a minute while ISEC can't be reached. */
+/** Keeps the copy fresh: every 10 s, and every 20 s while ISEC can't be reached. */
 export function startSync(ctx: Ctx) {
   if (!ctx.isec.configured) return () => {};
   let timer: NodeJS.Timeout, stopped = false;
   const run = async () => {
     try { if (await ctx.isec.sync()) followMatches(ctx); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
-    if (!stopped) timer = setTimeout(run, ctx.isec.state.error ? 60_000 : 10_000);
+    if (!stopped) timer = setTimeout(run, ctx.isec.state.error ? 20_000 : 10_000);
   };
   void run();
   return () => { stopped = true; clearTimeout(timer); };

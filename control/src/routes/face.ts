@@ -89,6 +89,10 @@ export function faceRoutes(ctx: Ctx) {
       const body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
       return body ? reply.type('image/webp').send(body) : reply.code(404).send();
     });
+    app.get<{ Params: { ref: string } }>('/api/roster/:ref/photo', { preHandler: api }, async (req, reply) => {
+      const photo = ctx.isec.player(req.params.ref)?.photo, body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
+      return body ? reply.type('image/webp').send(body) : reply.code(404).send();
+    });
     app.get('/api/isec-logo', { preHandler: api }, async (_req, reply) => {
       const body = await ctx.isec.image('logo');
       return body ? reply.type('image/webp').send(body) : reply.code(404).send();

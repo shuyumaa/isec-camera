@@ -11,7 +11,8 @@ const post = async (path, body) => {
 const form = $('join');
 try {
   const i = await post('/api/join/open');
-  $('name').textContent = form.username.value = i.username;
+  form.username.value = i.username;
+  $('name').textContent = i.username[0].toUpperCase() + i.username.slice(1);
   $('qr').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(i.qr);
   $('key').textContent = i.secret.replace(/(.{4})(?=.)/g, '$1 ');
   form.hidden = false; $('wait').hidden = true;
