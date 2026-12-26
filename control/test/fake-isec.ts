@@ -31,30 +31,32 @@ export function fakeIsec() {
 }
 
 const face = (turn = 0): Look => ({ faces: 1, size: 150, turn });
-export const result = (match: number, over: Partial<Result> = {}): Result => ({ photo: face(), front: face(), side: face(0.8), match, same: 0.8, ...over });
+export const result = (match: number, over: Partial<Result> = {}): Result => ({ photo: face(), front: face(), side: face(0.8), match, same: 0.8, live: 0.95, ...over });
 
 /** The whole server with a match on station 1, an admin signed in, and a scripted face engine. */
 export async function matchday(answers: (Result | Error)[] = [], busy = false, looks: (Partial<Look> | Error)[] = []) {
-  const isec = fakeIsec(), asked: Uint8Array[][] = [];
-  const engine: Engine = { busy: () => busy, close() {}, async look() { const l = looks.shift(); if (l instanceof Error) throw l; return { ...face(), ...l }; }, async compare(...p) { asked.push(p); const a = answers.shift()!; if (a instanceof Error) throw a; return a; } };
+  const isec = fakeIsec(), asked: Parameters<Engine['compare']>[] = [];
+  const engine: Engine = { busy: () => busy, close() {}, async look() { const l = looks.shift(); if (l instanceof Error) throw l; return { ...face(), ...l }; }, async compare(...p) { asked.push(p); const a = answers.shift()!; if (a instanceof Error) throw a;
+    // Scripted for the player's left, which is the picture's right.
+    return p[3] === 'right' ? { ...a, side: { ...a.side, turn: -a.side.turn } } : a; } };
   const m = await setup({ isecSecret: SECRET }, engine, isec.get);
   await m.ctx.isec.sync();
   const { cookie, csrf } = await login(m.app, m.secret);
   const admin = (method: 'GET' | 'POST', url: string, payload?: object) => m.app.inject({ method, url, headers: { cookie, 'x-csrf': csrf, origin: ORIGIN }, ...(payload ? { payload } : {}) });
-  const post = (url: string, payload: object) => m.app.inject({ method: 'POST', url, headers: { origin: ORIGIN }, payload });
+  /** Where the player is: change it to move them to another network. */
+  const at = { ip: '203.0.113.7' };
+  const post = (url: string, payload: object) => m.app.inject({ method: 'POST', url, remoteAddress: at.ip, headers: { origin: ORIGIN }, payload });
   await admin('POST', '/api/stations/1', { action: 'seat', match: 'm1' });
   const player = (seat: string) => m.db.listPlayers().find(p => p.seat === seat)!;
   const token = async (seat: string) => (await admin('GET', `/api/players/${player(seat).id}/link`)).json().link.split('#')[1] as string;
   const poll = (token: string, device?: string, over: object = {}) => post('/api/player/direct', { token, device, tab: 't1', start: true, have: ['start'], ...over });
   const shots = Buffer.alloc(2 * FRAME_BYTES, 7);
-  const check = async (token: string, device: string, body = shots) => {
-    const { id, side } = (await post('/api/player/check/begin', { token, device })).json();
-    // The scripted engine's side picture is turned to the picture's right, which is the player's left.
-    if (side === 'right' && answers[0] && !(answers[0] instanceof Error)) answers[0].side.turn *= -1;
-    return m.app.inject({ method: 'POST', url: '/api/player/check', headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id }, payload: body });
+  const check = async (token: string, device: string, body = shots, headers: object = {}) => {
+    const { id } = (await post('/api/player/check/begin', { token, device })).json();
+    return m.app.inject({ method: 'POST', url: '/api/player/check', remoteAddress: at.ip, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id, ...headers }, payload: body });
   };
-  const ask = (token: string, device: string) => check(token, device, Buffer.alloc(FRAME_BYTES, 7));
+  const ask = (token: string, device: string) => check(token, device, shots, { 'x-ask': '1' });
   const upload = (id: string, body = Buffer.alloc(PHOTO_BYTES, 9), headers: object = { cookie, 'x-csrf': csrf }) =>
     m.app.inject({ method: 'POST', url: `/api/players/${id}/photo`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...headers }, payload: body });
-  return { ...m, isec, asked, upload, admin, post, player, token, poll, check, ask, cookie, csrf };
+  return { ...m, at, isec, asked, upload, admin, post, player, token, poll, check, ask, cookie, csrf };
 }

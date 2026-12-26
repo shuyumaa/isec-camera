@@ -39,6 +39,12 @@ export function ipKey(ip: string): string {
   return full.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 
+/** The network an address belongs to, wide enough for a provider that hands out neighbouring addresses: IPv4 /24, IPv6 /48. */
+export function netKey(ip: string): string {
+  const k = ipKey(ip);
+  return k.endsWith('::/64') ? k.split(':').slice(0, 3).join(':') : k.replace(/\.\d+$/, '');
+}
+
 /** Concurrency gate: at most `max` running, at most `queue` waiting; beyond that, fail fast with "busy". */
 export function createGate(max: number, queue: number) {
   let running = 0; const waiting: (() => void)[] = [];

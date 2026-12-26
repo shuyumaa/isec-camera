@@ -214,7 +214,7 @@ function renderStations() {
 }
 
 // ---- people to check ----
-const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin' };
+const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin', live: 'May be a photo or a screen' };
 let previousChecks = '';
 function renderChecks() {
   const key = state.checks.map(c => c.id + c.at + c.picture).join();
@@ -228,7 +228,8 @@ function renderChecks() {
     const act = (label, cls, action, done) => press(h('button', { class: 'btn ' + cls }, label), async () => { await api('POST', `/api/checks/${c.id}`, { action }); await refresh(); toast(done); });
     return h('li', {}, h('div', { class: 'pair' },
       pic(photoOf(p), `Photo of ${p.name}`, 'No photo', p.photo === 'own' ? 'Photo added by an admin' : 'ISEC photo'),
-      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'At the camera')),
+      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'Now'),
+      pic(`/api/checks/${c.id}/picture/turned`, `The same person, turned to the ${c.side === 'left' ? 'right' : 'left'}`, '', c.side === 'left' ? 'Should face right' : 'Should face left')),
     h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null,
     h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
   }));
@@ -274,7 +275,7 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   await refresh(); toast('Player removed');
 });
 confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
-press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They have to be checked again'); });
+press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They can check in again, on any device'); });
 // ---- choosing players: everyone on ISEC by team, or a name typed by hand ----
 const picker = $('picker'), people = $('people'), addForm = $('add-player');
 let asked = 0;

@@ -74,7 +74,7 @@ export function settingsPage(o: Signed): Safe {
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
 <section class="setting" aria-labelledby="s-face"><h2 id="s-face">Player check</h2>
 <div id="face" role="radiogroup" aria-labelledby="s-face">
-<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic</strong><span>You decide after three misses.</span></label>
+<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic</strong><span>You decide when it can’t.</span></label>
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
@@ -123,7 +123,7 @@ export function dashboardPage(o: Signed): Safe {
 <button id="access" class="btn secondary">PD access</button>
 <button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add players</button></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
-<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this the right person?</h2><ul class="faces" id="review-list"></ul></section>
+<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this really them?</h2><ul class="faces" id="review-list"></ul></section>
 <section class="panel" id="stations" aria-labelledby="stations-title" hidden><h2 id="stations-title">Matches</h2><ul class="list" id="station-list"></ul></section>
 <div class="toolbar" id="tools" hidden>
 <div class="seg" role="group" aria-label="Show">

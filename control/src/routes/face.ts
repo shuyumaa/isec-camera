@@ -29,7 +29,7 @@ export function faceRoutes(ctx: Ctx) {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
       if (!ctx.limit.player.hit(p?.id, req.ip)) { reply.code(429).send({ error: later }); return; }
-      if (!p) { reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' }); return; }
+      if (!p) { reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' }); return; }
       if (!isToken(b.device)) { reply.code(400).send({ error: 'bad request' }); return; }
       return { p, device: hashToken(b.device) };
     };
@@ -52,13 +52,13 @@ export function faceRoutes(ctx: Ctx) {
           const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], device = req.headers['x-device'];
           const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
           if (!ctx.limit.check.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '30').send({ error: later });
-          if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
+          if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
           if (!isToken(device)) return reply.code(400).send({ error: 'bad request' });
           (req as any).who = { p, device: hashToken(device) };
         } }, async (req, reply) => {
         const { p, device } = (req as any).who as { p: Player; device: string };
         const id = String(req.headers['x-check'] ?? '');
-        const r = Buffer.isBuffer(req.body) ? await ctx.faces.submit(p, device, id, req.body) : null;
+        const r = Buffer.isBuffer(req.body) ? await ctx.faces.submit(p, device, req.ip, id, req.body, req.headers['x-ask'] === '1') : null;
         return r ?? reply.code(409).send({ error: 'That took too long. Try again.' });
       });
       // Raw RGB, made in the admin's browser: this server never decodes an image file.
@@ -84,8 +84,8 @@ export function faceRoutes(ctx: Ctx) {
       if (!UUID.test(req.params.id) || !ctx.faces.decide(req.params.id, action)) return reply.code(404).send({ error: 'This check is already settled.' });
       return { ok: true };
     });
-    app.get<{ Params: { id: string } }>('/api/checks/:id/picture', { preHandler: api }, async (req, reply) => {
-      const bmp = UUID.test(req.params.id) ? ctx.faces.picture(req.params.id) : undefined;
+    for (const which of ['front', 'turned'] as const) app.get<{ Params: { id: string } }>(`/api/checks/:id/picture${which === 'turned' ? '/turned' : ''}`, { preHandler: api }, async (req, reply) => {
+      const bmp = UUID.test(req.params.id) ? ctx.faces.picture(req.params.id, which) : undefined;
       return bmp ? reply.type('image/bmp').send(bmp) : reply.code(404).send();
     });
     app.post<{ Params: { id: string } }>('/api/players/:id/recheck', { preHandler: api }, async (req, reply) => {

@@ -125,8 +125,8 @@
   .panel > .list { margin-block-end: 0; border-block-end: 0; }
   .panel > .list li:last-child { padding-block-end: 0; }
   .panel > p + .faces { margin-block-start: var(--s4); }
-  .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: var(--s6); padding: 0; list-style: none; }
-  .faces .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+  .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: var(--s6); padding: 0; list-style: none; }
+  .faces .pair { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
   .faces figure { display: grid; gap: var(--s1); }
   .faces figcaption { color: var(--text-2); }
   .faces .face { inline-size: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-element); background: var(--neutral); }

@@ -25,7 +25,7 @@ export function directRoutes(ctx: Ctx) {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
 
     const player = (token: unknown) => isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
-    const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link no longer works. Ask the ISEC admin for a new one.' });
+    const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
     const viewer = (req: FastifyRequest) => {
       const token = bearer(req), hash = isToken(token) ? hashToken(token) : undefined;
       return { hash, known: hash !== undefined && ctx.db.viewerScope(hash) !== undefined };
@@ -56,7 +56,9 @@ export function directRoutes(ctx: Ctx) {
         return reply.send({ offers: [], keep: [] });
       }
       const over = () => hasEnded(stationOf(ctx, p));
-      const mayShow = () => ctx.faces.allowed(p, isToken(b.device) ? hashToken(b.device) : undefined);
+      // A phone that changes network stays on air. Going live on the new one takes a new check.
+      const onAir = start === false && ctx.direct.holds(p.stream, tab);
+      const mayShow = () => ctx.faces.allowed(p, isToken(b.device) ? hashToken(b.device) : undefined, onAir ? null : req.ip);
       const ended = () => reply.code(410).send({ error: 'The match is over.' });
       const unchecked = () => reply.code(403).send({ error: 'Finish the setup first.' });
       if (typeof start !== 'boolean' || !Array.isArray(have) || have.length > 16 || !have.every(isId)) return bad();
@@ -69,7 +71,7 @@ export function directRoutes(ctx: Ctx) {
       if (player(b.token)?.id !== p.id) return gone(reply);
       if (over()) return ended();
       if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
-      if (state === 'replaced') return reply.code(409).send({ error: 'This link went live on another device.' });
+      if (state === 'replaced') return reply.code(409).send({ error: 'This link went live somewhere else.' });
       return reply.send({ ...state, ice: iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
     });
 

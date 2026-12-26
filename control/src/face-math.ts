@@ -63,6 +63,35 @@ export function align(rgb: Uint8Array, size: number, face: Face): Float32Array {
   return out;
 }
 
+/** The face with room around it at 80 × 80, blue, green, red, 0 to 255: what the anti-spoofing model was trained on. */
+export function cropAround(rgb: Uint8Array, size: number, f: Face): Float32Array {
+  const last = size - 1, scale = Math.min(last / f.h, last / f.w, 2.7), w = f.w * scale, h = f.h * scale;
+  const inside = (v: number, max = last) => Math.max(0, Math.min(v, max));
+  const left = inside(f.x + f.w / 2 - w / 2, last - w), top = inside(f.y + f.h / 2 - h / 2, last - h), out = new Float32Array(3 * 6400);
+  for (let y = 0, o = 0; y < 80; y++) for (let x = 0; x < 80; x++, o++) {
+    const sx = inside(left + (x + 0.5) * w / 80 - 0.5), sy = inside(top + (y + 0.5) * h / 80 - 0.5);
+    const x0 = Math.floor(sx), y0 = Math.floor(sy), x1 = Math.min(x0 + 1, last), y1 = Math.min(y0 + 1, last), fx = sx - x0, fy = sy - y0;
+    for (let k = 0; k < 3; k++) {
+      const at = (xx: number, yy: number) => rgb[(yy * size + xx) * 3 + 2 - k]!;
+      out[k * 6400 + o] = (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy;
+    }
+  }
+  return out;
+}
+
+export interface Look { faces: number; size: number; turn: number }
+export type Side = 'left' | 'right';
+export type Retake = 'noface' | 'many' | 'small' | 'front' | 'turn' | 'way';
+export const MIN_FACE = 70, STRAIGHT = 0.4, TURNED = 0.4;
+/** The line between a person and a picture of one, on average over both pictures. */
+export const LIVE = 0.5;
+/** What's wrong with a pair of pictures, if anything. `way`: they turned, but not to the side that was asked for. */
+export function retake(front: Look, side: Look, asked: Side): Retake | undefined {
+  const turned = asked === 'left' ? side.turn : -side.turn;
+  return !front.faces || !side.faces ? 'noface' : front.faces > 1 || side.faces > 1 ? 'many' : front.size < MIN_FACE ? 'small'
+    : Math.abs(front.turn) > STRAIGHT ? 'front' : turned <= -TURNED ? 'way' : turned < TURNED ? 'turn' : undefined;
+}
+
 export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let ab = 0, aa = 0, bb = 0;
   for (let i = 0; i < a.length; i++) { ab += a[i]! * b[i]!; aa += a[i]! * a[i]!; bb += b[i]! * b[i]!; }

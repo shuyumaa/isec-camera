@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 
 /** AES-256-GCM for secrets at rest: links, PD tokens and photos. Format: iv[12] | tag[16] | ciphertext, as base64url for text. */
 export function createBox(secret: string) {
@@ -19,6 +19,8 @@ export function createBox(secret: string) {
   }
   return {
     sealBytes, openBytes,
+    /** Tells whether two values are the same without keeping either. */
+    mark: (value: string): string => createHmac('sha256', key).update('mark\0' + value).digest().subarray(0, 16).toString('base64url'),
     seal: (plain: string): string => sealBytes(Buffer.from(plain, 'utf8')).toString('base64url'),
     open: (sealed: string): string | null => openBytes(Buffer.from(sealed, 'base64url'))?.toString('utf8') ?? null,
   };
