@@ -5,7 +5,7 @@ export const STRINGS = {
   idle: 'Not live', live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', unavailable: 'Unavailable', revokedBadge: 'Link revoked',
   checking: 'Checking your link…', camera: 'Camera', lens: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',
   'q-low': '360p', 'q-ld': '480p (recommended)', 'q-sd': '720p', retry: 'Try again',
-  go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Bitrate', codec: 'Codec',
+  test: 'Test my setup', go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Bitrate', codec: 'Codec',
   allow: 'Allow the camera and mic when your browser asks.',
   noLink: 'Open this page from your camera link or QR code.',
   badLink: 'This link no longer works. Ask an admin for a new one.',

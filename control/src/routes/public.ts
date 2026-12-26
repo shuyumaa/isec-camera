@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
 import { registerStatic } from '../static.js';
+import { cameraName } from '../rehearsal.js';
 import { RECONNECT } from '../vpn.js';
 import { playerPage } from '../views/pages.js';
 import { endsIn, matchInfo, stationOf } from '../stations.js';
@@ -24,11 +25,11 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
     const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
     if (!ctx.limit.stats.hit(p?.id, req.ip)) return reply.code(429).send();
     const width = int(b.width, 1, 8192), height = int(b.height, 1, 8192), fps = int(b.fps, 0, 240);
-    const kbps = b.kbps, why = b.why;
+    const kbps = b.kbps, why = b.why, camera = cameraName(b.camera);
     if (width === null || height === null || fps === null || (kbps !== undefined && !(Number.isInteger(kbps) && kbps >= 0 && kbps <= 100_000))) return reply.code(400).send();
-    if (why !== undefined && !WHY.includes(why)) return reply.code(400).send();
+    if (camera === null || (why !== undefined && !WHY.includes(why))) return reply.code(400).send();
     if (!p) return reply.code(404).send();
-    ctx.reported.set(p.stream, { at: Date.now(), width, height, fps, ...(kbps === undefined ? {} : { kbps }), ...(why === undefined ? {} : { why }) });
+    ctx.reported.set(p.stream, { at: Date.now(), width, height, fps, ...(kbps === undefined ? {} : { kbps }), ...(why === undefined ? {} : { why }), ...(camera ? { camera } : {}) });
     return reply.code(204).send();
   });
 

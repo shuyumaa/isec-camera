@@ -1,4 +1,4 @@
-import { SMALL, acquire, acquireMic, createEaser, connectionWarning, limitSender, post, sending, sendingAdvice, zone } from './player-core.js';
+import { SMALL, acquire, acquireMic, createEaser, connectionWarning, limitSender, post, sending, sendingAdvice, virtualCamera, zone } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
@@ -204,7 +204,7 @@ async function openCamera() {
     fatal(e?.name === 'NotAllowedError' ? 'blocked' : 'noCam');
   } finally {
     opening = false;
-    ui.go.disabled = revoked || !stream;
+    ui.go.disabled = $('test').disabled = revoked || !stream;
     ui.quality.disabled = revoked || live;
     buttons.forEach(b => { b.disabled = revoked; b.setAttribute('aria-pressed', String(pick.facing === b.dataset.facing)); });
     listCameras(); keepAwake();
@@ -308,7 +308,7 @@ async function comeBack() {
 
 function start() {
   if (!stream || opening || revoked || closed) return;
-  live = true; hear(); showMic(); look();
+  live = true; setup.quiet(); $('test').hidden = true; hear(); showMic(); look();
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
   statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 400);
   online = false; views = 0;
@@ -322,7 +322,7 @@ function stop() {
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
   ui.go.disabled = opening || !stream;
   ui.quality.disabled = opening;
-  setState('idle'); say('');
+  setState('idle'); say(''); $('test').hidden = false;
   if (stream) showPreflight();
 }
 
@@ -379,7 +379,7 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
 function report(width, height, fps, kbps, why) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));
@@ -390,6 +390,7 @@ ui.facing.addEventListener('click', e => {
   pick = { facing: b.dataset.facing }; openCamera();
 });
 ui.quality.addEventListener('change', () => openCamera());
+$('test').onclick = () => setup.test();
 // Another network: the page must be reachable on it before anybody asks for the picture there.
 for (const [where, what] of [[window, 'online'], [navigator.connection, 'change']]) where?.addEventListener?.(what, () => { if (live) sharer.wake(); });
 addEventListener('pagehide', () => { stop(); releaseCamera(); });

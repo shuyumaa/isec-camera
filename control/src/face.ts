@@ -84,8 +84,8 @@ export type Status = 'off' | 'needed' | 'taken' | Check['state'];
 export type Reply = { state: Status; left?: number; retake?: Retake };
 
 export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
-  const pictures = new Map<string, { at: number; front: Buffer; turned: Buffer; side: Side }>();
-  const sides = new Map<string, { side: Side; id: string; at: number; to: To }>();
+  const pictures = new Map<string, { at: number; front: Buffer; turned: Buffer; side: Side; camera: string | undefined }>();
+  const sides = new Map<string, { side: Side; id: string; at: number; to: To; camera: string | undefined }>();
   const working = new Set<string>();
   const mode = (): Mode => { const v = ctx().db.setting('face'); return v === 'manual' || v === 'off' ? v : 'auto'; };
   const match = (p: Player) => stationOf(ctx(), p)?.match ?? '';
@@ -127,7 +127,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     save(p, device, { ...c, state: 'passed' });
   }
 
-  type Shots = { front: Uint8Array; turned: Uint8Array; side: Side; net: string };
+  type Shots = { front: Uint8Array; turned: Uint8Array; side: Side; net: string; camera: string | undefined };
   function review(p: Player, device: string, note: string, shots: Shots, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
     const db = ctx().db, waiting = db.checks(p.id).filter(c => c.state === 'review' && c.device !== device);
     for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_PENDING + 1))) {
@@ -136,7 +136,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     }
     const c = save(p, device, { state: 'review', note, score, tries, net: shots.net });
     pictures.delete(c.id);
-    pictures.set(c.id, { at: Date.now(), front: Buffer.from(shots.front), turned: Buffer.from(shots.turned), side: shots.side });
+    pictures.set(c.id, { at: Date.now(), front: Buffer.from(shots.front), turned: Buffer.from(shots.turned), side: shots.side, camera: shots.camera });
     if (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value!);
     return { state: 'review' };
   }
@@ -160,15 +160,17 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
 
     /** Null when ISEC doesn't know them. */
     under14: (p: Player): boolean | null => (p.ref ? ctx().isec.player(p.ref)?.under14 : null) ?? null,
-    /** Which way to turn is decided here and used once, so a picture taken beforehand is of little use. */
-    /** Null without the consent this player needs: see consent.ts. */
-    begin(p: Player, device: string, consent: unknown) {
+    /**
+     * Which way to turn is decided here and used once, so a picture taken beforehand is of little use. Null without the consent this
+     * player needs: see consent.ts. `camera`: its name, if it is a program that acts as one.
+     */
+    begin(p: Player, device: string, consent: unknown, camera?: string) {
       const under14 = this.under14(p), to = agreed(consent, under14);
       if (!to) return null;
       ctx().db.saveConsent(consentOf(p, match(p), needed(under14), to), device);
       const now = Date.now(), key = p.id + device;
       for (const [k, s] of sides) if (now - s.at > SIDE_MS) sides.delete(k);
-      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to };
+      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to, camera };
       sides.set(key, s);
       return { side: s.side, id: s.id };
     },
@@ -179,7 +181,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       if (known.state !== 'needed') return known;
       if (body.length !== 2 * FRAME_BYTES || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
       sides.delete(key);
-      const front = body.subarray(0, FRAME_BYTES), turned = body.subarray(FRAME_BYTES), shots: Shots = { front, turned, side: asked.side, net: marked(ip) };
+      const front = body.subarray(0, FRAME_BYTES), turned = body.subarray(FRAME_BYTES), shots: Shots = { front, turned, side: asked.side, net: marked(ip), camera: asked.camera };
       if (mode() === 'manual') return review(p, device, 'manual', shots);
       if (ask || asked.to === 'admin') return review(p, device, 'asked', shots);   // face recognition only for who agreed to it
       if (!known.left) return review(p, device, 'tries', shots);
@@ -223,7 +225,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       return ctx().db.checks().flatMap(c => {
         const p = c.state === 'review' ? ctx().db.playerById(c.player) : undefined;
         const shots = pictures.get(c.id);
-        return p && applies(p) && fresh(c, p, now) && shots ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: true, side: shots.side }] : [];
+        return p && applies(p) && fresh(c, p, now) && shots ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: true, side: shots.side, camera: shots.camera }] : [];
       });
     },
     /** The player's best standing, for the board. */

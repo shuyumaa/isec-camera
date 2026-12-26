@@ -4,7 +4,7 @@ import type { Ctx } from '../app.js';
 import { hashToken, isToken } from '../tokens.js';
 import { iceFor } from '../turn.js';
 import { html } from '../html.js';
-import { ICONS, pdPage } from '../views/pages.js';
+import { ICONS, pdPage, scripts } from '../views/pages.js';
 import { endsIn, stationOf } from '../stations.js';
 
 /** Changes when the camera link is replaced or the seat gets another player: the live view then drops its connection. */
@@ -31,6 +31,6 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Live view – ISEC Camera</title>
 ${ICONS}
-<link rel="stylesheet" href="/static/grid.css"><script type="module" src="/static/protect.js"></script><script type="module" src="/static/grid.js"></script></head>
+<link rel="stylesheet" href="/static/grid.css">${scripts(['grid.js'])}</head>
 <body><main></main><p id="notice" role="status">Loading cameras…</p></body></html>`.v));
 }

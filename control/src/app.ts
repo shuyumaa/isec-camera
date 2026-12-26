@@ -16,6 +16,7 @@ import { createOps, type Ops } from './ops.js';
 import { faceRoutes } from './routes/face.js';
 import { createVpn } from './vpn.js';
 import { createObserver } from './observer.js';
+import { createHistory, type History } from './history.js';
 import { observerRoutes } from './routes/observer.js';
 import { registerMatches } from './routes/matches.js';
 import { registerSettings } from './routes/settings.js';
@@ -37,10 +38,11 @@ export interface Ctx {
   totpUsed: TotpStore;
   limit: ReturnType<typeof makeLimits>;
   login: Gate; loginKnown: Gate;
-  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number; why?: string }>; // player-reported send stats
+  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number; why?: string; camera?: string }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
   isec: Isec; faces: Faces; ops: Ops; vpn: ReturnType<typeof createVpn>;
   observer: ReturnType<typeof createObserver>;
+  history: History;
 }
 /** The stream's link or player changed: end its station and every view of it. */
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
@@ -57,7 +59,7 @@ const makeLimits = () => ({
   // CS2 reports at most ten times a second, and each view asks again after every change.
   observer: createSplitLimiter(1200, 60_000),
   // A check costs a second of processor time and most of a megabyte.
-  check: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
+  check: createSplitLimiter(12, 60_000), test: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
 });
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src mediastream:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -70,7 +72,7 @@ export function makeCtx(db: Db, cfg: Config, engine?: Engine, get?: typeof fetch
     loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
     isec: createIsec({ origin: cfg.isecOrigin, secret: cfg.isecSecret, saved: db.setting('feed'), save: raw => db.setSetting('feed', raw), ...(get ? { fetch: get } : {}) }),
     faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir), vpn: createVpn(() => ctx),
-    observer: createObserver(() => ctx),
+    observer: createObserver(() => ctx), history: createHistory(() => ctx),
   };
   return ctx;
 }

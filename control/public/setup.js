@@ -1,4 +1,4 @@
-import { post, zone } from './player-core.js';
+import { post, virtualCamera, zone } from './player-core.js';
 import { lightAdvice } from './light.js';
 import { CONSENT } from './player-i18n.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
@@ -24,7 +24,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const p = text => el('p', { textContent: text });
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
-  function go(next) { step = next; note = ''; cue(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
+  function go(next) { step = next; note = ''; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
   function open(next) { then = next; go('camera'); openCamera(); }
   /** After a pass. Some of what follows needs the camera, which is closed while an admin decides. */
   function onward() { if (after === 'welcome' || hasCamera()) go(after); else open(() => go(after)); }
@@ -42,7 +42,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
       case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? p(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')), tried, acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
       case 'vpn': return ['oops', t('su-vpn'), from ? p(t('su-vpn-at', new Intl.DisplayNames(['en'], { type: 'region' }).of(from))) : '', /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? p(t('su-vpn-p')) : '', p(t('su-vpn-no'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
@@ -94,12 +94,22 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     cue(); screenLight(false);
   }
 
+  // ---- a try, for the player and the admins: rehearse.js ----
+  const tried = el('div', { className: 'setup', role: 'status' });
+  let trying = null;
+  function quiet() { trying?.then(x => x.stop()); trying = null; }
+  function tryOut() {
+    quiet();
+    const mine = trying = import('./rehearse.js').then(m => mine === trying ? m.rehearse({ root: tried, token, device, video, quality: () => $('quality').value, light, micProblem, t }) : { stop() {} });
+    mine.catch(() => { trying = null; });   // it's only a test
+  }
+
   // ---- light ----
   // Judged here, so that a picture nobody could recognise costs neither a try nor the server's time.
   const tiny = Object.assign(document.createElement('canvas'), { width: 48, height: 48 }).getContext('2d', { willReadFrequently: true });
-  function light() {
-    if (!video.videoWidth) return '';
-    square(tiny, 48);
+  function light(from = video) {
+    if (!from.videoWidth) return '';
+    square(tiny, 48, from);
     return lightAdvice(tiny.getImageData(0, 0, 48, 48).data, 48);
   }
   /** The whole page turns white: up close, a screen lights a face quite well. */
@@ -119,9 +129,9 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   }
 
   // ---- the check ----
-  function square(context, size) {
-    const s = Math.min(video.videoWidth, video.videoHeight);
-    context.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, size, size);
+  function square(context, size, from = video) {
+    const { videoWidth: w, videoHeight: h } = from, s = Math.min(w, h);
+    context.drawImage(from, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
   }
   function shot(context) {
     square(context, SIZE);
@@ -146,7 +156,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     return send(async () => {
       for (let i = 0; i < 50 && !video.videoWidth; i++) await wait(100);
       if (!video.videoWidth) return null;   // never send an empty picture
-      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: CONSENT } });
+      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: CONSENT }, camera: virtualCamera(video.srcObject?.getVideoTracks()[0]?.label) || undefined });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
       await wait(600);   // a camera needs a moment to find its exposure
@@ -204,7 +214,9 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   }
 
   return {
-    render, vpn,
+    render, vpn, quiet,
+    /** Back to the end of the setup, which tests it. */
+    test: () => go('ready'),
     /** An admin is deciding: the page should be there to see the answer. */
     waiting: () => step === 'check' && check.state === 'review',
     /** True when a step is shown, which then opens the camera itself. */

@@ -1,0 +1,30 @@
+name: Watch
+# Looks at the site from outside twice an hour, from 08:00 to midnight in China, and tells a chat when it breaks and when it works again.
+# Off until the repository has a variable SITE. README, "Alerts".
+on:
+  schedule:
+    - cron: '7,37 0-15 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency: watch
+jobs:
+  watch:
+    if: vars.SITE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Look
+        env:
+          SITE: ${{ vars.SITE }}
+          ALERT_WEBHOOK: ${{ secrets.ALERT_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # How the last one ended, because only news is sent.
+          LAST=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/watch.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // ""' || true)
+          export LAST
+          node deploy/watch.mjs

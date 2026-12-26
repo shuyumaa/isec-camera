@@ -1,5 +1,6 @@
 import { zone } from './player-core.js';
 import { $, api, capital, confirmAction, copy, dialogs, every, h, press, put, region, submit, toast } from './ui.js';
+const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 let data = null, removing = null, link = '', asked = 0, previous = '';
 dialogs(d => { if (d.id === 'invited') link = ''; if (d.id === 'remove-admin') removing = null; });
 
@@ -40,6 +41,15 @@ press($('logs'), async () => {
   throw new Error('No logs yet. Try again in a minute.');
 });
 
+// Older entries go below. The first page comes when somebody asks.
+let last = null;
+press($('older'), async () => {
+  const { entries } = await api('GET', '/api/history' + (last ? `?before=${last}` : ''));
+  $('history').append(...entries.map(e => h('li', {}, h('div', {}, h('strong', {}, e.text), h('span', {}, `${capital(e.who)}, ${when(e.at)}`)))));
+  last = entries.at(-1)?.id ?? last;
+  $('older').hidden = entries.length < 50; put($('older'), 'Show older');
+});
+
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
   $('hide-ips').checked = data.hideIps; $('vpn').checked = data.vpn;
@@ -52,7 +62,7 @@ function render() {
     ...data.invites.map(i => h('li', {}, h('div', {}, h('strong', {}, capital(i.username)), h('span', {}, 'Invited')),
       h('div', {}, press(h('button', { class: 'btn ghost' }, 'Cancel invite'), async () => { await api('POST', `/api/invites/${encodeURIComponent(i.username)}/cancel`); await refresh(); })))));
   }
-  const s = data.server, at = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const s = data.server, at = when;
   $('server-actions').hidden = $('auto-f').hidden = !s.installed;
   put($('version'), [s.updated && `Updated ${at(s.updated)}`, s.backup && `Backed up ${at(s.backup)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
   if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run once on the server: cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'

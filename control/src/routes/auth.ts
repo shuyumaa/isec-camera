@@ -63,6 +63,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     }
     ctx.limit.loginUser.reset(userKey);
     if (device) ctx.limit.loginDevice.reset(device); else ctx.limit.login.reset(ipk);
+    ctx.history.add(admin.username, 'Signed in');
     const attributes = (ms: number) => `Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${ms / 1000}`;
     reply.header('Set-Cookie', [`${COOKIE}=${id}; ${attributes(SESSION_MS)}`, `${DEVICE}=${newDevice(ctx.cfg.dataKey, admin.id, Date.now())}; ${attributes(DEVICE_MS)}`]);
     return reply.code(303).header('Location', '/').send();

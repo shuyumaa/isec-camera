@@ -1,5 +1,15 @@
 /* The admin pages: players, matches, settings. */
 @layer layout {
+  .bar nav { display: flex; gap: var(--s1); margin-inline-end: auto; padding-inline-start: var(--s4); }
+  .bar nav a { display: grid; align-items: center; min-block-size: var(--h); padding-inline: var(--s3); border-radius: var(--r-element); color: var(--text-2); font-weight: 500; text-decoration: none; }
+  .bar nav a:hover { color: var(--text); background: var(--hover); }
+  .bar nav a[aria-current] { color: var(--text); background: var(--neutral); }
+  @media (max-width: 40rem) {
+    .bar { flex-wrap: wrap; }
+    .bar nav { order: 1; flex: 1 0 100%; padding: 0; margin-inline: calc(var(--s3) * -1); }
+    .bar .brand { margin-inline-end: auto; }
+  }
+
   /* Board */
   .shell { max-inline-size: 78rem; margin-inline: auto; padding: var(--s6) var(--s4) var(--s12); }
   .board-head, .toolbar, .links { display: flex; align-items: center; gap: var(--s2); }
@@ -67,7 +77,7 @@
     .air { grid-column: 1 / -1; display: flex; gap: var(--s2); }
     .status { text-align: end; }
     td[data-title]::before { content: attr(data-title); display: block; color: var(--text-2); font-size: var(--t-supporting); }
-    [data-kind=offline] td[data-title] { display: none; }
+    [data-kind=offline] td[data-title]:not([data-note]) { display: none; }
     .actions { grid-column: 1 / -1; display: flex; gap: var(--s2); }
     .actions .btn { flex: 1; background-color: var(--neutral); }
   }

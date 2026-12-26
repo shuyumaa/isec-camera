@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, player_id TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS photos (player_id TEXT PRIMARY KEY, at INTEGER NOT NULL, sealed BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS consents (player_id TEXT NOT NULL, device TEXT NOT NULL, match_id TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, wording TEXT NOT NULL,
   name TEXT NOT NULL, ref TEXT, at INTEGER NOT NULL, PRIMARY KEY (player_id, device, match_id, who, what, wording));
+CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS history_at ON history (at);
+CREATE TABLE IF NOT EXISTS tests (player_id TEXT PRIMARY KEY, at INTEGER NOT NULL, report TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -72,6 +75,7 @@ export function openDb(path: string) {
   const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
   const oneStation = q('SELECT * FROM stations WHERE n=?');
+  const lastTest = q('SELECT at,report FROM tests WHERE player_id=?');
   const oneCheck = q('SELECT * FROM checks WHERE player_id=? AND device=?');
   const photoAt = q('SELECT at FROM photos WHERE player_id=?');
   const lineup = q(`SELECT id,stream,name,seat,team,ref,rotated_at,muted,hidden FROM players WHERE revoked_at IS NULL
@@ -98,6 +102,7 @@ export function openDb(path: string) {
     rotatePlayerToken(id: string, tokenHash: string, tokenEnc: string | null = null): boolean {
       return tx(() => {
         q('DELETE FROM checks WHERE player_id=?').run(id);   // the new link may go to someone else
+        q('DELETE FROM tests WHERE player_id=?').run(id);
         return Number(q('UPDATE players SET token_hash=?, token_enc=?, rotated_at=?, vpn_ok=NULL WHERE id=? AND revoked_at IS NULL').run(tokenHash, tokenEnc, Date.now(), id).changes) === 1;
       });
     },
@@ -113,6 +118,7 @@ export function openDb(path: string) {
         // free the stream id so a seat's stable stream can be given to the next player
         if (p) q('DELETE FROM checks WHERE player_id=?').run(id);
         if (p) q('DELETE FROM photos WHERE player_id=?').run(id);
+        if (p) q('DELETE FROM tests WHERE player_id=?').run(id);
         if (p) q("UPDATE players SET revoked_at=?, stream=stream || '~' || substr(id,1,8), token_enc=NULL WHERE id=?").run(Date.now(), id);
         return p;
       });
@@ -227,6 +233,14 @@ export function openDb(path: string) {
     consents(): Consent[] {
       return (q('SELECT * FROM consents ORDER BY at, rowid').all() as Row[]).map(r => ({ player: r.player_id, name: r.name, ref: r.ref, match: r.match_id, who: r.who, to: r.what, wording: r.wording, at: r.at }));
     },
+    // a player's own test of their setup
+    saveTest(player: string, report: string, at = Date.now()) { q('INSERT INTO tests (player_id,at,report) VALUES (?,?,?) ON CONFLICT(player_id) DO UPDATE SET at=excluded.at,report=excluded.report').run(player, at, report); },
+    test(player: string): { at: number; report: string } | undefined { return lastTest.get(player) as { at: number; report: string } | undefined; },
+    // what admins did
+    addHistory(who: string, text: string, at: number) { q('INSERT INTO history (at,who,text) VALUES (?,?,?)').run(at, who, text); },
+    didLately(who: string, text: string, since: number): boolean { return !!q('SELECT 1 FROM history WHERE at>? AND who=? AND text=? LIMIT 1').get(since, who, text); },
+    history(before: number, limit: number): { id: number; at: number; who: string; text: string }[] { return (q('SELECT id,at,who,text FROM history WHERE id<? ORDER BY id DESC LIMIT ?').all(before, limit) as Row[]).map(r => ({ id: r.id, at: r.at, who: r.who, text: r.text })); },
+    forgetHistory(until: number) { q('DELETE FROM history WHERE at<?').run(until); },
     // admins & sessions
     listAdmins(): { id: string; username: string }[] { return (q('SELECT id,username FROM admins ORDER BY username').all() as Row[]).map(r => ({ id: r.id, username: r.username })); },
     /** Signs the person out everywhere and cancels the invites they made. The last admin stays. */
@@ -243,9 +257,9 @@ export function openDb(path: string) {
       q('DELETE FROM invites WHERE expires_at<=? OR username=? COLLATE NOCASE').run(Date.now(), i.username);
       q('INSERT INTO invites (token_hash,username,totp_enc,invited_by,expires_at) VALUES (?,?,?,?,?)').run(i.tokenHash, i.username, i.totpEnc, i.invitedBy, i.expiresAt);
     },
-    invite(tokenHash: string): { username: string; totpEnc: string } | undefined {
+    invite(tokenHash: string): { username: string; totpEnc: string; invitedBy: string } | undefined {
       const r = q('SELECT * FROM invites WHERE token_hash=? AND expires_at>?').get(tokenHash, Date.now()) as Row | undefined;
-      return r && { username: r.username, totpEnc: r.totp_enc };
+      return r && { username: r.username, totpEnc: r.totp_enc, invitedBy: r.invited_by };
     },
     listInvites(): { username: string; expiresAt: number }[] {
       return (q('SELECT username,expires_at FROM invites WHERE expires_at>? ORDER BY username').all(Date.now()) as Row[]).map(r => ({ username: r.username, expiresAt: r.expires_at }));

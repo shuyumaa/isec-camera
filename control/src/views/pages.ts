@@ -1,4 +1,5 @@
 import { html, raw, type Safe } from '../html.js';
+import { imports } from '../static.js';
 
 const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
 <symbol id="i-copy" viewBox="0 0 16 16"><path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/></symbol>
@@ -15,16 +16,23 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 /** Tally in the browser tab, and on a phone's home screen. */
 export const ICONS = raw('<link rel="icon" type="image/png" sizes="64x64" href="/static/tally-icon.png"><link rel="apple-touch-icon" href="/static/tally-icon-phone.png">');
 
+const tags = new Map<string, Safe>();
+/** The page's scripts, and first what they need. protect.js is on every page. */
+export function scripts(files: string[] = []): Safe {
+  const key = files.join(), all = ['protect.js', ...files];
+  if (!tags.has(key)) tags.set(key, html`${imports(all).map(f => html`<link rel="modulepreload" href="/static/${f}">`)}${all.map(f => html`<script type="module" src="/static/${f}"></script>`)}`);
+  return tags.get(key)!;
+}
+
 export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; styles?: string[]; user?: string; at?: string; stay?: boolean; me?: boolean } = {}): Safe {
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} – ISEC Camera</title>
 ${ICONS}
-<script type="module" src="/static/protect.js"></script>
 ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 <link rel="preload" href="/static/figtree-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/figtree-600.woff2" as="font" type="font/woff2" crossorigin>
 ${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/static/${s}.css">`)}
-${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
+${scripts(opts.scripts)}</head>
 <body>${SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
 ${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user[0]!.toUpperCase() + opts.user.slice(1)}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}${opts.me ? raw('<span class="who" id="me" hidden><span class="avatar"></span><span></span></span>') : ''}</header>
 ${body}<footer class="foot"><span class="logo" role="img" aria-label="ISEC"></span><p>© ${String(new Date().getFullYear())} International School Esports Committee. All rights reserved.</p>
@@ -63,7 +71,7 @@ export function pdPage(): Safe {
 </div>
 <dialog id="manual" aria-labelledby="manual-title"><header><h2 id="manual-title">Copy by hand</h2>${closeButton}</header><textarea readonly aria-label="Links" rows="5"></textarea></dialog>
 <div class="toast" id="toast" role="status"></div>
-</main>`, { styles: ['pd'], scripts: ['/static/pd.js'] });
+</main>`, { styles: ['pd'], scripts: ['pd.js'] });
 }
 
 export function loginPage(o: { error?: string }): Safe {
@@ -73,7 +81,7 @@ ${o.error ? html`<p class="err" role="alert">${o.error}</p>` : ''}
 <label class="field">Username<input name="username" autocomplete="username" required maxlength="64" autofocus></label>
 <label class="field">Password<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
 ${codeBoxes('Authenticator code', 'totp', true)}
-<button class="btn lg" type="submit">Sign in</button></form></main>`, { scripts: ['/static/otp.js'] });
+<button class="btn lg" type="submit">Sign in</button></form></main>`, { styles: ['otp'], scripts: ['otp.js'] });
 }
 
 const closeButton = raw(`<button class="btn ghost close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`);
@@ -95,7 +103,7 @@ export function matchesPage(o: Signed): Safe {
 <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Team or event" aria-label="Find a team or event" autocomplete="off"></label></div>
 <div class="card"><table id="matches" aria-label="Matches" hidden><thead><tr><th scope="col">Match</th><th scope="col">Start</th><th scope="col">Status</th><th scope="col">Station</th></tr></thead><tbody id="rows"></tbody></table>
 <div class="empty" id="empty"><h2 id="empty-title">Loading matches…</h2></div></div>
-</main>${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['/static/matches.js'] });
+</main>${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['matches.js'] });
 }
 
 export function settingsPage(o: Signed): Safe {
@@ -117,12 +125,14 @@ export function settingsPage(o: Signed): Safe {
 <div><p id="server-state" role="status">Loading…</p><div class="row" id="server-actions" hidden><button class="btn secondary" id="update">Update now</button><button class="btn secondary" id="restart">Restart</button><button class="btn secondary" id="logs">Show logs</button></div>
 <label class="choice" id="auto-f" hidden><input type="checkbox" id="auto"><strong>Update by itself</strong><span>Never during a match.</span></label>
 <pre id="log" tabindex="0" aria-label="Server logs" hidden></pre></div></section>
+<section class="setting" aria-labelledby="s-history"><div><h2 id="s-history">History</h2><p class="muted">What admins did, for 90 days.</p></div>
+<div><ul class="list" id="history"></ul><button class="btn secondary" id="older">Show history</button></div></section>
 </main>
 <dialog id="invited" aria-labelledby="invited-title"><header><h2 id="invited-title">Send this link</h2>${closeButton}</header>
 <p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy invite link</button></div></dialog>
 <dialog id="remove-admin" aria-labelledby="remove-title"><header><h2 id="remove-title"></h2>${closeButton}</header>
 <form>${codeField}<p class="err" role="alert"></p><button class="btn destructive" type="submit">Remove admin</button></form></dialog>
-${common}`, { ...o, at: '/settings', styles: ['admin'], scripts: ['/static/otp.js', '/static/settings.js'] });
+${common}`, { ...o, at: '/settings', styles: ['admin', 'otp'], scripts: ['otp.js', 'settings.js'] });
 }
 
 export function latencyPage(o: Signed): Safe {
@@ -132,7 +142,7 @@ export function latencyPage(o: Signed): Safe {
 <form id="setup" class="row panel"><label class="field">PD access<select id="access" required></select></label><label class="field">Live player<select id="player" required></select></label><button class="btn" type="submit">Start test</button><p class="err" id="error" role="alert"></p></form>
 <div class="lat"><div class="flash" id="flash"><p id="step" role="status">Not started</p></div><div><video id="video" muted playsinline autoplay></video>
 <dl><div><dt>Typical delay</dt><dd id="median">–</dd></div><div><dt>Slowest 5%</dt><dd id="p95">–</dd></div><div><dt>Network round trip</dt><dd id="rtt">–</dd></div><div><dt>Flashes seen</dt><dd id="seen">–</dd></div></dl></div></div>
-</main>${common}`, { ...o, styles: ['admin'], scripts: ['/static/latency.js'] });
+</main>${common}`, { ...o, styles: ['admin'], scripts: ['latency.js'] });
 }
 
 export function joinPage(): Safe {
@@ -145,7 +155,7 @@ export function joinPage(): Safe {
 <details><summary>Can’t scan it?</summary><p><code id="key"></code></p></details>
 ${codeBoxes('6-digit code from the app', 'code')}
 <p class="err" role="alert"></p><button class="btn lg" type="submit">Create account</button></form>
-<p id="wait" role="status">Checking your invite…</p></main><div class="toast" id="toast" role="status"></div>`, { scripts: ['/static/otp.js', '/static/join.js'] });
+<p id="wait" role="status">Checking your invite…</p></main><div class="toast" id="toast" role="status"></div>`, { styles: ['otp'], scripts: ['otp.js', 'join.js'] });
 }
 
 export function dashboardPage(o: Signed): Safe {
@@ -210,7 +220,7 @@ export function dashboardPage(o: Signed): Safe {
 <label class="field">Expires<select name="hours"><option value="12">In 12 hours</option><option value="48">In 2 days</option><option value="168">In 7 days</option><option value="0">Never</option></select></label>
 <p class="err" role="alert"></p><button class="btn" type="submit">Create access</button></form>
 </dialog>
-${common}`, { ...o, at: '/', styles: ['admin'], scripts: ['/static/admin.js'] });
+${common}`, { ...o, at: '/', styles: ['admin'], scripts: ['admin.js'] });
 }
 
 export function playerPage(): Safe {
@@ -230,8 +240,9 @@ export function playerPage(): Safe {
 <p id="pre" class="muted" aria-live="polite"></p>
 <p id="msg" class="banner" role="status" aria-live="polite"></p>
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>
+<button id="test" class="btn lg secondary" type="button" disabled data-t="test">Test my setup</button>
 <button id="mute" class="btn lg secondary" type="button" hidden></button><p id="mic-why" class="muted" role="status"></p>
 </div>
 <dl class="stats" id="stats" hidden><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
-</main></div>`, { styles: ['player'], scripts: ['/static/player.js'], stay: true, me: true });
+</main></div>`, { styles: ['player'], scripts: ['player.js'], stay: true, me: true });
 }

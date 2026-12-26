@@ -39,8 +39,12 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Params: { n: string } }>('/api/stations/:n', { preHandler: api }, async (req, reply) => {
     const n = station(req.params.n), b = (req.body ?? {}) as Record<string, unknown>;
     if (!n) return reply.code(404).send({ error: 'not found' });
-    if (b.action === 'end' || b.action === 'keep') return setEnding(ctx, n, b.action === 'end') ? { ok: true } : reply.code(404).send({ error: 'No match is on this station.' });
-    if (b.action === 'clear') { clearStation(ctx, n); return { ok: true }; }
+    if (b.action === 'end' || b.action === 'keep') {
+      if (!setEnding(ctx, n, b.action === 'end')) return reply.code(404).send({ error: 'No match is on this station.' });
+      ctx.history.by(req, `${b.action === 'end' ? 'Stopped' : 'Kept'} the cameras on station ${n}`);
+      return { ok: true };
+    }
+    if (b.action === 'clear') { clearStation(ctx, n); ctx.history.by(req, `Cleared station ${n}`); return { ok: true }; }
     if (b.action !== 'seat') return reply.code(400).send({ error: 'bad request' });
     const m = typeof b.match === 'string' ? ctx.isec.match(b.match) : undefined;
     const x = m && ctx.isec.team(m.teamA), y = m && ctx.isec.team(m.teamB);
@@ -49,6 +53,7 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
     const other = ctx.db.stations().find(s => s.match === m.id && s.n !== n);
     if (other) return reply.code(409).send({ error: `This match is on station ${other.n}. Clear that station first.` });
     seatLineup(ctx, n, m.id, seats);
+    ctx.history.by(req, `Put ${x!.name} vs ${y!.name} on station ${n}`);
     return { ok: true };
   });
 }

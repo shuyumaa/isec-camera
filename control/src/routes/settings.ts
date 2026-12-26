@@ -45,6 +45,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const mode = (req.body as any)?.mode;
     if (mode !== 'auto' && mode !== 'manual' && mode !== 'off') return reply.code(400).send({ error: 'bad request' });
     ctx.faces.setMode(mode);
+    ctx.history.by(req, `Set the player check to ${{ auto: 'Automatic', manual: 'By hand', off: 'Off' }[mode as 'auto' | 'manual' | 'off']}`);
     return { ok: true };
   });
 
@@ -53,6 +54,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     if (typeof hide !== 'boolean') return reply.code(400).send({ error: 'bad request' });
     if (hide !== hidesIps(ctx)) {
       ctx.db.setSetting(HIDE_IPS, hide ? 'on' : 'off');
+      ctx.history.by(req, hide ? 'Hid IP addresses' : 'Stopped hiding IP addresses');
       ctx.direct.sweep({ station: () => true, view: () => false });   // open views reconnect the new way
     }
     return { ok: true };
@@ -62,6 +64,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const block = (req.body as any)?.block;
     if (typeof block !== 'boolean') return reply.code(400).send({ error: 'bad request' });
     ctx.vpn.setBlock(block);
+    ctx.history.by(req, `${block ? 'Blocked' : 'Allowed'} VPNs for everyone`);
     return { ok: true };
   });
 
@@ -70,6 +73,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const action = (req.body as any)?.action as Action;
     if (!ACTIONS.includes(action)) return reply.code(400).send({ error: 'bad request' });
     if (!ctx.ops.ask(action)) return reply.code(503).send({ error: 'The updater isn’t set up on this server yet.' });
+    ctx.history.by(req, { update: 'Started an update', restart: 'Restarted the server', logs: 'Looked at the server logs', 'auto-on': 'Turned automatic updates on', 'auto-off': 'Turned automatic updates off' }[action]);
     return { ok: true };
   });
   app.get('/api/server/logs', { preHandler: api }, async (_req, reply) => reply.header('Cache-Control', 'no-store').send(ctx.ops.logs()));
@@ -91,15 +95,22 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     if (wrong) return reply.code(403).send({ error: wrong });
     const { token, hash } = newToken();
     ctx.db.createInvite({ tokenHash: hash, username, totpEnc: ctx.box.seal(newTotpSecret()), invitedBy: me(req).username, expiresAt: Date.now() + INVITE_MS });
+    ctx.history.by(req, `Invited the admin ${username}`);
     return reply.code(201).header('Cache-Control', 'no-store').send({ link: `${ctx.cfg.publicOrigin}/join/#${token}` });
   });
-  app.post<{ Params: { name: string } }>('/api/invites/:name/cancel', { preHandler: api }, async (req, reply) =>
-    ctx.db.cancelInvite(req.params.name) ? { ok: true } : reply.code(404).send({ error: 'This invite is already gone.' }));
+  app.post<{ Params: { name: string } }>('/api/invites/:name/cancel', { preHandler: api }, async (req, reply) => {
+    if (!ctx.db.cancelInvite(req.params.name)) return reply.code(404).send({ error: 'This invite is already gone.' });
+    ctx.history.by(req, `Cancelled the invite for ${req.params.name}`);
+    return { ok: true };
+  });
   app.post<{ Params: { id: string } }>('/api/admins/:id/remove', { preHandler: api }, async (req, reply) => {
     if (req.params.id === me(req).id) return reply.code(400).send({ error: 'You can’t remove yourself. Ask another admin.' });
     const wrong = code(req);
     if (wrong) return reply.code(403).send({ error: wrong });
-    return ctx.db.deleteAdmin(req.params.id) ? { ok: true } : reply.code(404).send({ error: 'This admin is already gone.' });
+    const name = ctx.db.adminById(req.params.id)?.username;
+    if (!ctx.db.deleteAdmin(req.params.id)) return reply.code(404).send({ error: 'This admin is already gone.' });
+    ctx.history.by(req, `Removed the admin ${name}`);
+    return { ok: true };
   });
 
   // ---- accepting an invite ----
@@ -127,6 +138,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
       ctx.db.setTotpStep(ctx.db.createAdmin(i.username, hash, sealTotp(ctx.box, secret)).id, step!);   // this code can't be used again to sign in
       return true;
     });
+    if (joined) ctx.history.add(i.username, `Joined, invited by ${i.invitedBy}`);
     return joined ? { ok: true } : reply.code(404).send({ error: gone });
   });
 }

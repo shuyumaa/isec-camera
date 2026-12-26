@@ -24,10 +24,25 @@ jobs:
         working-directory: control
       - run: deploy/backup.test.sh   # needs the build above
       - run: deploy/updater.test.sh
+      - run: node --test deploy/watch.test.mjs
+
+  # The whole stack in Docker, with real browsers: video, relay, revoking, recording.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock --prefix e2e playwright@1.63.0 && npx --prefix e2e playwright install --with-deps chromium
+      - run: e2e/run.sh
 
   # Servers install the branch `release` (deploy/updater.sh), so what fails above never reaches them.
   release:
-    needs: test
+    needs: [test, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

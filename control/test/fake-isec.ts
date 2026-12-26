@@ -55,12 +55,13 @@ export async function matchday(answers: (Result | Error)[] = [], busy = false, l
   const shots = Buffer.alloc(2 * FRAME_BYTES, 7);
   /** What the page sends once someone has agreed. */
   const consent = (token: string, to = 'face') => ({ who: needed(m.ctx.faces.under14(m.db.playerByTokenHash(hashToken(token))!)), to, wording: CONSENT });
+  const shoot = (token: string, device: string, id: string, headers: object = {}, body = shots) => m.app.inject({ method: 'POST', url: '/api/player/check', remoteAddress: at.ip, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id, ...headers }, payload: body });
   const check = async (token: string, device: string, body = shots, headers: object = {}, yes: object = consent(token, 'x-ask' in headers ? 'admin' : 'face')) => {
     const { id } = (await post('/api/player/check/begin', { token, device, consent: yes })).json();
-    return m.app.inject({ method: 'POST', url: '/api/player/check', remoteAddress: at.ip, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': id, ...headers }, payload: body });
+    return shoot(token, device, id, headers, body);
   };
   const ask = (token: string, device: string) => check(token, device, shots, { 'x-ask': '1' });
   const upload = (id: string, body = Buffer.alloc(PHOTO_BYTES, 9), headers: object = { cookie, 'x-csrf': csrf }) =>
     m.app.inject({ method: 'POST', url: `/api/players/${id}/photo`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...headers }, payload: body });
-  return { ...m, at, isec, asked, upload, admin, post, consent, player, token, poll, check, ask, cookie, csrf };
+  return { ...m, at, isec, asked, upload, admin, post, consent, player, token, poll, shoot, check, ask, cookie, csrf };
 }
