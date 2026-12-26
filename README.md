@@ -59,7 +59,7 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 
    ```sh
    nc -vz cam.isec.net.cn 3478      # TCP: "succeeded"
-   printf '\000\001\000\000\041\022\244\102ISECportTest' | nc -u -w 3 cam.isec.net.cn 3478 | wc -c      # UDP: more than 0
+   perl -MIO::Socket::INET -e 'for (@ARGV) { my $s = IO::Socket::INET->new(PeerAddr => $_, Proto => "udp"); my $ok = 0; if ($s) { for (1..3) { $s->send(pack("nnN", 1, 0, 0x2112A442) . "abcdefghijkl"); my $r = ""; vec($r, fileno($s), 1) = 1; if (select($r, undef, undef, 1.5) > 0 && defined $s->recv(my $b, 500)) { $ok = 1; last } } } print "$_ ", $ok ? "works" : "no answer", "\n" }' cam.isec.net.cn:3478 cam.isec.net.cn:443   # UDP: "works" twice
    ```
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
