@@ -66,7 +66,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!Array.isArray(refs) || !refs.length || refs.length > 300 || !refs.every(r => typeof r === 'string')) return reply.code(400).send({ error: 'Choose up to 300 players.' });
     const chosen = [...new Set(refs as string[])].map(ref => ({ ref, name: cleanName(ctx.isec.player(ref)?.nickname) }));
     if (chosen.some(c => !c.name)) return reply.code(400).send({ error: gone });
-    return reply.code(201).headers(noStore).send({ ids: chosen.map(c => create(c.name!, c.ref).player.id) });
+    return reply.code(201).headers(noStore).send({ ids: ctx.db.tx(() => chosen.map(c => create(c.name!, c.ref).player.id)) });
   });
 
   app.post<{ Params: { id: string } }>('/api/players/:id/rotate', { preHandler: api }, async (req, reply) => {

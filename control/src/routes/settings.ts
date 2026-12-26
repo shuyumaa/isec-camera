@@ -9,6 +9,7 @@ import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
 import { HIDE_IPS, hidesIps } from '../turn.js';
 import { RECONNECT } from '../vpn.js';
 import { ipKey } from '../ratelimit.js';
+import { openTotp, sealTotp } from '../totp.js';
 
 const NAME = /^[a-zA-Z0-9_.-]{2,32}$/, INVITE_MS = 24 * 3600_000;
 const otpauth = (user: string, secret: string) => `otpauth://totp/ISEC%20Camera:${encodeURIComponent(user)}?secret=${secret}&issuer=ISEC%20Camera`;
@@ -20,7 +21,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
   const code = (req: FastifyRequest): string | null => {
     const a = me(req);
     if (!ctx.limit.code.hit(a.id)) return 'Too many tries. Wait 15 minutes.';
-    if (!verifyTotp(a.totpSecret, (req.body as any)?.code, Date.now(), ctx.totpUsed, a.id)) return 'That code didn’t work. Wait for the next one in your authenticator app.';
+    if (!verifyTotp(openTotp(ctx.box, a), (req.body as any)?.code, Date.now(), ctx.totpUsed, a.id)) return 'That code didn’t work. Wait for the next one in your authenticator app.';
     ctx.limit.code.reset(a.id);
     return null;
   };
@@ -121,10 +122,12 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     if (!verifyTotp(secret, b.code, Date.now(), { get: () => undefined, set: (_who, s) => { step = s; } }, '')) return reply.code(400).send({ error: 'That code didn’t work. Check that you scanned this QR code, then use the newest code.' });
     let hash: string;
     try { hash = await ctx.login.run(() => hashPassword(b.password)); } catch { return reply.code(503).send({ error: 'The server is busy. Try again in a few seconds.' }); }
-    if (ctx.db.adminByUsername(i.username) || !ctx.db.takeInvite(hashToken(b.token))) return reply.code(404).send({ error: gone });
-    const a = ctx.db.createAdmin(i.username, hash, secret);
-    ctx.db.setTotpStep(a.id, step!);   // this code can't be used again to sign in
-    return { ok: true };
+    const joined = ctx.db.tx(() => {
+      if (ctx.db.adminByUsername(i.username) || !ctx.db.takeInvite(hashToken(b.token))) return false;
+      ctx.db.setTotpStep(ctx.db.createAdmin(i.username, hash, sealTotp(ctx.box, secret)).id, step!);   // this code can't be used again to sign in
+      return true;
+    });
+    return joined ? { ok: true } : reply.code(404).send({ error: gone });
   });
 }
 export const liveCount = (ctx: Ctx) => ctx.db.listPlayers().filter(p => ctx.direct.online(p.stream)?.player === p.id).length;

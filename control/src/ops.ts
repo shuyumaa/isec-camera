@@ -18,7 +18,7 @@ export function createOps(dir: string) {
       const seen = Number(s.seen) * 1000 || 0;
       return {
         installed: !!raw, alive: now - seen < 6 * 60_000, seen, auto: s.auto === 'on', phase: s.phase ?? '', message: s.message ?? '',
-        version: s.version ?? '', updated: Number(s.updated) * 1000 || null, disk: s.disk ?? '',
+        version: s.version ?? '', updated: Number(s.updated) * 1000 || null, backup: Number(s.backup) * 1000 || null, disk: s.disk ?? '',
         changes: read('changes', 8192).split('\n').filter(Boolean).slice(0, 30),
       };
     },

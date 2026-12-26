@@ -1,5 +1,6 @@
 import { post, zone } from './player-core.js';
 import { lightAdvice } from './light.js';
+import { CONSENT } from './player-i18n.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
@@ -145,7 +146,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     return send(async () => {
       for (let i = 0; i < 50 && !video.videoWidth; i++) await wait(100);
       if (!video.videoWidth) return null;   // never send an empty picture
-      const begun = await post('/api/player/check/begin', { token, device });
+      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: CONSENT } });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
       await wait(600);   // a camera needs a moment to find its exposure
@@ -163,6 +164,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     busy = false; cue();
     if (step !== 'check') return;
     if (r?.body?.vpn) return vpn(r.body.vpn);
+    if (r?.status === 412) return location.reload();   // this page asked for consent in other words than the server now needs
     if (!r?.ok) note = () => t('su-late');
     else {
       const { state, left, retake } = r.body;

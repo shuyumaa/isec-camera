@@ -100,9 +100,9 @@ describe('the server panel', () => {
     expect((await m.admin('POST', '/api/server', { action: 'update' })).statusCode).toBe(200);
     expect(readFileSync(join(dir, 'request/action'), 'utf8')).toBe('update\n');
     expect((await m.admin('GET', '/api/settings')).json().server.installed).toBe(false);
-    writeFileSync(join(dir, 'status/state'), `seen=${Math.floor(Date.now() / 1000)}\nauto=on\nversion=abc1234\nmessage=a=b\n`);
+    writeFileSync(join(dir, 'status/state'), `seen=${Math.floor(Date.now() / 1000)}\nauto=on\nversion=abc1234\nmessage=a=b\nbackup=1766700000\n`);
     writeFileSync(join(dir, 'status/changes'), 'One\nTwo\n');
-    expect((await m.admin('GET', '/api/settings')).json().server).toMatchObject({ installed: true, alive: true, auto: true, version: 'abc1234', message: 'a=b', changes: ['One', 'Two'] });
+    expect((await m.admin('GET', '/api/settings')).json().server).toMatchObject({ installed: true, alive: true, auto: true, version: 'abc1234', message: 'a=b', backup: 1766700000000, changes: ['One', 'Two'] });
   });
   it('says when the updater isn’t there', async () => {
     const m = await mk();

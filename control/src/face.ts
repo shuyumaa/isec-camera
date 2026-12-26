@@ -6,6 +6,7 @@ import type { Result } from './face-worker.js';
 import { FRAME_BYTES, LIVE, MIN_FACE, PHOTO_BYTES, retake, STRAIGHT, type Look, type Retake, type Side } from './face-math.js';
 import { netKey } from './ratelimit.js';
 import { stationOf } from './stations.js';
+import { agreed, consentOf, needed, type To } from './consent.js';
 
 /*
  * Makes sure the person at a camera is the player we expect, and really there, before that device may go live.
@@ -84,7 +85,7 @@ export type Reply = { state: Status; left?: number; retake?: Retake };
 
 export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const pictures = new Map<string, { at: number; front: Buffer; turned: Buffer; side: Side }>();
-  const sides = new Map<string, { side: Side; id: string; at: number }>();
+  const sides = new Map<string, { side: Side; id: string; at: number; to: To }>();
   const working = new Set<string>();
   const mode = (): Mode => { const v = ctx().db.setting('face'); return v === 'manual' || v === 'off' ? v : 'auto'; };
   const match = (p: Player) => stationOf(ctx(), p)?.match ?? '';
@@ -157,11 +158,17 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       return c?.state === 'passed' && here(c, ip) && holder(p)?.device === device;
     },
 
+    /** Null when ISEC doesn't know them. */
+    under14: (p: Player): boolean | null => (p.ref ? ctx().isec.player(p.ref)?.under14 : null) ?? null,
     /** Which way to turn is decided here and used once, so a picture taken beforehand is of little use. */
-    begin(p: Player, device: string) {
+    /** Null without the consent this player needs: see consent.ts. */
+    begin(p: Player, device: string, consent: unknown) {
+      const under14 = this.under14(p), to = agreed(consent, under14);
+      if (!to) return null;
+      ctx().db.saveConsent(consentOf(p, match(p), needed(under14), to), device);
       const now = Date.now(), key = p.id + device;
       for (const [k, s] of sides) if (now - s.at > SIDE_MS) sides.delete(k);
-      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now };
+      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to };
       sides.set(key, s);
       return { side: s.side, id: s.id };
     },
@@ -174,7 +181,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       sides.delete(key);
       const front = body.subarray(0, FRAME_BYTES), turned = body.subarray(FRAME_BYTES), shots: Shots = { front, turned, side: asked.side, net: marked(ip) };
       if (mode() === 'manual') return review(p, device, 'manual', shots);
-      if (ask) return review(p, device, 'asked', shots);
+      if (ask || asked.to === 'admin') return review(p, device, 'asked', shots);   // face recognition only for who agreed to it
       if (!known.left) return review(p, device, 'tries', shots);
       const own = ctx().db.photoAt(p.id), { photo, photoByTeam } = (own === undefined && p.ref && ctx().isec.player(p.ref)) || {};
       if (own === undefined && !photo) return review(p, device, 'nophoto', shots);

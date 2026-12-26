@@ -54,7 +54,7 @@ function render() {
   }
   const s = data.server, at = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   $('server-actions').hidden = $('auto-f').hidden = !s.installed;
-  put($('version'), [s.updated && `Updated ${at(s.updated)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
+  put($('version'), [s.updated && `Updated ${at(s.updated)}`, s.backup && `Backed up ${at(s.backup)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
   if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run once on the server: cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'
     : !s.alive ? `The updater hasn’t reported since ${at(s.seen)}.`
       : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date.'));

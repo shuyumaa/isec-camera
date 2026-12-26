@@ -70,9 +70,9 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 
 ### Updates
 
-After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
+After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes, once the tests have passed there. GitHub then moves the branch `release` up to it, and the server follows that branch. It backs up first, and doesn't update by itself if that fails. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
 
-How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to `main` can therefore change what runs on the server, so protect that branch and use two-factor sign-in on GitHub.
+How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to this repository can therefore change what runs on the server: the tests stop mistakes, not someone who means harm. Use two-factor sign-in on GitHub.
 
 If the site itself doesn't open, use the server's terminal:
 
@@ -81,9 +81,29 @@ cd ~/isec-camera && sudo docker compose logs --tail 50 front caddy control
 sudo journalctl -u isec-camera-updater -n 50
 ```
 
-To update by hand: `git pull && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
+To update by hand: `sudo deploy/backup.sh; git pull --ff-only origin release && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
 
-Coming from a version with HLS:
+### Backups
+
+With the updater installed, the server saves the database and `.env` into one encrypted file in `backups/`, once a day and before each update. **Settings, Server** says when the last one was made. It keeps them for two weeks, and at most five from before updates. To make one now, run `sudo deploy/backup.sh`.
+
+**Two things are up to you,** because all of this is on the server's own disk:
+
+1. Save the key in your password manager: `sudo cat .backup-key`. Without it nobody can open a backup, you included.
+2. Copy the newest file to another computer now and then, and before a big match. Don't keep the key next to it.
+
+To go back to a backup:
+
+```sh
+sudo deploy/backup.sh restore backups/daily-2026-12-26-030000.tar.gpg --yes
+```
+
+On a new server, set up [DNS and the firewall](#deploy), clone this repository and run the same command with your copy of the file. It asks for the key and brings back `.env` too, so skip `deploy/init.sh`. Then run `sudo deploy/install-updater.sh`. Your own certificate in `certs/` isn't in the backup.
+
+Everything is then as it was at that moment. **Links and PD access that you replaced or revoked since work again,** so do that once more. The database from before the restore stays in the `control_data` volume as `isec-camera.db.before-restore`.
+
+### Coming from a version with HLS
+
 
 - `--remove-orphans` stops the old MediaMTX container.
 - HLS links and playlists no longer work. Give the PD view links instead.
@@ -174,12 +194,12 @@ Choose how in **Settings**:
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
 - Players see their own ISEC photo and name at the top of their page.
 - Photos from ISEC are fetched ahead of time, and an admin's browser keeps them until the photo changes or the admin signs out.
-- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
+- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Backups from before then still hold it, for up to two weeks. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
 - One check takes about 1 second of one core, or 0.15 seconds when the pictures can't be used, and runs beside the web server, one at a time. At most six wait; after that an admin decides. The engine uses about 270 MB while it runs. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
 - **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera such as OBS's. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
 - **How well it works.** In small trials, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. All 10 real people in openly licensed clips passed, and none of 6 printed photos did: the turn stopped all six, while the model alone missed one. It hasn't been tried on phone or laptop screens. Hold one up yourself, and try your own players' photos, before you rely on it. The [models](control/models/README.md) are open source.
-- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. The server keeps who agreed, to what and when, and takes no pictures without it: [the record and the wording](docs/consent.md). China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
 ### VPNs
 
@@ -225,7 +245,8 @@ On a player's page:
 - Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
 - Only a player's page may ask for the camera and the mic. Copying and developer tools: [above](#copying-screenshots-and-developer-tools).
 - There are no access logs.
-- Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
+- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: make a new admin as in [Deploy](#deploy), step 6, under another name.
+- [Back up](#backups) the database and `.env`. Without them you have to send lineups and create access again.
 
 ## Latency and pressure tests
 
@@ -241,6 +262,7 @@ Last result, on a 4-core test machine with 72 players and 3 PDs watching everyon
 (cd control && npm ci && npm run build && npm test)   # unit and integration tests
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
 deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
+deploy/backup.test.sh                                 # backup and restore, after the build above
 node design/mascot/draw.cjs                           # paints Tally again after a change to tally.js
 ```
 

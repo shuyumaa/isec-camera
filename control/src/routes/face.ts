@@ -36,7 +36,10 @@ export function faceRoutes(ctx: Ctx) {
       if (!isToken(b.device)) { reply.code(400).send({ error: 'bad request' }); return; }
       return { p, device: hashToken(b.device) };
     };
-    app.post('/api/player/check/begin', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.begin(w.p, w.device) : reply; });
+    app.post('/api/player/check/begin', async (req, reply) => {
+      const w = who(req, reply);
+      return !w ? reply : ctx.faces.begin(w.p, w.device, (req.body as Record<string, unknown>).consent) ?? reply.code(412).send({ error: 'Reload this page and agree to the check first.' });
+    });
 
     // A player's own face, for the top of their page. A photo an admin added is never sent to a camera link.
     app.get('/api/player/photo', async (req, reply) => {

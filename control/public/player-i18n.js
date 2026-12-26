@@ -1,4 +1,6 @@
 // What the player page says. Keys match data-t attributes and player.js calls.
+/** The number of the wording below that asks for consent. New words need a new one: see docs/consent.md. */
+export const CONSENT = '1';
 export const STRINGS = {
   idle: 'Not live', live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', unavailable: 'Unavailable', revokedBadge: 'Link revoked',
   checking: 'Checking your link…', camera: 'Camera', lens: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',

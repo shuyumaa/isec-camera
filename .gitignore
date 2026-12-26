@@ -5,3 +5,5 @@ dist/
 .env
 data/
 run/
+backups/
+.backup-key

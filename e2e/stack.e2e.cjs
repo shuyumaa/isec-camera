@@ -32,14 +32,14 @@ const stunMapped = () => new Promise(resolve => {
   socket.send(request, 3478, '127.0.0.1');
 });
 /** Ten more frames presented within 3 s: the picture is moving, not just on screen. */
-const advancing = page => page.evaluate(() => new Promise(resolve => {
+const advancing = page => page.bringToFront().then(() => page.evaluate(() => new Promise(resolve => {   // behind another tab, Chromium may report no frames
   const video = document.querySelector('video');
   if (!video) return resolve(false);
   let n = 0;
   const frame = () => ++n >= 10 ? resolve(true) : video.requestVideoFrameCallback(frame);
   video.requestVideoFrameCallback(frame);
   setTimeout(resolve, 3000, false);
-}));
+})));
 (async () => {
   const user = 'e2e' + crypto.randomBytes(3).toString('hex');
   const out = execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '--disable-warning=ExperimentalWarning', 'dist/cli.js', 'create-admin', user], { input: 'e2e-password-123\n' }).toString();
@@ -440,6 +440,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await kid.check('#setup .consent input'); await press('check', 1);
   const waiting = await until(pending, 30000, 'the admin is asked again');
   assert.deepEqual([waiting.note, waiting.picture], ['asked', true], 'asking for an admin sends a picture');
+  const agreed = execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', 'dist/cli.js', 'consents']).toString().trim().split('\n').slice(1).map(l => l.split(',').slice(4, 6).join());
+  assert.deepEqual(agreed, ['"age","face"', '"age","admin"'], 'what they agreed to is kept');
   await api(`/api/checks/${waiting.id}`, { action: 'approve' });
   await press('welcome'); await press('place'); await press('ready');
   await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');

@@ -22,4 +22,24 @@ jobs:
         working-directory: control
       - run: npm run build && npm test
         working-directory: control
+      - run: deploy/backup.test.sh   # needs the build above
       - run: deploy/updater.test.sh
+
+  # Servers install the branch `release` (deploy/updater.sh), so what fails above never reaches them.
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Move release up to this commit
+        run: |
+          # Never forced: if a newer commit got there first, that one stays.
+          git push origin "$GITHUB_SHA:refs/heads/release" && exit 0
+          git fetch -q origin '+refs/heads/release:refs/remotes/origin/release'
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/release && echo "A newer commit is out already."
