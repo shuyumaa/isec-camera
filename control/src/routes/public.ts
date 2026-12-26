@@ -30,13 +30,13 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
   // Player exchanges the token (from the URL fragment) for its name. Token never appears in a URL.
   app.post('/api/player/session', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const { token, device } = (req.body ?? {}) as Record<string, unknown>;
+    const { token, device, zone } = (req.body ?? {}) as Record<string, unknown>;
     const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
     if (!ctx.limit.player.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '10').send({ error: 'slow down' });
     if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
     const station = stationOf(ctx, p), profile = p.ref ? ctx.isec.player(p.ref) : undefined;
     return reply.send({ name: p.name.replace(/^M\d-[AB]\d /, ''), seat: p.seat, team: p.team, photo: profile?.photo ?? null,
-      match: matchInfo(ctx, station && ctx.isec.match(station.match)), endsIn: endsIn(station),
+      match: matchInfo(ctx, station && ctx.isec.match(station.match)), endsIn: endsIn(station), vpn: ctx.vpn.on(p, req.ip, zone),
       check: isToken(device) ? { ...ctx.faces.status(p, hashToken(device), req.ip), mode: ctx.faces.mode(), under14: profile?.under14 ?? null } : null });
   });
 }

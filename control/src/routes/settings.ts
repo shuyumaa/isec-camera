@@ -31,7 +31,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     reply.header('Cache-Control', 'no-store').type('text/html').send(latencyPage({ csrf: (req as any).session.csrf, user: me(req)?.username ?? '' }).v));
 
   app.get('/api/settings', { preHandler: api }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({
-    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx),
+    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), vpn: ctx.vpn.blocks(),
     server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
   }));
 
@@ -49,6 +49,13 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
       ctx.db.setSetting(HIDE_IPS, hide ? 'on' : 'off');
       ctx.direct.sweep({ station: () => true, view: () => false });   // open views reconnect the new way
     }
+    return { ok: true };
+  });
+
+  app.post('/api/settings/vpn', { preHandler: api }, async (req, reply) => {
+    const block = (req.body as any)?.block;
+    if (typeof block !== 'boolean') return reply.code(400).send({ error: 'bad request' });
+    ctx.vpn.setBlock(block);
     return { ok: true };
   });
 
