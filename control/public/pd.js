@@ -1,0 +1,63 @@
+// The PD's page: their cameras as OBS scenes, and as links. It works with the PD's own link, so no sign-in.
+import { fiveOf, liveUrl, teamsOf, teamStreams } from './board-core.js';
+import { sceneCollection } from './obs-core.js';
+import { $, copy, h, icon, toast } from './ui.js';
+import { save } from './save.js';
+
+const KEY = 'pd-access';
+let token = location.hash.slice(1);
+if (token) history.replaceState(null, '', location.pathname);
+try { if (token) sessionStorage.setItem(KEY, token); else token = sessionStorage.getItem(KEY) ?? ''; } catch { /* until a reload */ }
+
+let feeds = [], shown = '';
+const link = streams => liveUrl(location.origin, token, streams);
+const row = (name, note, streams) => h('li', {}, h('div', {}, h('strong', {}, name), h('span', {}, note)),
+  h('button', { class: 'btn secondary', type: 'button', onclick: () => copy(link(streams), 'Link') }, icon('copy'), 'Copy link'));
+
+function fail(text) { $('wait').textContent = text; $('wait').hidden = false; $('ready').hidden = $('grid').hidden = true; }
+async function refresh() {
+  if (!/^[\w-]{43}$/.test(token)) return fail('Open the PD link an admin sent you.');
+  const r = await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) }).catch(() => null);
+  if (r?.status === 403) return fail('This link has ended. Ask an admin for a new one.');
+  if (r?.ok) {
+    ({ feeds } = await r.json());
+    if (feeds.length) {
+      const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team]));
+      if (next !== shown) $('views').replaceChildren(row('Observed player', '', 'watched'), ...teams.map(t => row(t.name, 'Team', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
+      shown = next;
+      $('grid').href = link(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
+    } else fail('No players yet. This page fills in by itself.');
+  } else if (!feeds.length) fail('Can’t reach the server. Retrying…');
+  if (feeds.length) await game();
+  setTimeout(refresh, 10_000);
+}
+
+const ask = (path, init = {}) => fetch('/api/observer' + path, { ...init, headers: { Authorization: 'Bearer ' + token, ...init.headers }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) });
+/** What CS2 says, and the names in it that no player goes with. */
+let asked = '';
+async function game() {
+  const r = await ask('').then(r => r.ok ? r.json() : null, () => null);
+  if (!r) return;
+  $('game').textContent = !r.on ? 'No signal from CS2 yet.' : r.name ? `Watching ${r.name}.` : 'CS2 is connected.';
+  const next = JSON.stringify([r.unknown, feeds.map(f => [f.stream, f.name])]);
+  if (next === asked || $('unknown').contains(document.activeElement)) return;
+  asked = next;
+  $('unknown').replaceChildren(...r.unknown.map(u => h('li', {}, h('label', { class: 'field' }, `Who is ${u.name}?`, h('select', { onchange: async e => {
+    const done = await ask('/player', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steamid: u.steamid, stream: e.target.value }) }).catch(() => null);
+    e.target.blur();
+    if (done?.ok) game(); else toast('That didn’t work. Try again.');
+  } }, h('option', { value: '' }, 'Choose a player'), ...feeds.map(f => h('option', { value: f.stream }, f.name)))))));
+}
+refresh();
+
+$('file').onclick = async () => {
+  const r = await ask('/file').catch(() => null);
+  if (!r?.ok) return toast('That didn’t work. Try again.');
+  save(await r.blob(), 'gamestate_integration_isec.cfg'); toast('File saved');
+};
+$('save').onclick = () => {
+  const scenes = sceneCollection(feeds.map(f => ({ name: f.name, url: link(f.stream) })),
+    teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), link('watched'));
+  save(new Blob([JSON.stringify(scenes, null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
+  toast('Scenes saved');
+};

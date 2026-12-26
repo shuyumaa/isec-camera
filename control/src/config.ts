@@ -1,5 +1,8 @@
 import type { Config } from './app.js';
 
+/** The relay, also on the port of websites for networks that let nothing else through: as UDP, and as TLS (deploy/front.conf). */
+const turnUrls = (host: string) => [`turn:${host}:3478?transport=udp`, `turn:${host}:443?transport=udp`, `turns:${host}:443?transport=tcp`, `turn:${host}:3478?transport=tcp`];
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const need = (k: string, min = 32) => { const v = env[k]; if (!v || v.length < min) throw new Error(`${k} must be set (≥${min} chars)`); return v; };
   const origin = env.PUBLIC_ORIGIN ?? '';
@@ -15,7 +18,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('ISEC_ORIGIN must be an https origin like https://isec.net.cn');
   return {
     isecOrigin, opsDir: env.OPS_DIR || '/ops',
-    publicOrigin: origin, stun, turn: ['udp', 'tcp'].map(t => `turn:${u.hostname}:3478?transport=${t}`), dataKey: need('DATA_KEY'), secureCookies: true,
+    publicOrigin: origin, stun, turn: turnUrls(u.hostname), dataKey: need('DATA_KEY'), secureCookies: true,
     // optional: enables the signed ISEC provisioning API
     ...(env.ISEC_SECRET ? { isecSecret: need('ISEC_SECRET') } : {}),
   };

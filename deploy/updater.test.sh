@@ -8,9 +8,9 @@ mkdir "$T/bin"; export PATH="$T/bin:$PATH" T
 cat > "$T/bin/docker" <<'D'
 #!/usr/bin/env bash
 echo "$*" >> "$T/docker.log"
-case "$*" in *healthz*) grep -q broken "$T/server/app" && exit 1; [[ -e "$T/flood" ]] && { for i in {1..200}; do printf '%65536s' x || exit; echo "$i" > "$T/flood"; done; exit; }; cat "$T/health" ;; *logs*) echo "a log line" ;; esac
+case "$*" in *healthz*) grep -q broken "$T/server/app" && exit 1; [[ -e "$T/flood" ]] && { for i in {1..200}; do printf '%65536s' x || exit; echo "$i" > "$T/flood"; done; exit; }; cat "$T/health" ;; *logs*) echo "a log line" ;; *' ps '*) grep -vxF "$(cat "$T/down" 2>/dev/null)" "$T/services" ;; *--services*) cat "$T/services" ;; esac
 D
-chmod +x "$T/bin/docker"; echo free > "$T/health"
+chmod +x "$T/bin/docker"; echo free > "$T/health"; echo control > "$T/services"
 git init -q -b main "$T/origin"; mkdir "$T/origin/deploy"; cp "$HERE/updater.sh" "$T/origin/deploy/"; echo one > "$T/origin/app"; echo run/ > "$T/origin/.gitignore"
 push() { echo "$1" > "$T/origin/app"; git -C "$T/origin" add -A; git -C "$T/origin" commit -qm "$2"; }
 push one first; git clone -q "$T/origin" "$T/server"; mkdir -p "$T/server/run/request" "$T/server/run/status"; echo on > "$T/server/run/status/auto"
@@ -27,6 +27,12 @@ push broken "Bad"; run; ok "goes back when the new version doesn't start" 'app t
 : > "$T/docker.log"; run; ok "doesn't try a bad version again" 'app three && ! grep -q build "$T/docker.log"'
 push four "Fixed"; run; ok "installs the fix" 'app four'
 ask auto-off; push five "Fifth"; run; ok "automatic updates can be turned off" 'app four && state "auto=off"'
+echo 'caddy control' | tr ' ' '\n' > "$T/services"; echo 1 > "$T/origin/deploy/front.conf"; echo 1 > "$T/origin/deploy/Caddyfile"; : > "$T/docker.log"; push five "Files"; ask update
+ok "makes a new container for a changed Caddyfile, but none for a service this version doesn't have" 'grep -q "no-deps caddy" "$T/docker.log" && ! grep -q "no-deps front" "$T/docker.log"'
+echo front >> "$T/services"; echo 2 > "$T/origin/deploy/front.conf"; : > "$T/docker.log"; push four "Front"; ask update
+ok "and for the front, when its settings change" '! grep -q "no-deps caddy" "$T/docker.log" && grep -q "no-deps front" "$T/docker.log"'
+echo front > "$T/down"; push three "Front stops"; ask update; ok "goes back when any part of it doesn't run" 'app four'; rm "$T/down"
+push five "Sixth"
 ask logs; ok "fetches the logs" 'grep -q "a log line" "$T/server/run/status/logs"'
 : > "$T/docker.log"; ask 'update; touch '"$T"'/owned'; ok "ignores anything but the known words" 'app four && [[ ! -e "$T/owned" && ! -e "$T/server/run/request/action" ]]'
 echo update > "$T/word"; ln -s "$T/word" "$T/server/run/request/action"; run; ok "doesn't follow a link" 'app four && [[ -e "$T/word" ]]'

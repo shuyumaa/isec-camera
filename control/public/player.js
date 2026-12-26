@@ -1,4 +1,4 @@
-import { acquire, acquireMic, createEaser, connectionWarning, limitEncoding, post, sending, sendingAdvice, zone } from './player-core.js';
+import { SMALL, acquire, acquireMic, createEaser, connectionWarning, limitSender, post, sending, sendingAdvice, zone } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
@@ -72,8 +72,8 @@ async function init() {
   showMe();
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
-  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, askMic, goLive: start });
-  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => mic, tune: applyEncoding, onEnd: ended, onEnding: ending,
+  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, micProblem: () => micWhy, goLive: start });
+  sharer = createSharer({ token, device, limit: mobile ? 3 : 5, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => live ? mic : null, tune: (to, small) => { asked.set(to, small); return applyEncoding(to); }, onEnd: ended, onEnding: ending, onMuted: off => { silenced = off; hear(); showMic(); },
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   if (!setup.begin()) await openCamera();
@@ -118,48 +118,47 @@ async function listCameras() {
 // PD's feed never drops. The old track is stopped first: iOS Safari can only run one camera at a time.
 function releaseCamera() {
   stream?.getTracks().forEach(tr => tr.stop());
-  stream = null;
+  stream = null; releaseMic();
   ui.video.srcObject = null;
 }
 
-// ---- the mic: on only while live ----
+// ---- the mic: opens with the camera, and is heard only while live ----
 const MIC = 'isec-cam-mic';
-let mic = null, muted = false, micPick = '', micTry = 0;
+let mic = null, micWhy = '', muted = false, silenced = false, micPick = '', micTry = 0;
 try { micPick = localStorage.getItem(MIC) ?? ''; } catch { /* the default one */ }
-const hear = () => acquireMic(c => navigator.mediaDevices.getUserMedia(c), micPick);
 
-/** During setup, so that the question doesn't come at the moment they go live. */
-async function askMic() {
-  try { (await hear()).getTracks().forEach(tr => tr.stop()); listCameras(); } catch { /* going live asks again, and says why */ }
-}
-function releaseMic() {
-  micTry++; mic?.stop(); mic = null;
-  for (const s of sharer?.voices() ?? []) s.replaceTrack(null).catch(() => {});
+/** `silenced`: by an admin. */
+const hear = () => { if (mic) mic.enabled = live && !muted && !silenced; };
+function releaseMic() { micTry++; mic?.stop(); holdMic(null); }
+/** `why`: the browser's reason for not having one. */
+function holdMic(track, why = '') {
+  mic = track ?? null;
+  micWhy = why && (why === 'NotAllowedError' ? 'mic-blocked' : 'mic-none');
+  if (mic) {
+    mic.contentHint = 'speech'; hear();
+    mic.addEventListener('ended', () => { if (mic === track) releaseMic(); });
+  }
+  for (const s of sharer?.voices() ?? []) s.replaceTrack(live ? mic : null).catch(() => {});
   showMic();
 }
-/** The camera never waits for it: without a mic, they are live with the picture alone. */
+/** Another mic, or one that was blocked before. */
 async function openMic() {
   releaseMic();
   const mine = micTry;
-  let why = '';
   try {
-    const got = (await hear()).getAudioTracks()[0];
+    const got = (await acquireMic(c => navigator.mediaDevices.getUserMedia(c), micPick)).getAudioTracks()[0];
     if (mine !== micTry) return got.stop();
-    mic = got;
-    mic.contentHint = 'speech'; mic.enabled = !muted;
-    mic.addEventListener('ended', () => { if (mic === got) releaseMic(); });
-    for (const s of sharer.voices()) s.replaceTrack(mic).catch(() => {});
-    listCameras();
-  } catch (e) { if (mine !== micTry) return; why = e?.name === 'NotAllowedError' ? 'mic-blocked' : 'mic-none'; }
-  showMic(why);
+    holdMic(got); listCameras();
+  } catch (e) { if (mine === micTry) holdMic(null, e?.name ?? 'none'); }
 }
-function showMic(why = '') {
-  $('mute').hidden = !live;
+function showMic() {
+  $('mute').hidden = !live && !micWhy;
   $('mute').textContent = t(!mic ? 'mic-on' : muted ? 'unmute' : 'mute');
-  $('mic-why').textContent = live && why ? t(why) : '';
+  $('mute').disabled = silenced && !!mic;
+  $('mic-why').textContent = micWhy ? t(micWhy) : silenced && live ? t('mic-silenced') : '';
 }
-$('mute').onclick = () => { if (!mic) { muted = false; openMic(); return; } muted = !muted; mic.enabled = !muted; showMic(); };
-$('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem(MIC, micPick); } catch { /* until a reload */ } if (live) openMic(); };
+$('mute').onclick = () => { if (!mic) { muted = false; openMic(); return; } muted = !muted; hear(); showMic(); };
+$('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem(MIC, micPick); } catch { /* until a reload */ } openMic(); };
 
 // Another window is in front, such as the game or a capture program: the camera goes on, but its picture isn't on show.
 const look = () => { const away = live && !mobile && !document.hasFocus(); document.documentElement.toggleAttribute('data-away', away); $('away').hidden = !away; };
@@ -179,7 +178,8 @@ async function openCamera() {
   say('');
   releaseCamera();
   try {
-    stream = await acquire(c => navigator.mediaDevices.getUserMedia(c), pick, ui.quality.value);
+    const got = await acquire(c => navigator.mediaDevices.getUserMedia(c), pick, ui.quality.value, micPick), [voice] = got.stream.getAudioTracks();
+    stream = new MediaStream(got.stream.getVideoTracks()); holdMic(voice, got.noMic);
     if (revoked || closed) { releaseCamera(); return; }
     const track = stream.getVideoTracks()[0];
     track.contentHint = 'motion';
@@ -226,26 +226,35 @@ async function switchTrack(to, track) {
   catch { /* a view that was just closing */ }
 }
 
+/** What this view gets, before easing. */
+function limitsFor(to) {
+  const limits = target();
+  if (asked.get(to)) { limits.scale *= Math.max(1, Math.min(limits.w, limits.h) / SMALL.height); limits.kbps = Math.min(limits.kbps, SMALL.kbps); }
+  return limits;
+}
 async function applyEncoding(to) {
   if (!stream) return;
-  const limits = target();
+  const limits = limitsFor(to);
   limits.scale *= easers.get(to)?.scale ?? 1;
-  await to.setParameters(limitEncoding(to.getParameters(), limits)).catch(() => {});
+  await limitSender(to, limits);
 }
 
+const asked = new WeakMap();   // by view: whether it's a small tile
 const easers = new WeakMap();   // by view: each has its own encoder
 async function ease() {
   for (const to of sharer.senders()) {
+    if (to.transport && to.transport.state !== 'connected') continue;   // nothing is encoded yet, which isn't a slow network
     if (!easers.has(to)) easers.set(to, createEaser());
-    let out, camera;
-    (await to.getStats().catch(() => null))?.forEach(r => { if (r.type === 'outbound-rtp') out = r; else if (r.type === 'media-source') camera = r.framesPerSecond; });
-    if (live && out && easers.get(to).step({ frames: out.framesEncoded ?? 0, camera, at: out.timestamp })) applyEncoding(to);
+    let out, from;
+    (await to.getStats().catch(() => null))?.forEach(r => { if (r.type === 'outbound-rtp') out = r; else if (r.type === 'media-source') from = r; });
+    const camera = from?.framesPerSecond ?? stream?.getVideoTracks()[0]?.getSettings().frameRate;
+    if (live && out && easers.get(to).step({ frames: out.framesEncoded ?? 0, taken: from?.frames, camera, at: out.timestamp })) applyEncoding(to);
   }
 }
 
 /** Another device took over, or the link is off. */
-function ended(why) {
-  if (why === 'over' || why === 'check' || why === 'vpn') { stop(); return { over: () => setup.over(), check: () => setup.recheck(), vpn: () => setup.vpn() }[why](); }
+function ended(why, vpn) {
+  if (why === 'over' || why === 'check' || why === 'vpn') { stop(); return { over: () => setup.over(), check: () => setup.recheck(), vpn: () => setup.vpn(vpn) }[why](); }
   revoked = why === 'revoked'; stop();
   if (!revoked) return say('replaced', 'warn');
   releaseCamera(); keepAwake();
@@ -293,24 +302,23 @@ async function comeBack() {
   if (live) sharer.wake();
   await new Promise(r => setTimeout(r, 1000));
   const track = stream?.getVideoTracks()[0];
-  if (!document.hidden && track && (track.readyState === 'ended' || track.muted)) await openCamera();
-  if (!document.hidden && live && mic && (mic.readyState === 'ended' || mic.muted)) openMic();
+  if (!document.hidden && track && [track, mic].some(x => x && (x.readyState === 'ended' || x.muted))) await openCamera();
   if (msgKey === 'paused') say('');
 }
 
 function start() {
   if (!stream || opening || revoked || closed) return;
-  live = true; openMic(); look();
+  live = true; hear(); showMic(); look();
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
-  statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 1000);
+  statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 400);
   online = false; views = 0;
   say(''); setState('connecting');
   sharer.start();
 }
 
 function stop() {
-  live = false; releaseMic(); look(); endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
-  measured = null; lastReport = 0; $('stats').hidden = true;
+  live = false; hear(); showMic(); look(); endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
+  measured = null; lastReport = 0; dim = lossy = 0; $('stats').hidden = true;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
   ui.go.disabled = opening || !stream;
   ui.quality.disabled = opening;
@@ -318,10 +326,13 @@ function stop() {
   if (stream) showPreflight();
 }
 
-/** What the stats describe: the first connected view. */
-const measurable = () => sharer.senders().find(s => s.transport?.state === 'connected');
+/** What the stats describe: the first connected view, and a full one if there is any. */
+const measurable = () => { const up = sharer.senders().filter(s => s.transport?.state === 'connected'); return up.find(s => !asked.get(s)) ?? up[0]; };
 
+const SLOW_CAMERA = 20;   // frames a second. Most cameras give fewer when it's dark, whatever they are asked for.
+let dim = 0, lossy = 0;
 async function stats() {
+  let why;
   const from = measurable();
   if (!stream) return;
   if (!from) {
@@ -333,9 +344,11 @@ async function stats() {
   }
   const rep = await from.getStats().catch(() => null);
   if (!rep || !live || !stream || from !== measurable()) return;
-  let out = null, pair = null; const codecs = new Map();
+  let out = null, pair = null, camera, share = 0; const codecs = new Map();
   rep.forEach(r => {
     if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
+    if (r.type === 'media-source') camera = r.framesPerSecond;
+    if (r.type === 'remote-inbound-rtp' && r.kind === 'video') share = r.fractionLost ?? 0;
     if (r.type === 'codec') codecs.set(r.id, r.mimeType);
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
   });
@@ -346,10 +359,13 @@ async function stats() {
   lastBytes = out.bytesSent; lastTs = out.timestamp;
   showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codecs.get(out.codecId));
   if (from.transport?.state === 'connected') {
-    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps);
+    dim = camera > 0 && camera < SLOW_CAMERA ? dim + 1 : 0;
+    lossy = share > .03 ? lossy + 1 : 0;
+    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, limitsFor(from).kbps) || (lossy > 2 ? 'loss' : dim > 2 ? 'dim' : '');
+    why = { cpu: 'device', bandwidth: 'upload', slow: 'upload', loss: 'network', dim: 'camera' }[k];
     if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
-  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps);
+  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why);
 }
 
 function showStats(w, h, fps, kbps = null, codec = '–') {
@@ -360,10 +376,10 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
   ui.codec.textContent = codec.replace('video/', '');
 }
 
-function report(width, height, fps, kbps) {
+function report(width, height, fps, kbps, why) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }) }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));
@@ -374,6 +390,8 @@ ui.facing.addEventListener('click', e => {
   pick = { facing: b.dataset.facing }; openCamera();
 });
 ui.quality.addEventListener('change', () => openCamera());
+// Another network: the page must be reachable on it before anybody asks for the picture there.
+for (const [where, what] of [[window, 'online'], [navigator.connection, 'change']]) where?.addEventListener?.(what, () => { if (live) sharer.wake(); });
 addEventListener('pagehide', () => { stop(); releaseCamera(); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('orientationchange', () => setTimeout(() => stream && showPreflight(), 300));

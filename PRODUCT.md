@@ -20,7 +20,7 @@ Video goes straight from the player's browser to the PD's, encrypted between the
 Match-day production: OBS/vMix on the PD machine, players spread across homes or venues on varied networks, Discord for comms. The admin page sits open on a second screen during the show.
 
 ## Capabilities and Constraints
-- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and at most 95 KiB of HTML, CSS and JS per page, about 33 KiB compressed (fonts and pictures excluded).
+- Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and at most 98 KiB of HTML, CSS and JS per page, about 35 KiB compressed (fonts and pictures excluded).
 - End-to-end encrypted only. Direct whenever possible, relayed when not. The server never decodes or stores video, and nobody has to choose.
 - Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it.
 - Player check, against the ISEC photo or one an admin added: automatic then an admin, admin only, or off. Asking an admin is always possible.
@@ -30,11 +30,13 @@ Match-day production: OBS/vMix on the PD machine, players spread across homes or
 - Player page: camera picker, preview, Go live/Stop, the resolution, frame rate, bitrate and codec actually sent, and plain advice when something limits them.
 - Admin: players (status, picture, camera link, replace, remove), PD access (per player, station or all, with optional expiry), and sign-in with a password plus a 6-digit code.
 - The player's mic is on while they are live, and they can mute it. The page says that they may be recorded.
+- An admin can mute a player or a team and hide a camera. The PD can't: they set up OBS and run the show.
+- The PD gets one link with the OBS setup, the scenes and every view: all, a team in a row, one player, or whoever the observer watches in CS2.
 - Recording happens in the PD's browser, into a folder they choose.
 - VPNs are blocked, with an exception per player.
 
 ## Words
-Use the same word everywhere: **player**, **camera link** (the player's), **view link** and **grid link** (the PD's), **PD access**, **station**, **check** (that it's the player), **invite** (for an admin), **card**, **go live**, **replace** a link, **remove** a player, **revoke** access. Don't show WebRTC, STUN, SDP, token or feed to users.
+Use the same word everywhere: **player**, **camera link** (the player's), **PD link**, **view link**, **team link** and **grid link** (the PD's), **observed player** (whom the observer watches in the game), **PD access**, **station**, **check** (that it's the player), **invite** (for an admin), **card**, **go live**, **replace** a link, **remove** a player, **revoke** access. Don't show WebRTC, STUN, SDP, token or feed to users.
 
 ## Brand Commitments
 - Astryx, Meta's open source design system, neutral theme, chosen by the user. See DESIGN.md.

@@ -15,6 +15,8 @@ import { createFaces, type Engine, type Faces } from './face.js';
 import { createOps, type Ops } from './ops.js';
 import { faceRoutes } from './routes/face.js';
 import { createVpn } from './vpn.js';
+import { createObserver } from './observer.js';
+import { observerRoutes } from './routes/observer.js';
 import { registerMatches } from './routes/matches.js';
 import { registerSettings } from './routes/settings.js';
 
@@ -35,9 +37,10 @@ export interface Ctx {
   totpUsed: TotpStore;
   limit: ReturnType<typeof makeLimits>;
   login: Gate; loginKnown: Gate;
-  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
+  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number; why?: string }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
   isec: Isec; faces: Faces; ops: Ops; vpn: ReturnType<typeof createVpn>;
+  observer: ReturnType<typeof createObserver>;
 }
 /** The stream's link or player changed: end its station and every view of it. */
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
@@ -49,8 +52,10 @@ const makeLimits = () => ({
   player: createSplitLimiter(30, 60_000), stats: createSplitLimiter(30, 60_000),
   poll: createSplitLimiter(240, 60_000), answer: createSplitLimiter(240, 60_000),
   // Each offer or hang-up wakes the player's poll, so one viewer must not be able to spend the player's budget.
-  offer: createSplitLimiter(240, 60_000), offerStream: createLimiter(20, 60_000),
-  end: createSplitLimiter(240, 60_000), endStream: createLimiter(20, 60_000),
+  offer: createSplitLimiter(240, 60_000), offerStream: createLimiter(40, 60_000),
+  end: createSplitLimiter(240, 60_000), endStream: createLimiter(40, 60_000),
+  // CS2 reports at most ten times a second, and each view asks again after every change.
+  observer: createSplitLimiter(1200, 60_000),
   // A check costs a second of processor time and most of a megabyte.
   check: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
 });
@@ -65,6 +70,7 @@ export function makeCtx(db: Db, cfg: Config, engine?: Engine, get?: typeof fetch
     loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
     isec: createIsec({ origin: cfg.isecOrigin, secret: cfg.isecSecret, saved: db.setting('feed'), save: raw => db.setSetting('feed', raw), ...(get ? { fetch: get } : {}) }),
     faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir), vpn: createVpn(() => ctx),
+    observer: createObserver(() => ctx),
   };
   return ctx;
 }
@@ -91,8 +97,8 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
     reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, geolocation=(), display-capture=()`);
     reply.header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
     if (!req.url.startsWith('/api/') && !ctx.limit.page.hit(ipKey(req.ip))) return reply.code(429).header('Retry-After', '60').type('text/plain').send('Too many requests. Wait a minute.');
-    // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !req.url.startsWith('/api/isec/')) {
+    // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts), and CS2 isn't a browser (routes/observer.ts); Origin does not apply.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !req.url.startsWith('/api/isec/') && req.url !== '/api/observer') {
       // Cross-site request defence: Origin must match exactly.
       if (req.headers.origin !== ctx.cfg.publicOrigin) return reply.code(403).send({ error: 'bad origin' });
     }
@@ -113,7 +119,8 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
   await app.register(isecRoutes(ctx));
   await app.register(directRoutes(ctx));
   await app.register(faceRoutes(ctx));
-  app.addHook('preClose', async () => { ctx.direct.close(); ctx.faces.close(); });   // don't make shutdown wait out held polls
+  await app.register(observerRoutes(ctx));
+  app.addHook('preClose', async () => { ctx.direct.close(); ctx.observer.close(); ctx.faces.close(); });   // don't make shutdown wait out held polls
   return app as unknown as FastifyInstance & { ctx: Ctx };
 }
 

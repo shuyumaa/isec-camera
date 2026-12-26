@@ -5,6 +5,10 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.8"/><path d="M10.5 10.5l3.5 3.5"/></symbol>
 <symbol id="i-close" viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></symbol>
+<symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2"/></symbol>
+<symbol id="i-mic-off" viewBox="0 0 16 16"><path d="M10.25 5.5V4a2.25 2.25 0 0 0-4.5 0v3a2.25 2.25 0 0 0 3 2.1M3 7.5a5 5 0 0 0 8 4M13 7.5a5 5 0 0 1-.4 2M8 12.5v2M2 2l12 12"/></symbol>
+<symbol id="i-cam" viewBox="0 0 16 16"><rect x="1.75" y="4" width="8.5" height="8" rx="1.5"/><path d="m10.25 7 4-2.25v6.5L10.25 9"/></symbol>
+<symbol id="i-cam-off" viewBox="0 0 16 16"><path d="M6.5 4h2.25a1.5 1.5 0 0 1 1.5 1.5V7l4-2.25v6.5l-2-1.1M10 11.4a1.5 1.5 0 0 1-1.25.6h-5.5a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 4M2 2l12 12"/></symbol>
 <symbol id="i-qr" viewBox="0 0 16 16"><path d="M2 2h4v4H2zM10 2h4v4h-4zM2 10h4v4H2zM10 10h1v1h-1zM14 10v2M10 14h4"/></symbol>
 </defs></svg>`);
 
@@ -34,6 +38,32 @@ const codeBoxes = (label: string, name: string, go = false) => html`<label class
 export function homePage(): Safe {
   return layout('Welcome', html`<main class="home"><img src="/static/tally-wave.webp" alt="" width="520" height="520">
 <h1>Scan your QR code or open your camera link</h1></main>`);
+}
+
+/** What the PD's link opens: how to get the cameras into OBS, and every link they need. */
+export function pdPage(): Safe {
+  return layout('OBS setup', html`<main class="shell guide">
+<div class="board-head"><h1>OBS setup</h1><a id="grid" class="btn secondary" target="_blank" hidden>Watch all cameras</a></div>
+<p id="wait" role="status">Loading cameras…</p>
+<div id="ready" hidden>
+<ol class="steps">
+<li><div><h2>Save the scenes</h2><p>One for all cameras, one per team and one per player.</p></div><button id="save" class="btn lg">Save OBS scenes</button></li>
+<li><div><h2>Import them</h2><p>In OBS: <strong>Scene Collection</strong>, <strong>Import</strong>. Choose the file, then pick <strong>ISEC Camera</strong> in the same menu.</p></div></li>
+<li><div><h2>Set the video</h2><p><strong>Settings</strong>, <strong>Video</strong>: both resolutions 1920 × 1080, 60 FPS.</p></div></li>
+<li><div><h2>Follow the observer</h2><p>On the PC that spectates, put this file in <strong>Counter-Strike Global Offensive\\game\\csgo\\cfg</strong> and restart CS2. The scene <strong>Observed player</strong> then shows whoever they watch.</p><p id="game" role="status"></p><ul id="unknown" class="views"></ul></div><button id="file" class="btn secondary lg">Save CS2 file</button></li>
+<li><div><h2>Check it</h2><p>Open every scene once. Each player has a fader in the <strong>Audio Mixer</strong>. The border turns green when they speak.</p></div></li>
+</ol>
+<section><h2>During the match</h2><dl class="tips">
+<div><dt>Another scene of your own</dt><dd>Add a <strong>Browser</strong> source, choose <strong>Add Existing</strong>, then the player’s camera.</dd></div>
+<div><dt>Mute a player or hide a camera</dt><dd>Ask an admin.</dd></div>
+<div><dt>A new match or new players</dt><dd>Save the scenes and import them again.</dd></div>
+<div><dt>A camera stutters</dt><dd>Open its link in Chrome. If it’s smooth there, close other programs. If not, tell an admin.</dd></div>
+</dl></section>
+<section><h2>Links</h2><p>For vMix, or a source of your own. A team is 1920 × 216, the others 1280 × 720.</p><ul id="views" class="views"></ul></section>
+</div>
+<dialog id="manual" aria-labelledby="manual-title"><header><h2 id="manual-title">Copy by hand</h2>${closeButton}</header><textarea readonly aria-label="Links" rows="5"></textarea></dialog>
+<div class="toast" id="toast" role="status"></div>
+</main>`, { styles: ['pd'], scripts: ['/static/pd.js'] });
 }
 
 export function loginPage(o: { error?: string }): Safe {
@@ -78,8 +108,8 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
-<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Sends video through this server. Every camera reconnects.</span></label>
-<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span>A camera stops while its player uses one.</span></label></div></section>
+<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Every camera reconnects, and video goes through this server.</span></label>
+<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span id="own"></span></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><h2 id="s-admins">Admins</h2>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
@@ -141,9 +171,10 @@ export function dashboardPage(o: Signed): Safe {
 <label id="pd-pick">View links for <select id="pd-select"></select></label>
 <button id="copy-grid" class="btn secondary">Copy grid link</button>
 <button id="copy-all" class="btn secondary">Copy view links</button>
+<button id="copy-pd" class="btn">Copy PD link</button>
 </div>
 <table id="lineup" aria-label="Players" hidden>
-<thead><tr><th scope="col">Player</th><th scope="col">Status</th><th scope="col">Picture</th><th scope="col">Bitrate</th><th scope="col">Links</th></tr></thead>
+<thead><tr><th scope="col">Player</th><th scope="col">Status</th><th scope="col">Picture</th><th scope="col">Bitrate</th><th scope="col">On air</th><th scope="col">Links</th></tr></thead>
 <tbody id="board"></tbody></table>
 <div class="empty" id="empty"><h2 id="empty-title">Loading players…</h2>
 <button id="clear" class="btn secondary" hidden>Clear filters</button></div>
@@ -169,7 +200,7 @@ export function dashboardPage(o: Signed): Safe {
 <div id="secret"></div>
 <div class="photo" id="photo"><img id="photo-img" alt="Photo used for the player check" hidden><div><p id="photo-text"></p><p class="muted" id="photo-live" hidden>A new photo stops this camera until they pass.</p>
 <div class="row"><button class="btn secondary" id="photo-pick">Add photo</button><button class="btn ghost" id="photo-remove" hidden>Remove photo</button></div></div><input type="file" id="photo-file" accept="image/*" hidden></div>
-<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="vpn" hidden></button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><p id="vpn-from" class="banner" data-kind="warn" hidden></p><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="vpn" hidden></button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>

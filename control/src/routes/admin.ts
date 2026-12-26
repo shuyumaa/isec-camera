@@ -31,7 +31,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
-        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) } };
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why } : {}) } };
     });
     return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
       stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
@@ -85,6 +85,19 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const allow = (req.body as { allow?: unknown } | undefined)?.allow;
     if (typeof allow !== 'boolean') return reply.code(400).send({ error: 'bad request' });
     if (!UUID.test(req.params.id) || !ctx.db.allowVpn(req.params.id, allow)) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ ok: true });
+  });
+
+  // Mics and cameras on air, for one player or a whole team.
+  app.post('/api/players/air', { preHandler: api }, async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>, { ids } = b;
+    const what = (['muted', 'hidden'] as const).filter(k => typeof b[k] === 'boolean');
+    if (!Array.isArray(ids) || !ids.length || ids.length > 300 || !ids.every(id => typeof id === 'string' && UUID.test(id)) || what.length !== 1) return reply.code(400).send({ error: 'bad request' });
+    const off = b[what[0]!] as boolean;
+    for (const id of ids as string[]) {
+      const p = ctx.db.setAir(id, what[0]!, off);
+      if (p && what[0] === 'hidden' && off) ctx.direct.cut(p.stream); else if (p) ctx.direct.wake(p.stream);
+    }
     return reply.send({ ok: true });
   });
 

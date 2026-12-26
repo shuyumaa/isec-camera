@@ -1,12 +1,32 @@
 // Plays one camera over WebRTC, straight from the player's browser.
-import { connection, endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
+import { connection, endSession, iceGathered, openSession, preferCodecs, renewSession, ways } from './player-core.js';
 
-const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000;
+// GAP_MS without a single packet means that the way is broken. A camera sends some thirty a second or more.
+const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000, GAP_MS = 1200, HEAL_MS = 9000, RENEW_MS = 7000;
+export const HOLD_MS = 250;
+const LOOK_MS = 4000, GOOD_MS = 60_000;
 
-/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
+/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, and `#<token>/watched` whoever the observer watches in the game. */
 export function parseLink(hash) {
-  const m = /^#([\w-]{43})(?:\/([a-z0-9]{12}))?$/.exec(hash);
-  return m && { token: m[1], stream: m[2] };
+  const m = /^#([\w-]{43})(?:\/(watched|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
+  return m && (m[2] === 'watched' ? { token: m[1], streams: [], watched: true } : { token: m[1], streams: m[2]?.split(',') ?? [] });
+}
+
+/**
+ * A lost packet is sent again, which takes a round trip or two. Holding the picture back that long hides the gap, but delays it, so
+ * this asks for it only on a network that loses packets. `received` and `missing` so far; gives the ms to hold.
+ */
+export function createHold() {
+  let ms = 0, from, good = 0;
+  return ({ received, missing, at }) => {
+    from ??= { received, missing, at };
+    if (at - from.at < LOOK_MS) return ms;
+    const share = (missing - from.missing) / Math.max(received - from.received, 100);
+    good = share < .01 ? good + at - from.at : 0;
+    from = { received, missing, at };
+    if (share >= .02) ms = HOLD_MS; else if (good >= GOOD_MS) ms = 0;
+    return ms;
+  };
 }
 
 /** For a video that is already playing. A hidden page decodes but presents nothing, so do not wait for long. */
@@ -18,31 +38,68 @@ export const firstFrame = video => new Promise(resolve => {
 
 /**
  * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
- * picture stops. Aborting `signal` closes the view at any point, including one whose answer is still on its way.
+ * picture stops, with `held` on the error if its last frame may stay until there is another. Aborting `signal` closes the view at
+ * any point, including one whose answer is still on its way. `small()` says whether a small picture will do, and may change its mind.
+ * `route` is the way to take, `router` judges it, and `onRoute` gets the way it wants instead. A browser doesn't leave a way that still
+ * works a little, so that takes a new connection, which names the `id` of the old one as `instead`.
  */
-export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
+export function watch({ url, token, ice, video, signal, onFail, onPeer, small = () => false, route = '', router, onRoute, instead }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
-    const pc = connection(ice), request = new AbortController();
+    const pc = connection(ice, route), request = new AbortController();
     onPeer?.(pc);
-    let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
+    let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now(), held = 0;
+    let size = small(), busy = false, packets = 0, heard = 0, healing = 0, renews = true, asked = -STALL_MS;
+    const hold = createHold();
 
-    function close() {
+    /** Gives the place back. */
+    function end() {
       if (closed) return;
       closed = true;
       clearInterval(timer);
-      signal?.removeEventListener('abort', aborted);
       pc.close();
       request.abort();   // an offer nobody has answered yet gives its place back
-      if (media && video.srcObject === media) video.srcObject = null;
       if (session) endSession(session, token);
     }
-    function fail(error) {
-      if (closed) return;
-      close();
-      if (playing) onFail?.(); else reject(error);
+    function close() {
+      end();
+      signal?.removeEventListener('abort', close);
+      if (media && video.srcObject === media) video.srcObject = null;
+      reject(new Error('aborted'));   // nothing, once it has played
     }
-    function aborted() { close(); reject(new Error('aborted')); }
+    /** `held`: the network's doing, so the last frame may stay up until this is aborted. */
+    function fail(error, held = false) {
+      if (closed) return;
+      if (!playing) { close(); return reject(error); }
+      if (held) end(); else close();
+      onFail?.(Object.assign(new Error('no picture'), { held }));
+    }
+
+    /** Agrees on the view again while it plays. False if that didn't work, which changes nothing. */
+    async function renew(restart) {
+      if (busy || closed || !renews) return false;
+      busy = true; asked = performance.now();
+      const want = small(), query = `${new URLSearchParams(want ? { small: '1' } : {})}`;
+      try {
+        if (restart) { pc.setConfiguration(ways(ice)); pc.restartIce(); }
+        await pc.setLocalDescription();
+        await iceGathered(pc, restart);
+        const sdp = await renewSession(session, token, pc.localDescription.sdp, AbortSignal.any([request.signal, AbortSignal.timeout(RENEW_MS)]), query);
+        if (closed) return false;
+        await pc.setRemoteDescription({ type: 'answer', sdp });
+        size = want;
+        return true;
+      } catch (e) {
+        if (e.status === 409 || e.status === 404) renews = false;   // a player's page from before this existed, or one that lost the view
+        if (!closed && pc.signalingState === 'have-local-offer') await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        return false;
+      } finally { busy = false; }
+    }
+    /** Nothing comes any more. The old way may be gone, so take any that works. */
+    async function heal(now) {
+      healing = now;
+      if (await renew(true)) router?.reset(''); else healing = 0;
+    }
 
     async function check() {
       const receiver = pc.getTransceivers()[0]?.receiver, stats = await receiver?.getStats().catch(() => null);
@@ -50,17 +107,31 @@ export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
       // When the other side hangs up, only the transport says so at once.
       const state = receiver?.transport?.state === 'closed' ? 'closed' : pc.connectionState;
       const now = performance.now();
-      let decoded = frames;
-      stats?.forEach(r => { if (r.type === 'inbound-rtp') decoded = r.framesDecoded ?? 0; });
+      let decoded = frames, got = packets, missing = 0, rtt, chosen, any;
+      stats?.forEach(r => { if (r.type === 'transport') { chosen = r.selectedCandidatePairId; any = r.packetsReceived; } });
+      stats?.forEach(r => {
+        if (r.type === 'candidate-pair' && (r.id === chosen || (!chosen && r.nominated && r.state === 'succeeded'))) rtt = r.currentRoundTripTime;
+        if (r.type !== 'inbound-rtp') return;
+        decoded = r.framesDecoded ?? 0; got = r.packetsReceived ?? 0; missing = r.nackCount ?? 0;
+        const ms = hold({ received: r.packetsReceived ?? 0, missing: r.nackCount ?? 0, at: now });
+        if (ms !== held) { held = ms; receiver.jitterBufferTarget = ms || null; receiver.playoutDelayHint = ms ? ms / 1000 : null; }   // the second is for an older OBS
+      });
+      any ??= got;   // with the sound's: a camera that a phone has paused is no broken connection
+      if (any !== packets || !heard) { packets = any; heard = now; }
       if (decoded !== frames) {
-        frames = decoded; moved = now;
-        if (!playing) { playing = true; resolve({ close }); }
+        frames = decoded; moved = now; if (now - healing > 1000) healing = 0;
+        if (!playing) { playing = true; resolve({ close, id: session.split('/').at(-1) }); }
       }
       lost = state === 'disconnected' ? lost || now : 0;
-      if (state === 'failed' || state === 'closed' || (lost && now - lost >= LOST_MS) || now - moved >= (playing ? STALL_MS : FIRST_FRAME_MS)) fail(new Error('no picture'));
+      if (state === 'closed') return fail(new Error('no picture'));
+      if (playing && !healing && !busy && renews && (state === 'failed' || now - heard >= GAP_MS) && now - moved < STALL_MS && now - asked > STALL_MS) heal(now);
+      if (healing ? now - moved >= HEAL_MS : state === 'failed' || (lost && now - lost >= LOST_MS) || now - moved >= (playing ? STALL_MS : FIRST_FRAME_MS)) return fail(new Error('no picture'), true);
+      if (!playing || busy || healing) return;
+      const to = router?.look({ received: got, missing, rtt, at: now });
+      if (to !== undefined) onRoute(to); else if (small() !== size && now - asked > STALL_MS) renew(false);
     }
     const timer = setInterval(check, 500);
-    signal?.addEventListener('abort', aborted);
+    signal?.addEventListener('abort', close);
 
     (async () => {
       preferCodecs(pc.addTransceiver('video', { direction: 'recvonly' }), RTCRtpReceiver);
@@ -71,7 +142,8 @@ export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
       await iceGathered(pc);
       if (closed) return;
       moved = performance.now();   // the server gives up first, and says why
-      const answer = await openSession(url, token, pc.localDescription.sdp, request.signal);
+      const query = new URLSearchParams({ ...(route ? { route } : {}), ...(size ? { small: '1' } : {}), ...(instead ? { instead } : {}) });
+      const answer = await openSession(url, token, pc.localDescription.sdp, request.signal, `${query}`);
       if (closed) return endSession(answer.session, token);
       session = answer.session;
       moved = performance.now();   // connecting gets its full time however long the player took

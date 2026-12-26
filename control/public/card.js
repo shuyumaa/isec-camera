@@ -55,11 +55,6 @@ export async function drawCard({ p, m, link, qr }) {
 export const toBlob = canvas => new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('Couldn’t make the picture.')), 'image/png'));
 
 export const fileName = p => `ISEC camera ${p.seat ? p.seat + ' ' : ''}${p.name}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_') + '.png';
-export function save(blob, name) {
-  const a = document.createElement('a'), url = URL.createObjectURL(blob);
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
 
 // ---- several cards as one .zip (stored, because PNG is compressed already) ----
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });

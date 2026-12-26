@@ -1,14 +1,15 @@
 import { fillAvatar } from './avatar-core.js';
-import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
-import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, submit, toast, versus } from './ui.js';
+import { filterPlayers, stationOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from './board-core.js';
+import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, region, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
-import { drawCard, fileName, save, toBlob, zip } from './card.js';
+import { drawCard, fileName, toBlob, zip } from './card.js';
+import { save } from './save.js';
 // The admin board.
 const board = $('board'), pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
 
 let state = { players: [], viewers: [], checks: [], stations: [], now: 0 };
 const rows = new Map();
-let filter = 'all', selectedId = null, visiblePlayers = [];
+let filter = 'all', selectedId = null, visiblePlayers = [], teams = [];
 
 const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : `${k} kbps`;
 
@@ -19,9 +20,35 @@ function makeRow(id) {
   const values = ['Picture', 'Bitrate'].map(title => h('td', { 'data-title': title }));
   const qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
   const copyBtn = h('button', { class: 'btn ghost', onclick: () => copyLinks(id) }, icon('copy'), 'Copy view link');
+  const mic = airButton('muted', 'mic'), cam = airButton('hidden', 'cam');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
-    status, ...values, h('td', { class: 'actions' }, qr, copyBtn));
-  return { root, name, team, seat, label, values, qr, copyBtn };
+    status, ...values, h('td', { class: 'air' }, mic.root, cam.root), h('td', { class: 'actions' }, qr, copyBtn));
+  return { root, name, team, seat, label, values, qr, copyBtn, mic, cam };
+}
+
+/** Turns mics or cameras off for every viewer, or on again. `show` says for whom. */
+function airButton(what, sign, text) {
+  let ids = [], off = false;
+  const mark = icon(sign), word = text && h('span');
+  const root = h('button', { class: 'btn ghost', type: 'button', onclick: async () => {
+    root.disabled = true;
+    try { await api('POST', '/api/players/air', { ids, [what]: !off }); await refresh(); } catch (e) { toast(e.message); } finally { root.disabled = false; }
+  } }, mark, word);
+  return { root, show(players, who) {
+    ids = players.map(p => p.id); off = players.every(p => p[what]);
+    root.setAttribute('aria-pressed', String(off));
+    mark.firstChild.setAttribute('href', `#i-${sign}${off ? '-off' : ''}`);
+    const does = what === 'muted' ? off ? 'Unmute' : 'Mute' : off ? 'Show' : 'Hide';
+    root.title = `${does} ${who}`; root.setAttribute('aria-label', root.title);
+    if (word) put(word, text(off));
+  } };
+}
+/** Above a team's players: what acts on all of them. */
+function makeTeam(key) {
+  const name = h('strong'), mic = airButton('muted', 'mic', off => off ? 'Unmute team' : 'Mute team');
+  const link = h('button', { class: 'btn ghost', onclick: () => copyTeam(key) }, icon('copy'), 'Copy team link');
+  const root = h('tr', { class: 'team' }, h('th', { scope: 'rowgroup', colspan: '4' }, name), h('td', { colspan: '2' }, mic.root, link));
+  return { root, name, mic, link };
 }
 
 const nameOf = p => p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
@@ -40,6 +67,7 @@ function updateRow(row, p, status, access) {
   row.values.forEach((cell, i) => put(cell, values[i]));
   row.qr.title = `Camera link for ${p.name}`;
   row.copyBtn.title = covers(access, p) ? `Copy view link for ${p.name}` : 'Choose PD access that covers this player';
+  row.mic.show([p], nameOf(p)); row.cam.show([p], `${nameOf(p)}’s camera`);
   row.copyBtn.disabled = !covers(access, p); row.copyBtn.hidden = !state.viewers.length;
 }
 
@@ -51,12 +79,22 @@ function renderBoard() {
     put(btn.querySelector('span'), String(counts[btn.dataset.filter]));
   }
   visiblePlayers = visible.map(({ p }) => p);
-  const ids = new Set(visiblePlayers.map(p => p.id));
+  teams = teamsOf(state.players);
+  const lines = [], left = new Set(visible);
+  for (const team of [...teams, null]) {
+    const here = [...left].filter(v => !team || team.players.includes(v.p));
+    if (team && here.length) lines.push([team.key, () => makeTeam(team.key), row => {
+      put(row.name, team.name); row.mic.show(team.players, team.name);
+      row.link.disabled = !team.players.every(p => covers(access, p)); row.link.hidden = !state.viewers.length;
+    }]);
+    for (const v of here) { left.delete(v); lines.push([v.p.id, () => makeRow(v.p.id), row => { updateRow(row, v.p, v.status, access); if (team) put(row.team, ''); }]); }
+  }
+  const ids = new Set(lines.map(([id]) => id));
   for (const [id, row] of rows) if (!ids.has(id)) { row.root.remove(); rows.delete(id); }
-  visible.forEach(({ p, status }, i) => {
-    if (!rows.has(p.id)) rows.set(p.id, makeRow(p.id));
-    const row = rows.get(p.id);
-    updateRow(row, p, status, access);
+  lines.forEach(([id, make, update], i) => {
+    if (!rows.has(id)) rows.set(id, make());
+    const row = rows.get(id);
+    update(row);
     if (board.children[i] !== row.root) board.insertBefore(row.root, board.children[i] ?? null);
   });
   const empty = !state.players.length;
@@ -68,7 +106,7 @@ function renderBoard() {
     $('clear').hidden = empty;
   }
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
-  $('copy-grid').disabled = !access;
+  $('copy-grid').disabled = $('copy-pd').disabled = !access;
   $('copy-all').disabled = !covered;
   put($('copy-all'), `Copy ${covered || ''} view link${covered === 1 ? '' : 's'}`.replace('  ', ' '));
 }
@@ -104,7 +142,7 @@ function renderOptions() {
   if (state.viewers.some(v => v.id === prev)) pdSelect.value = prev;
   else if (!previousAccess && state.viewers.length === 1) pdSelect.selectedIndex = 1;
   pdList.replaceChildren(...state.viewers.map(v => {
-    const grid = h('button', { class: 'btn ghost', onclick: () => copyGrid(v.id) }, 'Copy grid link');
+    const grid = h('button', { class: 'btn ghost', onclick: () => copyAccess(v.id, pdUrl, 'PD link') }, 'Copy PD link');
     const revoke = h('button', { class: 'btn destructive' }, 'Revoke');
     confirmAction(revoke, 'Revoke access?', async () => {
       await api('POST', `/api/viewers/${v.id}/revoke`);
@@ -116,12 +154,14 @@ function renderOptions() {
   previousRoster = roster; previousAccess = access;
 }
 
-const noAccess = 'Couldn’t copy. This access may have ended.';
-async function copyGrid(id) {
-  try { await copy(liveUrl(state.origin, (await api('GET', `/api/viewers/${id}/token`)).token), 'Grid link'); }
+const noAccess = 'That didn’t work. This access may have ended.';
+async function copyAccess(id, url, what) {
+  try { await copy(url(state.origin, (await api('GET', `/api/viewers/${id}/token`)).token), what); }
   catch { toast(noAccess); }
 }
-$('copy-grid').onclick = () => copyGrid(pdSelect.value);
+$('copy-grid').onclick = () => copyAccess(pdSelect.value, liveUrl, 'Grid link');
+$('copy-pd').onclick = () => copyAccess(pdSelect.value, pdUrl, 'PD link');
+const copyTeam = key => { const team = teams.find(t => t.key === key); if (team) copyAccess(pdSelect.value, (origin, token) => liveUrl(origin, token, teamStreams(team)), 'Team link'); };
 
 async function copyLinks(id) {
   const v = state.viewers.find(x => x.id === pdSelect.value);
@@ -240,7 +280,9 @@ const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoV}`;
 function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
   $('recheck').hidden = p.check !== 'passed';
-  $('vpn').hidden = !p.vpn; put($('vpn'), p.vpn === 'allowed' ? 'Don’t allow a VPN' : 'Allow their VPN');
+  const vpn = p.vpn?.state;
+  $('vpn').hidden = !vpn; put($('vpn'), vpn === 'allowed' ? 'Block VPN' : 'Allow VPN');
+  $('vpn-from').hidden = vpn !== 'on'; put($('vpn-from'), p.vpn?.country ? `VPN on, connecting from ${region(p.vpn.country)}` : 'VPN on');
   const off = state.face === 'off', src = off ? null : photoOf(p);
   $('photo').hidden = off;
   put($('photo-text'), { own: 'Your photo', isec: 'ISEC photo', team: 'Uploaded by the team. You decide.' }[p.photo] ?? (p.ref ? 'No photo. You decide.' : 'No photo, no check'));
@@ -276,10 +318,10 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   await refresh(); toast('Player removed');
 });
 confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
-press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They can check in again, on any device'); });
+press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They can check in again'); });
 press($('vpn'), async () => {
-  const allow = state.players.find(p => p.id === selectedId)?.vpn !== 'allowed';
-  await api('POST', `/api/players/${selectedId}/vpn`, { allow }); await refresh(); toast(allow ? 'They can use a VPN' : 'They can’t use a VPN');
+  const allow = state.players.find(p => p.id === selectedId)?.vpn?.state !== 'allowed';
+  await api('POST', `/api/players/${selectedId}/vpn`, { allow }); await refresh(); toast(allow ? 'VPN allowed' : 'VPN blocked');
 });
 // ---- choosing players: everyone on ISEC by team, or a name typed by hand ----
 const picker = $('picker'), people = $('people'), addForm = $('add-player');

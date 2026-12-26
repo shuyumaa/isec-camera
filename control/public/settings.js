@@ -1,4 +1,5 @@
-import { $, api, capital, confirmAction, copy, dialogs, every, h, press, put, submit, toast } from './ui.js';
+import { zone } from './player-core.js';
+import { $, api, capital, confirmAction, copy, dialogs, every, h, press, put, region, submit, toast } from './ui.js';
 let data = null, removing = null, link = '', asked = 0, previous = '';
 dialogs(d => { if (d.id === 'invited') link = ''; if (d.id === 'remove-admin') removing = null; });
 
@@ -42,6 +43,7 @@ press($('logs'), async () => {
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
   $('hide-ips').checked = data.hideIps; $('vpn').checked = data.vpn;
+  put($('own'), `Your connection: ${data.own.on ? 'VPN on' : 'no VPN'}${data.own.country ? `, ${region(data.own.country)}` : ''}`);
   const key = JSON.stringify([data.admins, data.invites, data.me]);
   if (key !== previous) {
     previous = key;
@@ -59,7 +61,7 @@ function render() {
   if (document.activeElement !== $('auto')) $('auto').checked = s.auto;
 }
 const refresh = every(3000, async current => {
-  try { const d = await api('GET', '/api/settings'); if (current()) { data = d; $('stale').hidden = true; render(); } }
+  try { const d = await api('GET', `/api/settings?zone=${encodeURIComponent(zone)}`); if (current()) { data = d; $('stale').hidden = true; render(); } }
   catch { if (current()) { $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Retrying…'); } }
 });
 refresh();

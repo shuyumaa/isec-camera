@@ -6,6 +6,7 @@ export function sweep(ctx: Ctx, now = Date.now()) {
   for (const [stream, report] of ctx.reported) if (now - report.at >= 10_000) ctx.reported.delete(stream);
   stopEnded(ctx, now);
   ctx.faces.sweep(now);
+  ctx.observer.sweep();
   ctx.direct.sweep({
     station: (stream, player, since) => { const p = ctx.db.playerByStream(stream); return !!p && p.id === player && p.rotatedAt <= since; },
     view: (hash, stream) => ctx.db.viewerAllows(hash, stream),

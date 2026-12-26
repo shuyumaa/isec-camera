@@ -25,6 +25,7 @@
   thead th:first-child { inline-size: 22%; }
   thead th:nth-child(2) { inline-size: 9rem; }
   thead th:nth-child(3) { inline-size: 11.5rem; }
+  thead th:nth-child(5) { inline-size: 6.5rem; padding-inline-start: calc(var(--s2) + var(--s2)); }
   thead th:last-child { inline-size: 18.5rem; padding-inline-start: calc(var(--s2) + var(--s3)); }
   tbody tr + tr > * { border-block-start: 1px solid var(--border); }
   tbody tr:is(:hover, :focus-within) { background: var(--hover); }
@@ -34,7 +35,13 @@
   .identity span:empty { display: none; }
   .seat { min-inline-size: 3.25rem; }
   [data-kind=offline] td[data-title] { color: var(--text-2); }
-  .actions { white-space: nowrap; }
+  .actions, .air { white-space: nowrap; }
+  .air .btn { padding-inline: var(--s2); }
+  .btn[aria-pressed=true] { background-color: var(--neutral); }
+  /* A team's own row, above its players. */
+  .team > * { background: var(--body); }
+  .team strong { font-weight: 600; }
+  .team td { text-align: end; white-space: nowrap; }
 
   .empty { display: grid; justify-items: center; gap: var(--s2); padding: var(--s12) var(--s6); text-align: center; }
 
@@ -56,6 +63,8 @@
     tbody tr + tr > * { border: 0; }
     tbody tr + tr { border-block-start: 1px solid var(--border); }
     tbody th { grid-column: 1; }
+    tbody .team { grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--body); }
+    .air { grid-column: 1 / -1; display: flex; gap: var(--s2); }
     .status { text-align: end; }
     td[data-title]::before { content: attr(data-title); display: block; color: var(--text-2); font-size: var(--t-supporting); }
     [data-kind=offline] td[data-title] { display: none; }
@@ -70,9 +79,7 @@
     .links { flex-wrap: wrap; }
     .links label { flex: 1 0 100%; }
     .links select { flex: 1; inline-size: auto; }
-    .links .btn { flex: 1; }
-    #matches td:nth-child(3) { justify-self: start; }
-    #matches td:last-child { text-align: start; }
+    .links .btn { flex: 1 0 auto; }
     .identity { display: block; }
   }
 
@@ -109,7 +116,10 @@
   .photo { display: flex; align-items: center; gap: var(--s3); margin-block-start: var(--s4); padding-block-start: var(--s4); border-block-start: 1px solid var(--border); }
   .photo img { inline-size: 5rem; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-element); background: var(--neutral); }
   .photo .row { margin-block-start: var(--s2); }
-  .manage { display: flex; justify-content: center; gap: var(--s2); margin-block-start: var(--s4); padding-block-start: var(--s4); border-block-start: 1px solid var(--border); }
+  .manage { display: flex; flex-wrap: wrap; gap: var(--s2); margin-block-start: var(--s4); padding-block-start: var(--s4); border-block-start: 1px solid var(--border); }
+  .manage .btn { flex: 1 1 calc(50% - var(--s2)); }
+  .manage .destructive { flex-basis: 100%; }
+  #vpn-from { flex-basis: 100%; }
   #pd { inline-size: min(31rem, 100vw - 2rem); }
   .list { padding: 0; margin-block: var(--s4); border-block: 1px solid var(--border); list-style: none; }
   .list:empty { border-block-end: 0; margin-block-end: 0; }
@@ -142,6 +152,12 @@
   #matches thead th:nth-child(3) { inline-size: 8rem; }
   #matches thead th:last-child { inline-size: 18rem; }
   #matches small { display: block; color: var(--text-2); font-size: inherit; font-weight: 400; }
+  @media (max-width: 40rem) {
+    #matches td:nth-child(3) { justify-self: start; }
+    #matches td:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); text-align: start; }
+    #matches td:last-child > * { flex: 1 0 auto; margin: 0; }
+    #matches td:last-child > span { padding: 0; }
+  }
 
   /* Settings: what it is on the left, its controls on the right */
   .setting { display: grid; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); gap: var(--s4) var(--s8); padding-block: var(--s6); border-block-start: 1px solid var(--border); }

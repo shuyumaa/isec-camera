@@ -1,12 +1,21 @@
 {
 	email {$ACME_EMAIL}
 	admin off
-	# Handler errors would log clients' addresses and full requests. Keep TLS and ACME logs only.
+	# These would log visitors' addresses and full requests, also when somebody just closes a page. Keep TLS and ACME logs only.
 	log default {
-		exclude http.log.error
+		exclude http.log.error http.handlers
 	}
 	servers {
-		protocols h1 h2 h3
+		# The front says who the visitor is. Nobody else is believed.
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 172.30.0.14/32 fd30:ca3e::14/128
+			}
+			tls
+		}
+		# No HTTP/3: a connection over it survives a change of network and can't be closed for X-Reconnect below, and many networks slow UDP down.
+		protocols h1 h2
 		timeouts {
 			read_header 10s
 			read_body 30s
@@ -25,6 +34,7 @@
 		Referrer-Policy same-origin
 		X-Frame-Options DENY
 		-Server
+		Alt-Svc clear
 	}
 	# AI crawlers and vulnerability scanners that say who they are, and the paths scanners try on every site. None of it
 	# reaches the app. Whoever hides what they are meets the sign-in, the tokens and the rate limits instead.
@@ -50,5 +60,12 @@
 	@static path /static/*
 	encode @static zstd gzip
 
-	reverse_proxy control:3000
+	reverse_proxy control:3000 {
+		# Someone's VPN: their browser must come back on a new connection, or it goes on through the VPN after it is off.
+		@reconnect header X-Reconnect 1
+		handle_response @reconnect {
+			header Connection close
+			copy_response
+		}
+	}
 }

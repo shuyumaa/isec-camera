@@ -43,7 +43,7 @@ UNIT
 systemctl daemon-reload
 echo "Building and starting the current version…"
 docker compose up -d --build --remove-orphans
-docker compose up -d --force-recreate --no-deps caddy   # it only sees a changed Caddyfile in a new container
+docker compose up -d --force-recreate --no-deps caddy front   # they only see changed settings in a new container
 systemctl enable -q --now isec-camera-updater.timer isec-camera-updater.path
 systemctl start isec-camera-updater.service || true
 echo "Done. Open Settings on the camera site to update, restart or read the logs."
