@@ -31,6 +31,7 @@ Match-day production: OBS/vMix on the PD machine, players spread across homes or
 - Admin: players (status, picture, camera link, replace, remove), PD access (per player, station or all, with optional expiry), and sign-in with a password plus a 6-digit code.
 - The player's mic is on while they are live, and they can mute it. The page says that they may be recorded.
 - An admin can mute a player or a team and hide a camera. The PD can't: they set up OBS and run the show.
+- A camera without a picture shows the player's ISEC photo on air, or the ISEC logo: never an empty box, never an error.
 - The PD gets one link with the OBS setup, the scenes and every view: all, a team in a row, one player, or whoever the observer watches in CS2.
 - Recording happens in the PD's browser, into a folder they choose.
 - VPNs are blocked, with an exception per player.

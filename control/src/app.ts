@@ -57,7 +57,7 @@ const makeLimits = () => ({
   offer: createSplitLimiter(240, 60_000), offerStream: createLimiter(40, 60_000),
   end: createSplitLimiter(240, 60_000), endStream: createLimiter(40, 60_000),
   // CS2 reports at most ten times a second, and each view asks again after every change.
-  observer: createSplitLimiter(1200, 60_000),
+  observer: createSplitLimiter(1200, 60_000), photo: createSplitLimiter(600, 60_000),   // every source in OBS gets its own
   // A check costs a second of processor time and most of a megabyte.
   check: createSplitLimiter(12, 60_000), test: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
 });

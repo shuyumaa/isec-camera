@@ -353,7 +353,7 @@ describe('what viewers and the admin see', () => {
   });
   it('tells a live view which cameras are live', async () => {
     const m = await mk(), version = expect.stringMatching(/^[\w-]{16,}$/);
-    const feed = (live: boolean) => ({ ice: iceServers(m.cfg, hashToken(m.viewer.token)), feeds: [{ stream: m.p.stream, name: 'a', seat: null, team: null, muted: false, hidden: false, live, version, endsIn: null }] });
+    const feed = (live: boolean) => ({ ice: iceServers(m.cfg, hashToken(m.viewer.token)), feeds: [{ stream: m.p.stream, name: 'a', seat: null, team: null, muted: false, hidden: false, live, version, endsIn: null, photo: null }] });
     expect(await grid(m)).toEqual(feed(false));
     await m.poll({ start: true });
     expect(await grid(m)).toEqual(feed(true));

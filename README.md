@@ -18,7 +18,7 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
 - **Microphone.** The page asks for it together with the camera. It is heard only while a player is live, with a mute button. Without a mic, or if they refuse it, the camera goes live alone. It adds up to 0.05 Mbps.
-- **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer. See [Recording](docs/recording.md).
+- **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer, or only the seconds around aces and clutches. See [Recording](docs/recording.md).
 - **VPNs are blocked.** A player with one on is told to turn it off, and their camera stops until they do. The page then goes on by itself.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
 - **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes.
@@ -151,15 +151,15 @@ GitHub runs it late when it is busy, and it takes about 960 of a private reposit
 
 Anyone who has one of these links can watch, so treat it like a password.
 
-Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air.
+Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air. Without a picture, the player's ISEC photo stands on ISEC blue instead, or the ISEC logo if they have no confirmed photo. A photo an admin added never goes on air.
 
 **Muting and hiding.** On the board, the microphone and camera on a player's row turn their mic or picture off for every viewer, and on again. **Mute team** does it for a whole team. A mute stops the sound at the player's own browser and tells them. A hidden camera disappears from every view within a second, and the player stays live. Only admins can do this.
 
 **OBS.** Send the PD their **PD link**. It opens the setup guide, where **Save OBS scenes** gives a file with a scene for all cameras, the observed player, each team and each player, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
 
-**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player's name and Steam ID to this server, and nothing else. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
+**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player, the round, and all ten players' names, Steam IDs, health and kills to this server. The server uses the rounds only for [clips of aces and clutches](docs/recording.md#clips) and doesn't store them. A file from before December 2026 lacks the rounds: save it again. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
 
-To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. With no picture a player's source is transparent and shows no text.
+To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. **Observed player** is transparent while nobody is watched.
 
 If a camera stutters in OBS, open its view link in Chrome on the same computer. If it is smooth there, the cause is OBS:
 
@@ -176,7 +176,9 @@ Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and follow
 
 **Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
 
-**Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record**. See [Recording](docs/recording.md).
+**Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record** or **Clip reactions**. See [Recording](docs/recording.md).
+
+**One upload per player.** Each source and page is another upload for the player, and a phone sends three at most. [The hub](hub/README.md), a prototype for the PD's computer, receives each camera once and shares it.
 
 **VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow VPN**. **Settings, Block VPNs** also shows what the server makes of your own connection, so you can try a VPN yourself. Clearing it turns the rule off for everyone.
 

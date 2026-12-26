@@ -19,8 +19,13 @@ figure p:empty, #notice:empty, .silent #notice { display: none; }
 .clean figcaption { bottom: 0; left: 0; max-width: 100%; padding: .2em .6em; border-radius: 0; background: #000; font-weight: 600; font-size: 5.5cqi; line-height: 1.2; }
 .single main { gap: 0; }
 .single figure { background: transparent; }
-.single figure:not([data-on]) figcaption { display: none; }
 .single figcaption { font-size: 4.5cqi; }
+/* Where there is no picture: the player on ISEC's blue, their name where it always is. */
+.card { position: absolute; inset: 0; overflow: hidden; background: #0043ce; }
+.card:empty::before { content: ""; position: absolute; inset: 0; margin: auto; width: 32%; aspect-ratio: 1916 / 830; background: #fff; mask: url(/static/isec-logo.svg) center / contain no-repeat; }
+.card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.card [data-cutout] { inset: -22% 0 auto; height: 126%; }   /* ISEC's cut-outs have a lot of room above the hair */
+[data-on] .card { visibility: hidden; }
 /* Whoever the observer watches. The others wait underneath. */
 .watched figure { grid-area: 1 / 1; }
 .watched figure:not([data-shown]) { opacity: 0; }
@@ -29,13 +34,14 @@ figure p:empty, #notice:empty, .silent #notice { display: none; }
 .team figure { aspect-ratio: 16 / 9; }
 /* Controls: only for the person at this page, and only while they move the mouse. */
 #bar { position: fixed; inset: .75rem .75rem auto; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; width: fit-content; margin-inline: auto; padding: .375rem; border-radius: .75rem; background: #1b1b1b; box-shadow: 0 0 0 1px #ffffff1f; }
+#bar div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 #bar p { padding-inline: .25rem .5rem; font-size: .875rem; font-variant-numeric: tabular-nums; }
 #bar p:empty { display: none; }
-#bar[data-wrong] p { color: #ffc4be; }
+#bar [data-wrong] { color: #ffc4be; }
 button { min-height: 2rem; padding: 0 .75rem; border: 0; border-radius: .625rem; background: #fff; color: #000; font: inherit; font-size: .875rem; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .sound { position: absolute; right: .5em; bottom: .5em; min-height: 1.75rem; background: rgb(0 0 0 / .8); color: #fff; }
 .sound[hidden] { display: none; }
-body:not([data-awake]) :is(#bar:not([data-wrong]), .sound):not(:focus-within, :focus-visible) { opacity: 0; pointer-events: none; }
+body:not([data-awake]) :is(#bar:not(:has([data-wrong])), .sound):not(:focus-within, :focus-visible) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) { #bar, .sound { transition: opacity .2s; } }

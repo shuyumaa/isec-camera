@@ -1,14 +1,15 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Ctx } from './app.js';
+import { createMoments, type Moment } from './moments.js';
 
 /*
  * Whom the observer watches. CS2 on their PC tells us (Game State Integration), so that a view can follow. It knows a Steam ID and
  * the name used in the game: a player is found by the name, or by the Steam ID once the PD has said who that is.
  */
-const SILENT_MS = 35_000, HOLD_MS = 10_000, SEEN_MAX = 20, WAITERS_MAX = 8;
+const SILENT_MS = 35_000, HOLD_MS = 10_000, SEEN_MAX = 20, WAITERS_MAX = 8, MOMENTS_MAX = 20;
 export const STEAM_ID = /^\d{17}$/;
 type Seen = { steamid: string; name: string };
-type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void> };
+type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void>; rounds: number; game: ReturnType<typeof createMoments>; moments: (Moment & { id: number })[]; clips: Set<() => void> };
 type Named = { stream: string; name: string; who: string; live: boolean };
 
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -33,10 +34,12 @@ export function createObserver(ctx: () => Ctx) {
   const mac = (viewer: string) => createHmac('sha256', ctx().cfg.dataKey).update('observer:' + viewer).digest('base64url');
   const state = (viewer: string) => {
     let s = states.get(viewer);
-    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set() });
+    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set(), rounds: 0, game: createMoments(), moments: [], clips: new Set() });
     return s;
   };
-  const wake = (s: State) => { for (const go of [...s.waiters]) go(); };
+  const wake = (waiters: Set<() => void>) => { for (const go of [...waiters]) go(); };
+  type Finder = (x: Seen) => Named | undefined;
+  const finder = (players: Named[]): Finder => x => { const who = ctx().db.steamPlayer(x.steamid); return one(players.filter(p => p.who === who)) ?? byName(players, x.name); };
   return {
     /** Goes into the file for CS2. It can only say who is watched, and ends with the PD's access. */
     key: (viewer: string) => `${viewer}.${mac(viewer)}`,
@@ -52,20 +55,32 @@ export function createObserver(ctx: () => Ctx) {
       // With nobody chosen, CS2 names the observer.
       const seen = typeof steamid === 'string' && STEAM_ID.test(steamid) && typeof name === 'string' && steamid !== body.provider?.steamid ? { steamid, name: name.slice(0, 64) } : null;
       s.at = now;
+      if (body?.allplayers) s.rounds = now;
+      const fresh = s.game.feed(body);
+      if (fresh.length) {
+        for (const m of fresh) s.moments.push({ ...m, id: Math.max(now, (s.moments.at(-1)?.id ?? 0) + 1) });
+        s.moments.splice(0, s.moments.length - MOMENTS_MAX); wake(s.clips);
+      }
       if (seen) { s.seen.delete(seen.steamid); s.seen.set(seen.steamid, seen.name); if (s.seen.size > SEEN_MAX) s.seen.delete(s.seen.keys().next().value!); }
       if (seen?.steamid === s.now?.steamid && seen?.name === s.now?.name) return;
-      s.now = seen; wake(s);
+      s.now = seen; wake(s.waiters);
     },
     /** `players`: those this access covers. `on`: CS2 is talking to us. `unknown`: names no player goes with. */
     look(viewer: string, players: Named[], now = Date.now()) {
       const s = states.get(viewer), on = !!s && now - s.at < SILENT_MS;
       if (!s || !on) return { on, name: null, stream: null, unknown: [] as Seen[] };
-      const find = (x: Seen) => { const who = ctx().db.steamPlayer(x.steamid); return one(players.filter(p => p.who === who)) ?? byName(players, x.name); };
+      const find = finder(players);
       return { on, name: s.now?.name ?? null, stream: (s.now && find(s.now)?.stream) ?? null, unknown: [...s.seen].map(([steamid, name]) => ({ steamid, name })).filter(x => !find(x)) };
     },
-    /** Resolves when somebody else is watched, or after a while. False if too many wait already. */
-    wait(viewer: string, gone: AbortSignal): Promise<boolean> {
-      const s = state(viewer);
+    /** Aces and clutches since the one with the id `after`, or with none only where to go on from. `on`: CS2 reports the rounds. */
+    moments(viewer: string, players: Named[], after: number | undefined, now = Date.now()) {
+      const s = states.get(viewer), find = finder(players);
+      return { on: !!s && now - s.rounds < SILENT_MS, last: s?.moments.at(-1)?.id ?? after ?? now - 1,
+        moments: after === undefined ? [] : (s?.moments ?? []).filter(m => m.id > after).map(({ id, kind, versus, steamid, name }) => { const p = find({ steamid, name }); return { id, kind, versus, name: p?.name ?? name, stream: p?.stream ?? null }; }) };
+    },
+    /** Resolves when somebody else is watched, or at a `clips` moment, or after a while. False if too many wait already. */
+    wait(viewer: string, gone: AbortSignal, what: 'waiters' | 'clips' = 'waiters'): Promise<boolean> {
+      const s = { waiters: state(viewer)[what] };
       if (s.waiters.size >= WAITERS_MAX) return Promise.resolve(false);
       return new Promise(resolve => {
         const go = () => { clearTimeout(timer); s.waiters.delete(go); gone.removeEventListener('abort', go); resolve(true); };
@@ -75,9 +90,9 @@ export function createObserver(ctx: () => Ctx) {
       });
     },
     seen: (viewer: string, steamid: string) => !!states.get(viewer)?.seen.has(steamid),
-    changed(viewer: string) { const s = states.get(viewer); if (s) wake(s); },
+    changed(viewer: string) { const s = states.get(viewer); if (s) wake(s.waiters); },
     /** Forgets accesses that have ended. */
-    sweep() { for (const [id, s] of states) if (!ctx().db.viewerActive(id)) { wake(s); states.delete(id); } },
-    close() { for (const s of states.values()) wake(s); },
+    sweep() { for (const [id, s] of states) if (!ctx().db.viewerActive(id)) { wake(s.waiters); wake(s.clips); states.delete(id); } },
+    close() { for (const s of states.values()) { wake(s.waiters); wake(s.clips); } },
   };
 }

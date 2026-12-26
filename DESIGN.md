@@ -41,7 +41,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
 - **Setup test:** runs by itself on the last step, in Tally's title. A pass changes nothing on the page; only what needs fixing is said.
 - **PD page:** numbered steps with one primary button, then what comes up during a match, then the links. No panels.
-- **Live view:** the grid is black, with names and controls. A view or team link goes on air as it is: 16:9, the name on black in the bottom left corner, a green border while they speak, no other text. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
+- **Live view:** the grid is black, with names and controls. A view or team link goes on air as it is: 16:9, the name on black in the bottom left corner, a green border while they speak, no other text. Without a picture, their ISEC cut-out stands on the bottom edge on flat ISEC blue (#0043ce), or the white logo sits in the middle, and the name stays where it was. It changes at once, without motion. **Record**, **Clip reactions** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
 - **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
 - **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. Each face is centred in its circle, measured like "Recent transfers" on ISEC. Without a photo the circle shows the name's first letter. The whole tile is the checkbox. Players already on the board are dimmed.
 
@@ -56,7 +56,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
 - Every page ends with the ISEC logo, "© 2026 International School Esports Committee. All rights reserved." (the current year) and, on the right, a link to ISEC. The camera page has no link, so nobody leaves it by accident. The live view has no footer, because it goes on air.
 - The middle of the logo's letters sits on the middle of the text. The plus sign rises above them.
-- The ISEC logo appears only in the footer, in the text colour, and on invite cards. The header shows Tally's face and "ISEC Camera".
+- The ISEC logo appears only in the footer, in the text colour, on invite cards, and on air for a player without a photo. The header shows Tally's face and "ISEC Camera".
 
 ## Tally
 

@@ -116,3 +116,16 @@ describe('recording', () => {
     FakeRecorder.all[0]!.data(100); expect(problems).toEqual([]); FakeRecorder.all[0]!.data(100); expect(problems).toEqual(['slow']);
   });
 });
+
+describe('files that others decide on', () => {
+  it('end when asked, and don’t while they are held', async () => {
+    const d = disk(), { rec } = make(d.dir, { segmentMs: 40 });
+    rec.add('a', 'Kestrel', media(), 480); FakeRecorder.all[0]!.data(10);
+    rec.hold(true); await new Promise(r => setTimeout(r, 90));
+    expect(FakeRecorder.all).toHaveLength(1);
+    await rec.cut(); expect(FakeRecorder.all).toHaveLength(2);
+    expect([...d.files.values()].filter(Boolean)).toHaveLength(1);
+    rec.hold(false); await new Promise(r => setTimeout(r, 90)); expect(FakeRecorder.all.length).toBeGreaterThan(2);
+    await rec.stop();
+  });
+});

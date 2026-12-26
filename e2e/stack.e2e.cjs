@@ -150,8 +150,8 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   assert.ok(quiet); await cam.click('#mute');
   // Recording: into a real folder handle, in a file that plays back with both picture and sound.
   await grid.evaluate(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
-  await grid.mouse.move(220, 220); await grid.click('#bar button'); await sleep(4000); await grid.mouse.move(240, 240); await grid.click('#bar button');
-  await until(async () => (await grid.locator('#bar p').textContent()) === 'Saved.', 10000, 'recording saved');
+  await grid.mouse.move(220, 220); await grid.click('text=Record'); await sleep(4000); await grid.mouse.move(240, 240); await grid.click('text=Stop recording');
+  await until(async () => (await grid.locator('#bar p').first().textContent()) === 'Saved.', 10000, 'recording saved');
   const tape = await grid.evaluate(async () => {
     const files = [];
     for await (const day of (await navigator.storage.getDirectory()).values()) for await (const f of day.values()) files.push(await f.getFile());
@@ -162,6 +162,22 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   assert.equal(tape.names.length, 1); assert.match(tape.names[0], /^E2E Player \d\d-\d\d-\d\d\.(mp4|webm)$/);
   assert.ok(tape.size > 50_000 && tape.seconds > 3 && tape.loud, 'the file holds the picture and the voice');
   ok('the mic plays in the live view, mute silences it, and Record writes a file with both');
+
+  // An ace in the game saves every camera, from before it until after.
+  {
+  const cfg = await (await ctx.request.get(BASE + '/api/observer/file', { headers: { authorization: 'Bearer ' + vGrid.token } })).text(), key = /"token" "([^"]+)"/.exec(cfg)[1];
+  const round = async kills => assert.equal((await ctx.request.post(BASE + '/api/observer', { headers: { 'user-agent': 'Valve/Steam HTTP Client 1.0 (730)', 'content-type': 'application/json' },
+    data: { map: { phase: 'live' }, round: { phase: 'live' }, allplayers: { '76561198000000001': { name: 'e2e player', team: 'T', state: { health: 100, round_kills: kills } } }, auth: { token: key } } })).status(), 200);
+  await grid.mouse.move(200, 220); await grid.click('text=Clip reactions'); await round(4); await sleep(3000); await round(5);
+  await until(async () => /^Saved .* E2E Player ace$/.test(await grid.locator('#bar p').last().textContent()), 20000, 'the clip of the ace');
+  const made = await grid.evaluate(async () => { for await (const day of (await navigator.storage.getDirectory()).values()) for await (const d of day.values()) if (d.kind === 'directory') { const out = []; for await (const f of d.values()) { const file = await f.getFile(); out.push([f.name, (await new AudioContext().decodeAudioData(await file.arrayBuffer())).duration]); } return [d.name, out]; } });
+  console.log('  clip:', JSON.stringify(made));
+  assert.match(made[0], /^\d\d-\d\d-\d\d E2E Player ace$/); assert.ok(made[1].length >= 1);
+  const secs = t => { const [h, m, s] = /(\d\d)-(\d\d)-(\d\d)/.exec(t).slice(1).map(Number); return h * 3600 + m * 60 + s; }, ace = secs(made[0]), files = made[1].map(([n, long]) => [secs(n) - ace, secs(n) - ace + long]);
+  assert.ok(Math.min(...files.map(f => f[0])) <= -2 && Math.max(...files.map(f => f[1])) >= 7, 'from before the ace until after it');
+  await grid.mouse.move(220, 220); await grid.click('text=Stop clips');
+  }
+  ok('an ace in the game saves a clip of every camera');
 
   // A slow test machine encodes fewer frames, and the board has to say so.
   await until(async () => {
@@ -206,7 +222,7 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await air({ muted: false }); await until(lit, 5000, 'and comes back');
   await air({ hidden: true });
   console.log(`  hidden after ${await heard(async () => (await second.locator('video').count()) === 0)} ms`);
-  assert.equal(await second.innerText(), 'Loud Player', 'the place and the name stay');
+  assert.deepEqual(await second.evaluate(f => [f.innerText, getComputedStyle(f.querySelector('.card')).visibility]), ['Loud Player', 'visible'], 'the place and the name stay, on the card');
   await air({ hidden: false }); await until(async () => (await second.locator('video').count()) === 1, 15000, 'shown again');
   await row.close();
 
@@ -330,6 +346,7 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await sleep(5000);
   assert.equal(await cutOff.locator('video').count(), 0);
   assert.match(await cutOff.locator('#notice').textContent(), /reach the server/);
+  assert.equal(await cutOff.locator('.card').evaluate(c => getComputedStyle(c).visibility), 'visible', 'with the card in its place');
   await cutOff.close(); await again.close();
   await rogue.close(); await victim.close();
   await api(`/api/players/${d.player.id}/revoke`, {});

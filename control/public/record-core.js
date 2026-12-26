@@ -7,12 +7,12 @@ export const pickTypes = (can = t => MediaRecorder.isTypeSupported(t)) => TYPES.
 
 const two = n => String(n).padStart(2, '0');
 export const dayFolder = d => `ISEC ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-/** Who and when, without what Windows, macOS or a synced drive refuse in a name. */
-export function fileName(name, d, type) {
-  const who = name.normalize('NFC').replace(/[\\/:*?"<>|~#%\u0000-\u001f\u007f]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').replace(/\s+/g, ' ').slice(0, 60) || 'Camera';
-  return `${who} ${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
-}
-const problemOf = e => e?.name === 'QuotaExceededError' ? 'full' : 'blocked';
+export const time = d => `${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}`;
+/** A name without what Windows, macOS or a synced drive refuse. */
+export const safe = name => name.normalize('NFC').replace(/[\\/:*?"<>|~#%\u0000-\u001f\u007f]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').replace(/\s+/g, ' ').slice(0, 60).trim();
+/** Who and when. */
+export const fileName = (name, d, type) => `${safe(name) || 'Camera'} ${time(d)}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
+export const problemOf = e => e?.name === 'QuotaExceededError' ? 'full' : 'blocked';
 
 /** '' if files can be written there, else 'full' or 'blocked'. */
 export async function testFolder(folder) {
@@ -30,13 +30,13 @@ export async function testFolder(folder) {
  */
 export function createRecording({ folder, types, onProblem, Recorder = globalThis.MediaRecorder, now = () => new Date(), segmentMs = SEGMENT_MS, maxWaiting = MAX_WAITING }) {
   const cameras = new Map(), files = new Set(), names = new Set();   // cameras: id → { name, media, height, take, timer }
-  let over = false, waiting = 0, format = 0;
+  let over = false, held = false, waiting = 0, format = 0;
 
   function fail(why) { if (!over) { halt(); onProblem(why); } }
 
   /** Reserves a name nobody uses, here or in the folder. */
-  async function newFile(name, type) {
-    const full = fileName(name, now(), type), dot = full.lastIndexOf('.');
+  async function newFile(name, at, type) {
+    const full = fileName(name, at, type), dot = full.lastIndexOf('.');
     for (let n = 1; ; n++) {
       const file = n === 1 ? full : `${full.slice(0, dot)} (${n})${full.slice(dot)}`;
       if (names.has(file)) continue;
@@ -47,13 +47,13 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
   }
 
   function take(id, camera) {
-    const type = types[format], high = camera.height >= 720;
+    const type = types[format], high = camera.height >= 720, at = now();
     const recorder = new Recorder(camera.media, { mimeType: type, videoBitsPerSecond: high ? 4_000_000 : camera.height >= 480 ? 2_000_000 : 1_200_000, audioBitsPerSecond: 96_000 });
     let target, size = 0, broken = false, last = Promise.resolve();
     const write = blob => {
       waiting += blob.size; size += blob.size;
       last = last.then(async () => {
-        try { target ??= await newFile(camera.name, type); await target.out.write(blob); } finally { waiting -= blob.size; }
+        try { target ??= await newFile(camera.name, at, type); await target.out.write(blob); } finally { waiting -= blob.size; }
       });
       last.catch(e => fail(problemOf(e)));
       if (waiting > maxWaiting) fail('slow');
@@ -84,8 +84,9 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     const old = camera.old = camera.take;
     try { camera.take = take(id, camera); } catch { return fail('format'); }
     if (old) { if (overlap) setTimeout(() => old.stop(), overlap); else old.stop(); }
-    camera.timer = setTimeout(next, segmentMs, id, camera, Math.min(OVERLAP_MS, segmentMs));
+    camera.timer = setTimeout(due, segmentMs, id, camera);
   }
+  function due(id, camera) { if (held) camera.timer = setTimeout(due, Math.min(OVERLAP_MS, segmentMs), id, camera); else next(id, camera, Math.min(OVERLAP_MS, segmentMs)); }
   function remove(id) {
     const camera = cameras.get(id);
     if (!camera) return;
@@ -105,6 +106,10 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     resized(id, height) { const c = cameras.get(id); if (c) { c.height = height ?? c.height; next(id, c); } },
     remove,
     count: () => cameras.size,
+    /** While held, no file ends because of its length. */
+    hold(on) { held = on; },
+    /** Ends every file here and goes on in new ones. Resolves when those that ended are complete. */
+    async cut() { const ending = [...files]; for (const [id, camera] of cameras) next(id, camera); await Promise.all(ending); },
     /** Resolves when every file is complete. */
     async stop() { halt(); while (files.size) await Promise.all(files); },
   };
