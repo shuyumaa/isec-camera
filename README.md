@@ -131,7 +131,7 @@ A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 M
 
 ### Player check
 
-Before a player goes live, the system makes sure it's them, by comparing them with a photo:
+Before a player goes live, the system makes sure that it's them, by comparing them with a photo, and that they're really there, not a photo or a video held up to the camera:
 
 - **Players from ISEC**, in a lineup or added by hand, are compared with their ISEC photo. ISEC must have one, and if the team uploaded it, an ISEC admin has to confirm it on the player's page there. **Matches** lists who is missing.
 - **Anyone else** isn't checked until you add a photo, when you add them or under **Camera link**. It must show one person, close up and looking straight ahead. A photo you add is also used instead of the ISEC one. A new photo ends an earlier pass, so the player has to be checked again.
@@ -140,17 +140,23 @@ Choose how in **Settings**:
 
 | | What happens |
 |---|---|
-| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the photo. After three misses an admin decides. An admin also decides if there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
-| **An admin decides** | You compare the picture with the photo. No face recognition runs |
+| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the photo. After three misses an admin decides. An admin also decides if it may be a photo or a screen, there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
+| **An admin decides** | You compare both pictures with the photo. No face recognition runs |
 | **Off** | Anyone with the camera link can go live |
 
-- A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device. **Check again**, in the player's Camera link window, takes a pass back.
+- **A real person.** The player is told to turn left or right, picked at random each time. A flat photo can't do that, and turning the wrong way costs a try, so a recording can't simply be repeated. A small model also looks for prints and screens in both pictures. What it doubts goes straight to an admin, who sees both pictures and which way the player should face.
+- **One device.** A pass is for one browser, one match and up to 24 hours. After it, nobody can check in or go live with that link on another device. To let a player switch, press **Check again** in their Camera link window.
+- **One network.** Going live or reloading on another network, such as mobile data instead of Wi-Fi, takes a new check on the same device. A camera that is already live stays on. Only a keyed mark of the network is stored, not the address.
+- Players who aren't checked, because the check is off or they have no photo to compare with, aren't tied to a device.
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
-- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Ask the player before you add one.
+- Players see their own ISEC photo and name at the top of their page.
+- Photos from ISEC are fetched ahead of time, and an admin's browser keeps them until the photo changes or the admin signs out.
+- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
-- One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
-- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.
-- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Send a picture to an admin instead** is always offered. That takes one picture, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+- One check takes about 1 second of one core, or 0.15 seconds when the pictures can't be used, and runs beside the web server, one at a time. At most six wait; after that an admin decides. The engine uses about 270 MB while it runs. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
+- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera such as OBS's. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
+- **How well it works.** In small trials, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. All 10 real people in openly licensed clips passed, and none of 6 printed photos did: the turn stopped all six, while the model alone missed one. It hasn't been tried on phone or laptop screens. Hold one up yourself, and try your own players' photos, before you rely on it. The [models](control/models/README.md) are open source.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
 ### Clips on Google Drive
 

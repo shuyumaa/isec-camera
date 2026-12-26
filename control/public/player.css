@@ -8,6 +8,7 @@
   .player { max-inline-size: 78rem; margin-inline: auto; padding: var(--s6) var(--s4); display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); align-items: start; }
   .p-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
   .p-title h1 { overflow-wrap: anywhere; }
+  [data-step] .p-title { position: absolute; }   /* the name is in the bar, and setup has no status */
   .stage { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; min-block-size: 10rem; border-radius: var(--r-container); background: #111; overflow: hidden; }
   .stage video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
   .hint { position: relative; padding: var(--s4); color: #fff; font-size: 1rem; text-align: center; max-inline-size: 40ch; }

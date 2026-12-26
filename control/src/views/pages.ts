@@ -11,7 +11,7 @@ const SPRITE = raw(`<svg class="sprite" width="0" height="0" aria-hidden="true">
 /** Tally in the browser tab, and on a phone's home screen. */
 export const ICONS = raw('<link rel="icon" type="image/png" sizes="64x64" href="/static/tally-icon.png"><link rel="apple-touch-icon" href="/static/tally-icon-phone.png">');
 
-export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; styles?: string[]; user?: string; at?: string; stay?: boolean } = {}): Safe {
+export function layout(title: string, body: Safe, opts: { csrf?: string; scripts?: string[]; styles?: string[]; user?: string; at?: string; stay?: boolean; me?: boolean } = {}): Safe {
   return html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><title>${title} – ISEC Camera</title>
 ${ICONS}
@@ -22,7 +22,7 @@ ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 ${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/static/${s}.css">`)}
 ${(opts.scripts ?? []).map(s => html`<script type="module" src="${s}"></script>`)}</head>
 <body>${SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
-${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user[0]!.toUpperCase() + opts.user.slice(1)}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}</header>
+${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user[0]!.toUpperCase() + opts.user.slice(1)}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}${opts.me ? raw('<span class="who" id="me" hidden><span class="avatar"></span><span></span></span>') : ''}</header>
 ${body}<footer class="foot"><span class="logo" role="img" aria-label="ISEC"></span><p>© ${String(new Date().getFullYear())} International School Esports Committee. All rights reserved.</p>
 ${opts.stay ? '' : html`<a href="https://isec.net.cn/">ISEC home page</a>`}</footer></body></html>`;
 }
@@ -74,7 +74,7 @@ export function settingsPage(o: Signed): Safe {
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
 <section class="setting" aria-labelledby="s-face"><h2 id="s-face">Player check</h2>
 <div id="face" role="radiogroup" aria-labelledby="s-face">
-<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic</strong><span>You decide after three misses.</span></label>
+<label class="choice"><input type="radio" name="mode" value="auto"><strong>Automatic</strong><span>You decide when it can’t.</span></label>
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
@@ -123,7 +123,7 @@ export function dashboardPage(o: Signed): Safe {
 <button id="access" class="btn secondary">PD access</button>
 <button id="add" class="btn"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add players</button></div>
 <p id="stale" class="banner" data-kind="warn" role="alert" hidden></p>
-<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this the right person?</h2><ul class="faces" id="review-list"></ul></section>
+<section class="panel" id="reviews" aria-labelledby="reviews-title" hidden><h2 id="reviews-title">Is this really them?</h2><ul class="faces" id="review-list"></ul></section>
 <section class="panel" id="stations" aria-labelledby="stations-title" hidden><h2 id="stations-title">Matches</h2><ul class="list" id="station-list"></ul></section>
 <div class="toolbar" id="tools" hidden>
 <div class="seg" role="group" aria-label="Show">
@@ -199,5 +199,5 @@ export function playerPage(): Safe {
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>
 </div>
 <dl class="stats" id="stats" hidden><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
-</main></div>`, { styles: ['player'], scripts: ['/static/player.js'], stay: true });
+</main></div>`, { styles: ['player'], scripts: ['/static/player.js'], stay: true, me: true });
 }

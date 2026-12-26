@@ -34,8 +34,9 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 ## Pages
 
 - **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
-- **Player:** name and status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
+- **Player:** their face and name at the right of the top bar, where an admin's name is. Then status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
+- **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
 - **Live view:** black, names only in the grid. A single camera shows no text in OBS.
 - **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
 - **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. Each face is centred in its circle, measured like "Recent transfers" on ISEC. Without a photo the circle shows the name's first letter. The whole tile is the checkbox. Players already on the board are dimmed.

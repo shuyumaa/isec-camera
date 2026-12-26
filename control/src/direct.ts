@@ -142,6 +142,8 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       const st = online(stream, now);
       return st && { since: st.since, player: st.player, views: st.views.size };
     },
+    /** Whether this very page is the one on air. */
+    holds: (stream: string, tab: string) => online(stream)?.tab === tab,
     touch(stream: string, player: string) {
       const st = current(stream);
       if (st?.player === player) see(st);

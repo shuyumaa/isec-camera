@@ -2,15 +2,18 @@ import { Worker } from 'node:worker_threads';
 import { randomBytes, randomInt } from 'node:crypto';
 import { dropStream, type Ctx } from './app.js';
 import type { Check, Player } from './db.js';
-import type { Look, Result } from './face-worker.js';
-import { FRAME_BYTES, PHOTO_BYTES } from './face-math.js';
+import type { Result } from './face-worker.js';
+import { FRAME_BYTES, LIVE, MIN_FACE, PHOTO_BYTES, retake, STRAIGHT, type Look, type Retake, type Side } from './face-math.js';
+import { netKey } from './ratelimit.js';
 import { stationOf } from './stations.js';
 
 /*
- * Makes sure the person at a camera is the player we expect, before that device may go live.
+ * Makes sure the person at a camera is the player we expect, and really there, before that device may go live.
  * auto:   the server compares two pictures with the photo an admin added, or else the ISEC photo. After three misses, or whenever it can't decide
  *         (no photo, too many waiting, engine trouble), an admin looks instead.
  * manual: an admin always looks.
+ * A photo can't turn its head to the side we ask for, and what a small model takes for a print or a screen goes to an admin with both pictures.
+ * A pass belongs to one device on one network. Others are turned away until an admin asks for a new check.
  * Pictures from the camera live in memory only, until an admin decides or two hours pass. No face template is kept anywhere.
  * An admin's own photo of a player is stored sealed, and deleted with the player.
  */
@@ -18,16 +21,16 @@ export type Mode = 'auto' | 'manual' | 'off';
 export const TRIES = 3;
 const SAME = 0.363;              // OpenCV's published cosine threshold for this SFace model
 const SAME_TURNED = 0.3;         // front against side view of one person, who has just turned
-const MIN_FACE = 70, STRAIGHT = 0.4, TURNED = 0.4;
 const VALID_MS = 24 * 3600_000, PICTURE_MS = 2 * 3600_000, SIDE_MS = 3 * 60_000, IDLE_MS = 5 * 60_000, JOB_MS = 30_000;
 const WAITING = 6;               // about ten seconds of work on one core; beyond that an admin is faster
 const MAX_PENDING = 3;           // devices waiting per player
+const MAX_PICTURES = 50;         // pairs in memory: 44 MB
 
-export interface Engine { compare(photo: Uint8Array, front: Uint8Array, side: Uint8Array): Promise<Result>; /** Whether a photo has a face to compare with. */ look(photo: Uint8Array): Promise<Look>; busy(): boolean; close(): void }
+export interface Engine { compare(photo: Uint8Array, front: Uint8Array, side: Uint8Array, asked: Side): Promise<Result>; /** Whether a photo has a face to compare with. */ look(photo: Uint8Array): Promise<Look>; busy(): boolean; close(): void }
 
 /** One worker, one job at a time, started when needed and stopped when idle, so it uses no memory during the show. */
 export function createEngine(): Engine {
-  type Job = { photo: Uint8Array; front?: Uint8Array; side?: Uint8Array; done: (r: any) => void; fail: (e: Error) => void };
+  type Job = { photo: Uint8Array; front?: Uint8Array; side?: Uint8Array; asked?: Side; done: (r: any) => void; fail: (e: Error) => void };
   const queue: Job[] = [];
   let worker: Worker | undefined, ready = false, current: Job | undefined, idle: NodeJS.Timeout | undefined, limit: NodeJS.Timeout | undefined;
   const settle = (e: Error | null, r?: Result | Look) => {
@@ -56,10 +59,10 @@ export function createEngine(): Engine {
     if (!ready) return;
     current = queue.shift()!;
     limit = setTimeout(() => broken(new Error('face check took too long')), JOB_MS);
-    worker!.postMessage({ photo: current.photo, front: current.front, side: current.side });
+    worker!.postMessage({ photo: current.photo, front: current.front, side: current.side, asked: current.asked });
   }
   return {
-    compare: (photo, front, side) => new Promise((done, fail) => { queue.push({ photo, front, side, done, fail }); next(); }),
+    compare: (photo, front, side, asked) => new Promise((done, fail) => { queue.push({ photo, front, side, asked, done, fail }); next(); }),
     look: photo => new Promise((done, fail) => { queue.push({ photo, done, fail }); next(); }),
     busy: () => queue.length + (current ? 1 : 0) >= WAITING,
     close() { for (const j of queue.splice(0)) j.fail(new Error('closing')); stop(); },
@@ -75,13 +78,13 @@ function bmp(rgb: Uint8Array): Buffer {
   return b;
 }
 
-export type Status = 'off' | 'needed' | Check['state'];
-type Retake = 'noface' | 'many' | 'small' | 'front' | 'turn';
+/** `taken`: another device has the pass. */
+export type Status = 'off' | 'needed' | 'taken' | Check['state'];
 export type Reply = { state: Status; left?: number; retake?: Retake };
 
 export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
-  const pictures = new Map<string, { at: number; rgb: Buffer }>();
-  const sides = new Map<string, { side: 'left' | 'right'; id: string; at: number }>();
+  const pictures = new Map<string, { at: number; front: Buffer; turned: Buffer; side: Side }>();
+  const sides = new Map<string, { side: Side; id: string; at: number }>();
   const working = new Set<string>();
   const mode = (): Mode => { const v = ctx().db.setting('face'); return v === 'manual' || v === 'off' ? v : 'auto'; };
   const match = (p: Player) => stationOf(ctx(), p)?.match ?? '';
@@ -91,14 +94,19 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const settled = (c: Check) => c.state !== 'trying' && (c.state !== 'review' || pictures.has(c.id));
   const fresh = (c: Check, p: Player, now: number) => c.match === match(p) && now - c.at < VALID_MS;
 
-  function current(p: Player, device: string, now = Date.now()): Check | undefined {
+  const marked = (ip: string) => ctx().box.mark(netKey(ip));
+  /** A pass made on another network counts for nothing, but still keeps other devices out. No `ip`: a camera that is on air already. */
+  const here = (c: Check, ip: string | null) => ip === null || c.net === null || c.net === marked(ip);
+  const holder = (p: Player, now = Date.now()) => ctx().db.checks(p.id).find(c => c.state === 'passed' && c.device !== '' && fresh(c, p, now));
+
+  function current(p: Player, device: string, ip: string | null, now = Date.now()): Check | undefined {
     const db = ctx().db, own = db.check(p.id, device);
     if (own && fresh(own, p, now)) return own;
     // An admin let this player in before any device had asked: the first device to use the link gets it.
     const open = db.check(p.id, '');
     if (!open || open.state !== 'passed' || !fresh(open, p, now)) return;
     if (own) db.deleteCheck(own.id);
-    db.bindCheck(open.id, device);
+    db.bindCheck(open.id, device, ip === null ? '' : marked(ip));
     return db.check(p.id, device);
   }
   const tried = (p: Player) => ctx().db.checks(p.id).filter(c => c.state !== 'passed' && fresh(c, p, Date.now())).reduce((n, c) => n + c.tries, 0);
@@ -109,85 +117,97 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     change();
     if (applies(p)) dropStream(ctx(), p.stream);
   }
-  const save = (p: Player, device: string, c: Partial<Check> & Pick<Check, 'state'>) =>
+  const save = (p: Player, device: string, c: Partial<Check> & Pick<Check, 'state' | 'net'>) =>
     ctx().db.saveCheck({ tries: 0, score: null, note: '', ...c, player: p.id, device, match: match(p), at: Date.now() });
+  /** One pass per player: whatever other devices had is over. */
+  function pass(p: Player, device: string, c: Partial<Check> & Pick<Check, 'net'>) {
+    const db = ctx().db;
+    for (const x of db.checks(p.id)) { pictures.delete(x.id); if (x.device !== device) db.deleteCheck(x.id); }
+    save(p, device, { ...c, state: 'passed' });
+  }
 
-  function review(p: Player, device: string, note: string, front: Uint8Array, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
+  type Shots = { front: Uint8Array; turned: Uint8Array; side: Side; net: string };
+  function review(p: Player, device: string, note: string, shots: Shots, score: number | null = null, tries = ctx().db.check(p.id, device)?.tries ?? 0): Reply {
     const db = ctx().db, waiting = db.checks(p.id).filter(c => c.state === 'review' && c.device !== device);
     for (const c of waiting.slice(0, Math.max(0, waiting.length - MAX_PENDING + 1))) {
       if (fresh(c, p, Date.now())) tries += c.tries;   // a dropped request takes its place, not its tries: they still count
       pictures.delete(c.id); db.deleteCheck(c.id);
     }
-    const c = save(p, device, { state: 'review', note, score, tries });
+    const c = save(p, device, { state: 'review', note, score, tries, net: shots.net });
     pictures.delete(c.id);
-    pictures.set(c.id, { at: Date.now(), rgb: Buffer.from(front) });
-    if (pictures.size > 100) pictures.delete(pictures.keys().next().value!);
+    pictures.set(c.id, { at: Date.now(), front: Buffer.from(shots.front), turned: Buffer.from(shots.turned), side: shots.side });
+    if (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value!);
     return { state: 'review' };
   }
 
   return {
     mode, engine,
     setMode(m: Mode) { ctx().db.setSetting('face', m); },
-    status(p: Player, device: string): Reply {
+    status(p: Player, device: string, ip: string): Reply {
       if (!applies(p)) return { state: 'off' };
-      const c = current(p, device);
-      if (c && settled(c)) return { state: c.state };
+      const c = current(p, device, ip), held = holder(p);
+      if (held && held.device !== device) return { state: 'taken' };
+      if (c && settled(c) && (c.state !== 'passed' || here(c, ip))) return { state: c.state };
       const left = Math.max(0, TRIES - tried(p));
       return { state: 'needed', left };
     },
-    allowed(p: Player, device: string | undefined) { return !applies(p) || (device !== undefined && current(p, device)?.state === 'passed'); },
+    allowed(p: Player, device: string | undefined, ip: string | null) {
+      if (!applies(p)) return true;
+      const c = device === undefined ? undefined : current(p, device, ip);
+      return c?.state === 'passed' && here(c, ip) && holder(p)?.device === device;
+    },
 
     /** Which way to turn is decided here and used once, so a picture taken beforehand is of little use. */
     begin(p: Player, device: string) {
       const now = Date.now(), key = p.id + device;
       for (const [k, s] of sides) if (now - s.at > SIDE_MS) sides.delete(k);
-      const s = { side: randomInt(2) ? 'left' as const : 'right' as const, id: randomBytes(12).toString('base64url'), at: now };
+      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now };
       sides.set(key, s);
       return { side: s.side, id: s.id };
     },
 
-    /** `shots`: looking straight ahead, then turned to the side that begin() asked for. The first alone goes straight to an admin. */
-    async submit(p: Player, device: string, id: string, shots: Buffer): Promise<Reply | null> {
-      const key = p.id + device, asked = sides.get(key), known = this.status(p, device);
+    /** `shots`: looking straight ahead, then turned to the side that begin() asked for. `ask`: the player wants a person to look, and nothing else does. */
+    async submit(p: Player, device: string, ip: string, id: string, body: Buffer, ask = false): Promise<Reply | null> {
+      const key = p.id + device, asked = sides.get(key), known = this.status(p, device, ip);
       if (known.state !== 'needed') return known;
-      if (![FRAME_BYTES, 2 * FRAME_BYTES].includes(shots.length) || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
+      if (body.length !== 2 * FRAME_BYTES || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
       sides.delete(key);
-      const front = shots.subarray(0, FRAME_BYTES), side = shots.subarray(FRAME_BYTES);
-      if (mode() === 'manual') return review(p, device, 'manual', front);
-      if (!side.length) return review(p, device, 'asked', front);
-      if (!known.left) return review(p, device, 'tries', front);
+      const front = body.subarray(0, FRAME_BYTES), turned = body.subarray(FRAME_BYTES), shots: Shots = { front, turned, side: asked.side, net: marked(ip) };
+      if (mode() === 'manual') return review(p, device, 'manual', shots);
+      if (ask) return review(p, device, 'asked', shots);
+      if (!known.left) return review(p, device, 'tries', shots);
       const own = ctx().db.photoAt(p.id), { photo, photoByTeam } = (own === undefined && p.ref && ctx().isec.player(p.ref)) || {};
-      if (own === undefined && !photo) return review(p, device, 'nophoto', front);
+      if (own === undefined && !photo) return review(p, device, 'nophoto', shots);
       // A team can change its players' photos, so on its own that photo proves nothing.
-      if (photoByTeam) return review(p, device, 'teamphoto', front);
-      if (engine.busy()) return review(p, device, 'busy', front);
+      if (photoByTeam) return review(p, device, 'teamphoto', shots);
+      if (engine.busy()) return review(p, device, 'busy', shots);
       working.add(p.id);
       let r: Result;
       try {
         const reference = photo ? await ctx().isec.image('face/' + photo) : ownPhoto(p.id);
-        if (reference?.length !== PHOTO_BYTES) return review(p, device, 'nophoto', front);
-        r = await engine.compare(reference, front, side);
+        if (reference?.length !== PHOTO_BYTES) return review(p, device, 'nophoto', shots);
+        r = await engine.compare(reference, front, turned, asked.side);
       } catch (e) {
         console.error(`face check failed: ${(e as Error).message}`);
-        return review(p, device, 'engine', front);
+        return review(p, device, 'engine', shots);
       } finally { working.delete(p.id); }
       // The link, photo, match or setting may have changed meanwhile.
       const still = ctx().db.playerById(p.id);
       if (!still || still.rotatedAt !== p.rotatedAt || ctx().db.photoAt(p.id) !== own) return null;
-      const then = this.status(still, device);
+      const then = this.status(still, device, ip);
       if (then.state !== 'needed') return then;
 
-      if (r.photo.faces !== 1) return review(p, device, 'nophoto', front);
+      if (r.photo.faces !== 1) return review(p, device, 'nophoto', shots);
       // A poor picture says nothing about who it is, so it doesn't cost a try.
-      const retake: Retake | undefined = !r.front.faces || !r.side.faces ? 'noface' : r.front.faces > 1 || r.side.faces > 1 ? 'many'
-        : r.front.size < MIN_FACE ? 'small' : Math.abs(r.front.turn) > STRAIGHT ? 'front'
-        : (asked.side === 'left' ? r.side.turn : -r.side.turn) < TURNED ? 'turn' : undefined;
-      if (retake) return { state: 'needed', left: then.left!, retake };
-      if (r.match >= SAME && r.same >= SAME_TURNED) { save(p, device, { state: 'passed', score: r.match }); return { state: 'passed' }; }
+      const poor = retake(r.front, r.side, asked.side);
+      if (poor && poor !== 'way') return { state: 'needed', left: then.left!, retake: poor };
+      // No second go, in any browser: that would only show someone how to get past it.
+      if (!poor && r.live < LIVE) return review(p, device, 'live', shots, null, TRIES);
+      if (!poor && r.match >= SAME && r.same >= SAME_TURNED) { pass(p, device, { score: r.match, net: shots.net }); return { state: 'passed' }; }
       const tries = (ctx().db.check(p.id, device)?.tries ?? 0) + 1;
-      if (then.left! <= 1) return review(p, device, 'tries', front, r.match, tries);
-      save(p, device, { state: 'trying', tries, score: r.match });
-      return { state: 'needed', left: then.left! - 1 };
+      if (then.left! <= 1) return review(p, device, 'tries', shots, r.match, tries);
+      save(p, device, { state: 'trying', tries, score: r.match, net: shots.net });
+      return { state: 'needed', left: then.left! - 1, ...(poor ? { retake: poor } : {}) };
     },
 
     // ---- admin ----
@@ -195,7 +215,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       const now = Date.now();
       return ctx().db.checks().flatMap(c => {
         const p = c.state === 'review' ? ctx().db.playerById(c.player) : undefined;
-        return p && applies(p) && fresh(c, p, now) && pictures.has(c.id) ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: true }] : [];
+        const shots = pictures.get(c.id);
+        return p && applies(p) && fresh(c, p, now) && shots ? [{ id: c.id, player: c.player, note: c.note, score: c.score, at: c.at, picture: true, side: shots.side }] : [];
       });
     },
     /** The player's best standing, for the board. */
@@ -209,8 +230,9 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       if (!c || !p) return false;
       pictures.delete(id);
       if (action === 'retry') { for (const x of db.checks(p.id)) if (x.state !== 'passed') { pictures.delete(x.id); db.deleteCheck(x.id); } return true; }
-      save(p, c.device, { state: action === 'approve' ? 'passed' : 'refused', note: 'admin', tries: action === 'refuse' ? TRIES : 0 });   // refused: another browser starts with no tries left
-      if (action === 'refuse' && db.checks(p.id).every(x => x.state !== 'passed')) dropStream(ctx(), p.stream);
+      if (action === 'approve') { pass(p, c.device, { note: 'admin', net: c.net }); return true; }
+      save(p, c.device, { state: 'refused', note: 'admin', tries: TRIES, net: c.net });   // another browser starts with no tries left
+      if (db.checks(p.id).every(x => x.state !== 'passed')) dropStream(ctx(), p.stream);
       return true;
     },
     /** Where the photo comes from, and whether face recognition may use it. */
@@ -219,6 +241,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       const x = p.ref ? ctx().isec.player(p.ref) : undefined;
       return !x?.photo ? null : x.photoByTeam ? 'team' : 'isec';
     },
+    /** Changes with the photo, so a browser can keep each one. */
+    photoVersion: (p: Player) => { const own = ctx().db.photoAt(p.id); return own !== undefined ? String(own) : (p.ref && ctx().isec.player(p.ref)?.photo) || null; },
     ownPhoto: (p: Player) => { const rgb = ownPhoto(p.id); return rgb && bmp(rgb); },
     /** Takes an admin's photo of a player if a face can be recognised in it. Returns what's wrong with it otherwise. */
     async setPhoto(p: Player, rgb: Uint8Array): Promise<{ code: number; error: string } | null> {
@@ -239,8 +263,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     removePhoto(p: Player) { startOver(p, () => ctx().db.deletePhoto(p.id)); },
     /** Takes back every pass, on air or not. */
     recheck(p: Player) { startOver(p, () => ctx().db.deleteChecks(p.id)); },
-    allow(p: Player) { save(p, '', { state: 'passed', note: 'admin' }); },
-    picture(id: string): Buffer | undefined { const rgb = pictures.get(id)?.rgb; return rgb && bmp(rgb); },
+    allow(p: Player) { pass(p, '', { note: 'admin', net: null }); },
+    picture(id: string, which: 'front' | 'turned' = 'front'): Buffer | undefined { const rgb = pictures.get(id)?.[which]; return rgb && bmp(rgb); },
     sweep(now = Date.now()) { for (const [id, x] of pictures) if (now - x.at > PICTURE_MS) pictures.delete(id); },
     close() { engine.close(); pictures.clear(); },
   };

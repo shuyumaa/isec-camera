@@ -70,6 +70,6 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
   app.post('/logout', { preHandler: requireAdmin(ctx, 'api') }, async (req, reply) => {
     ctx.db.deleteSession((req as any).session.idHash);
     reply.header('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=0`);
-    return reply.code(303).header('Location', '/login').send();
+    return reply.code(303).header('Location', '/login').header('Clear-Site-Data', '"cache"').send();   // players' photos too
   });
 }

@@ -257,7 +257,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   ok('replacing a camera link takes a tampered page off the PD’s screen, and no picture outlives a minute without the server');
 
   const takeover = await goLive(a.link);
-  await says(cam, '#msg', 'You’re live on another device', 'replaced text');
+  await says(cam, '#msg', 'You’re live somewhere else', 'replaced text');
   assert.equal(await cam.locator('#state').getAttribute('data-state'), 'idle');
   await takeover.close();
   await cam.click('#go');
@@ -317,6 +317,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const kid = await ctx.newPage();
   await kid.goto(seats[0].link);
   const press = async (stepName, n = 0) => { await kid.locator(`[data-step=${stepName}] #setup .acts button`).nth(n).click({ timeout: 15000 }); };
+  assert.equal(await kid.locator('#me span').last().textContent(), await kid.locator('#who').textContent(), 'their name is at the top');
   // ISEC doesn't know this one, so the page asks about age before a face check.
   assert.equal(await kid.locator('[data-step=check] #setup .acts button').first().isDisabled(), true);
   await kid.check('#setup .consent input'); await press('check');
@@ -327,6 +328,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const first = await until(pending, 30000, 'the admin is asked');
   const face = await (await page.request.get(BASE + `/api/checks/${first.id}/picture`)).body();
   assert.ok(new Set(face.subarray(54, 60054)).size > 3, 'the admin gets a real picture');
+  const turned = await (await page.request.get(BASE + `/api/checks/${first.id}/picture/turned`)).body();
+  assert.ok(turned.length === face.length && !turned.equals(face), 'and a second one, taken after they were told to turn');
   const off = () => kid.evaluate(() => [document.querySelector('#preview').srcObject, document.querySelector('.stage').hidden]);
   await until(async () => (await kid.locator('#su-h').textContent()) === 'An admin is taking a look', 10000, 'the player waits');
   assert.deepEqual(await off(), [null, true], 'the camera is off while an admin looks');
@@ -341,6 +344,13 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await api(`/api/checks/${waiting.id}`, { action: 'approve' });
   await press('welcome'); await press('place'); await press('ready');
   await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');
+  // The same link on another device: turned away without a check, and the first camera stays on.
+  const elsewhere = await browser.newContext({ ignoreHTTPSErrors: true, permissions: ['camera'] }), copy = await elsewhere.newPage();
+  await copy.goto(seats[0].link);
+  await until(async () => (await copy.locator('#su-h').textContent()) === 'You’re checked in on another device', 15000, 'a second device is turned away');
+  assert.deepEqual(await copy.evaluate(() => [document.querySelector('#preview').srcObject, document.querySelectorAll('#setup .acts button').length]), [null, 0], 'with no camera and nothing to press');
+  assert.equal(await kid.locator('#state').getAttribute('data-state'), 'live', 'the checked device stays on air');
+  await elsewhere.close();
   const seatView = await view((await access('PD-seat', seats[0].stream)).token);
   await until(() => advancing(seatView), 30000, 'seat plays');
   await api('/api/stations/1', { action: 'end' });
@@ -348,7 +358,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await until(async () => (await seatView.locator('video').count()) === 0, 10000, 'the PD’s view ends too');
   assert.equal(await kid.evaluate(() => document.querySelector('#preview').srcObject), null, 'the camera is off');
   await seatView.close(); await kid.close();
-  ok('a lineup player is checked first, guided through setup, goes live, and the match’s end stops both sides; the camera is off while an admin decides');
+  ok('a lineup player is checked first, guided through setup, goes live, no other device can take over, and the match’s end stops both sides; the camera is off while an admin decides');
 
   // The latency page, with a camera that really sees its box: 80 ms late, as a slow camera would be.
   const f = await api('/api/players', { name: 'Latency Player' });

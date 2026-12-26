@@ -40,22 +40,23 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
       case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p', mobile)), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
   function checkView() {
     if (check.state === 'review') return ['wait', t('su-wait'), p(t('su-wait-p'))];
+    if (check.state === 'taken') return ['oops', t('su-taken'), p(t('su-taken-p'))];
     if (check.state === 'refused') return ['oops', t('su-refused'), p(t('su-refused-p'))];
     if (busy) return ['check', t('su-check'), hasCamera() ? '' : p(t('su-working'))]   /* or else the picture says it */;
-    // Without face recognition: one picture, for a person to look at. Where that's all there is, one button does.
+    // Without face recognition a person looks at the same two pictures. Where that's all there is, one button does.
     const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary'), hi = t('su-first', session.name);
     if (note) return ['oops', t('su-oops'), p(note()), acts(...[button('su-again', () => shoot()), ask].filter(Boolean))];
     const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', () => shoot()), both = [agree, ask].filter(Boolean);
     const ask14 = check.under14 !== false;
     const allow = yes => { for (const b of both) b.disabled = !yes; };
     if (ask14) { allow(false); parent.onchange = () => allow(parent.checked); }
-    return ['check', hi, p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
+    return ['check', hi, el('p', {}, el('strong', { textContent: t('su-device') })), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
   }
 
   function render(moved) {
@@ -135,7 +136,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     return rgb;
   }
 
-  /** `admin`: the player asked for a person to look, which takes one picture. */
+  /** `admin`: a person looks, not the server. They get both pictures too: a photo of someone can't turn its head. */
   function shoot({ first = false, admin = check.mode === 'manual' } = {}) {
     // The first time, the camera has only just opened: leave time to get into the oval.
     if (!hasCamera()) return open(() => { go('check'); shoot({ first: true, admin }); });
@@ -147,10 +148,9 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
       await wait(600);   // a camera needs a moment to find its exposure
       await lit();
-      const front = await picture(context, 'front', first ? 5 : 3), shots = [front];
-      if (!admin) shots.push(await picture(context, begun.body.side));
+      const shots = [await picture(context, 'front', first ? 5 : 3), await picture(context, begun.body.side)];
       cue(t('su-working'), 'work');
-      return post('/api/player/check', null, { body: new Blob(shots), signal: AbortSignal.timeout(45_000), headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': begun.body.id } });
+      return post('/api/player/check', null, { body: new Blob(shots), signal: AbortSignal.timeout(45_000), headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': device, 'x-check': begun.body.id, ...(admin ? { 'x-ask': '1' } : {}) } });
     });
   }
   async function send(run) {
@@ -164,12 +164,12 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     else {
       const { state, left, retake } = r.body;
       check = { ...check, state, left };
-      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake) : state === 'needed' ? () => t('su-left-n', left) : '';
+      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake, left) : state === 'needed' ? () => t('su-left-n', left) : '';
     }
     if (settled()) onward(); else render(true);
   }
   /** An admin has yet to answer, or may still change a no. */
-  const answering = () => check.state === 'review' || check.state === 'refused';
+  const answering = () => ['review', 'refused', 'taken'].includes(check.state);
   /** Asks until there is an answer to act on. */
   async function follow() {
     const mine = ++watching, { state } = check;

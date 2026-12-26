@@ -8,7 +8,7 @@ export interface Viewer { id: string; name: string; stream: string | null; expir
 export interface Station { n: number; match: string; status: string; endsAt: number | null; keep: boolean }
 export type CheckState = 'trying' | 'passed' | 'review' | 'refused';
 /** Whether the person at one device is the player. `device` is '' until an admin's go-ahead is first used. */
-export interface Check { id: string; player: string; device: string; match: string; state: CheckState; tries: number; score: number | null; note: string; at: number }
+export interface Check { id: string; player: string; device: string; match: string; state: CheckState; tries: number; score: number | null; note: string; at: number; /** Mark of the network it was made on; null before this was kept. */ net: string | null }
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
 const SCHEMA = `
@@ -33,7 +33,7 @@ type Row = Record<string, any>;
 const playerName = (r: Row): string => r.seat ? r.name.replace(/^(M[1-9]-[AB][1-6]) · /, '$1 ') : r.name;
 const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null });
 const toStation = (r: Row): Station => ({ n: r.n, match: r.match_id, status: r.status, endsAt: r.ends_at, keep: !!r.keep });
-const toCheck = (r: Row): Check => ({ id: r.id, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at });
+const toCheck = (r: Row): Check => ({ id: r.id, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at, net: r.net ?? null });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -47,6 +47,7 @@ export function openDb(path: string) {
   if (!cols('players').has('rotated_at')) db.exec('ALTER TABLE players ADD COLUMN rotated_at INTEGER');
   for (const c of ['seat', 'ref', 'team', 'token_enc']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} TEXT`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
+  if (!cols('checks').has('net')) db.exec('ALTER TABLE checks ADD COLUMN net TEXT');
   const q = (sql: string) => db.prepare(sql);
 
   // Used on every signalling request and in every sweep.
@@ -174,12 +175,12 @@ export function openDb(path: string) {
     checkById(id: string): Check | undefined { const r = q('SELECT * FROM checks WHERE id=?').get(id) as Row | undefined; return r && toCheck(r); },
     checks(player?: string): Check[] { return (q('SELECT * FROM checks WHERE ? IS NULL OR player_id=? ORDER BY at').all(player ?? null, player ?? null) as Row[]).map(toCheck); },
     saveCheck(c: Omit<Check, 'id'>): Check {
-      q(`INSERT INTO checks (id,player_id,device,match_id,state,tries,score,note,at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(player_id,device) DO UPDATE SET
-        match_id=excluded.match_id,state=excluded.state,tries=excluded.tries,score=excluded.score,note=excluded.note,at=excluded.at`)
-        .run(randomUUID(), c.player, c.device, c.match, c.state, c.tries, c.score, c.note, c.at);
+      q(`INSERT INTO checks (id,player_id,device,match_id,state,tries,score,note,at,net) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(player_id,device) DO UPDATE SET
+        match_id=excluded.match_id,state=excluded.state,tries=excluded.tries,score=excluded.score,note=excluded.note,at=excluded.at,net=excluded.net`)
+        .run(randomUUID(), c.player, c.device, c.match, c.state, c.tries, c.score, c.note, c.at, c.net);
       return this.check(c.player, c.device)!;
     },
-    bindCheck(id: string, device: string) { q('UPDATE checks SET device=? WHERE id=?').run(device, id); },
+    bindCheck(id: string, device: string, net: string) { q('UPDATE checks SET device=?,net=? WHERE id=?').run(device, net, id); },
     deleteChecks(player: string) { q('DELETE FROM checks WHERE player_id=?').run(player); },
     deleteCheck(id: string) { q('DELETE FROM checks WHERE id=?').run(id); },
     // admins & sessions

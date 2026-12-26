@@ -2,6 +2,7 @@ import { acquire, createEaser, connectionWarning, limitEncoding, post, sending, 
 import { createSharer } from './direct.js';
 import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
+import { fillAvatar } from './avatar-core.js';
 
 const $ = id => document.getElementById(id);
 // On a poor mobile connection a stylesheet can get lost, and the page would stay unstyled. Ask for it again.
@@ -46,6 +47,20 @@ const setState = k => { ui.state.dataset.state = { live: 'live', connecting: 'wa
 const say = (k, kind = '') => { msgKey = k; ui.msg.textContent = k ? t(k) : ''; ui.msg.dataset.kind = kind; };
 const mobile = matchMedia('(pointer: coarse)').matches;
 
+/** The player's name and face at the top. The photo needs the link's token, so it can't be a plain image address. */
+async function showMe() {
+  const [face, name] = $('me').children;
+  name.textContent = session.name; fillAvatar(face, session.name); $('me').hidden = false;
+  if (!session.photo) return;
+  try {
+    const r = await fetch(`/api/player/photo?v=${encodeURIComponent(session.photo)}`, { headers: { authorization: `Bearer ${token}` }, credentials: 'omit', redirect: 'error' });
+    if (!r.ok) return;
+    const file = new FileReader();
+    file.onload = () => fillAvatar(face, session.name, file.result);
+    file.readAsDataURL(await r.blob());
+  } catch { /* the letter stays */ }
+}
+
 async function init() {
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return fatal('noLink');
@@ -53,7 +68,8 @@ async function init() {
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
   if (!r?.ok) return fatal(r?.status === 404 ? 'badLink' : 'offline');
   session = r.body;
-  ui.who.textContent = session.name;
+  ui.who.textContent = session.name; ui.who.classList.add('sr-only');   // the bar shows it
+  showMe();
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
   setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, goLive: start });

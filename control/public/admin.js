@@ -1,4 +1,4 @@
-import { headCentre } from './avatar-core.js';
+import { fillAvatar } from './avatar-core.js';
 import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
 import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
@@ -214,7 +214,7 @@ function renderStations() {
 }
 
 // ---- people to check ----
-const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin' };
+const WHY = { tries: 'Three misses', nophoto: 'No usable photo', teamphoto: 'Photo uploaded by the team', busy: 'Automatic check was busy', engine: 'Automatic check failed', asked: 'Asked for an admin', live: 'May be a photo or a screen' };
 let previousChecks = '';
 function renderChecks() {
   const key = state.checks.map(c => c.id + c.at + c.picture).join();
@@ -228,14 +228,15 @@ function renderChecks() {
     const act = (label, cls, action, done) => press(h('button', { class: 'btn ' + cls }, label), async () => { await api('POST', `/api/checks/${c.id}`, { action }); await refresh(); toast(done); });
     return h('li', {}, h('div', { class: 'pair' },
       pic(photoOf(p), `Photo of ${p.name}`, 'No photo', p.photo === 'own' ? 'Photo added by an admin' : 'ISEC photo'),
-      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'At the camera')),
+      pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'Now'),
+      pic(`/api/checks/${c.id}/picture/turned`, `The same person, turned to the ${c.side === 'left' ? 'right' : 'left'}`, '', c.side === 'left' ? 'Should face right' : 'Should face left')),
     h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null,
     h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
   }));
 }
 
 // ---- the photo a player is compared with ----
-const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoAt}`;
+const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoV}`;
 function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
   $('recheck').hidden = p.check !== 'passed';
@@ -274,7 +275,7 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
   await refresh(); toast('Player removed');
 });
 confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
-press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They have to be checked again'); });
+press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They can check in again, on any device'); });
 // ---- choosing players: everyone on ISEC by team, or a name typed by hand ----
 const picker = $('picker'), people = $('people'), addForm = $('add-player');
 let asked = 0;
@@ -295,16 +296,19 @@ function renderPick() {
   }
   if (people.childElementCount) put($('pick-none'), any ? '' : 'Nobody found');
 }
-/** Puts the face of a cut-out in the middle of its circle. */
-function centre(img) {
-  const w = 160, h = Math.round(w * img.naturalHeight / img.naturalWidth), c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(img, 0, 0, w, h);
-  const at = headCentre(g.getImageData(0, 0, w, h).data.filter((_, i) => i % 4 === 3), w, h);
-  if (at !== null) { img.classList.add('cutout'); img.style.setProperty('--head', at.toFixed(3)); }
+const rosterPhoto = p => p.photo && `/api/roster/${encodeURIComponent(p.ref)}/photo?v=${p.photo}`;
+/** Gets everyone's photo into the browser's cache once the board is up, a few at a time, so that the picker opens complete. */
+async function preload() {
+  const { teams } = await api('GET', '/api/roster').catch(() => ({ teams: [] })), todo = teams.flatMap(t => t.players).map(rosterPhoto).filter(Boolean);
+  const next = () => {
+    const src = todo.shift();
+    if (src) { const img = Object.assign(new Image(), { fetchPriority: 'low' }); img.onload = img.onerror = next; img.src = src; }
+  };
+  for (let i = 0; i < 4; i++) next();
 }
 function person(p, has) {
-  const face = h('span', { class: 'avatar' }, [...p.name][0].toUpperCase());
-  if (p.photo) { const img = h('img', { src: `/api/roster/${encodeURIComponent(p.ref)}/photo`, alt: '', loading: 'lazy', width: 72, height: 72 }); img.onerror = () => img.remove(); img.onload = () => { face.firstChild.remove(); centre(img); }; face.append(img); }
+  const face = h('span', { class: 'avatar' });
+  fillAvatar(face, p.name, rosterPhoto(p));
   return h('label', { class: 'person', 'data-find': p.name.toLowerCase() }, h('input', { type: 'checkbox', value: p.ref, disabled: has.has(p.ref), checked: has.has(p.ref) }), face, h('span', {}, p.name));
 }
 function byHand() { $('pick').close(); $('add-photo').hidden = state.face === 'off'; $('create').showModal(); }
@@ -379,3 +383,4 @@ function hideSecrets() { linkDialog.close(); $('manual').close(); conceal(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecrets(); });
 addEventListener('pagehide', hideSecrets);
 refresh();
+addEventListener('load', () => setTimeout(preload, 1000));

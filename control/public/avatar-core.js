@@ -18,3 +18,21 @@ export function headCentre(alpha, w, h) {
   // A picture narrower than 4:5 leaves room at both sides of the frame.
   return Math.min(.7, Math.max(.3, .5 + (mid - .5) * Math.min(1, w / h / .8)));
 }
+
+/** Puts the face of a cut-out in the middle of its circle. */
+function centre(img) {
+  const w = 160, h = Math.round(w * img.naturalHeight / img.naturalWidth), c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h);
+  const at = headCentre(g.getImageData(0, 0, w, h).data.filter((_, i) => i % 4 === 3), w, h);
+  if (at !== null) { img.classList.add('cutout'); img.style.setProperty('--head', at.toFixed(3)); }
+}
+/** The name's first letter in a circle, until the photo is there. */
+export function fillAvatar(face, name, src) {
+  face.textContent = [...name][0].toUpperCase();
+  if (!src) return;
+  const img = Object.assign(new Image(72, 72), { alt: '', loading: 'lazy' });
+  img.onerror = () => img.remove();
+  img.onload = () => { face.firstChild.remove(); centre(img); };
+  img.src = src;
+  face.append(img);
+}
