@@ -33,7 +33,7 @@ ${opts.csrf ? html`<meta name="csrf" content="${opts.csrf}">` : ''}
 <link rel="preload" href="/static/figtree-600.woff2" as="font" type="font/woff2" crossorigin>
 ${['style', ...(opts.styles ?? [])].map(s => html`<link rel="stylesheet" href="/static/${s}.css">`)}
 ${scripts(opts.scripts)}</head>
-<body>${SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
+<body>${opts.me ? '' : SPRITE}<header class="bar"><span class="brand"><img src="/static/tally-icon.png" alt="" width="28" height="28">ISEC Camera</span>
 ${opts.user ? html`<nav aria-label="Admin">${[['/', 'Players'], ['/matches', 'Matches'], ['/settings', 'Settings']].map(([href, label]) => html`<a href="${href}"${opts.at === href ? raw(' aria-current="page"') : ''}>${label}</a>`)}</nav><form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="${opts.csrf}"><span>${opts.user[0]!.toUpperCase() + opts.user.slice(1)}</span> <button class="btn ghost" type="submit">Sign out</button></form>` : ''}${opts.me ? raw('<span class="who" id="me" hidden><span class="avatar"></span><span></span></span>') : ''}</header>
 ${body}<footer class="foot"><span class="logo" role="img" aria-label="ISEC"></span><p>© ${String(new Date().getFullYear())} International School Esports Committee. All rights reserved.</p>
 ${opts.stay ? '' : html`<a href="https://isec.net.cn/">ISEC home page</a>`}</footer></body></html>`;
@@ -125,8 +125,8 @@ export function settingsPage(o: Signed): Safe {
 <div><p id="server-state" role="status">Loading…</p><div class="row" id="server-actions" hidden><button class="btn secondary" id="update">Update now</button><button class="btn secondary" id="restart">Restart</button><button class="btn secondary" id="logs">Show logs</button></div>
 <label class="choice" id="auto-f" hidden><input type="checkbox" id="auto"><strong>Update by itself</strong><span>Never during a match.</span></label>
 <pre id="log" tabindex="0" aria-label="Server logs" hidden></pre></div></section>
-<section class="setting" aria-labelledby="s-history"><div><h2 id="s-history">History</h2><p class="muted">What admins did, for 90 days.</p></div>
-<div><ul class="list" id="history"></ul><button class="btn secondary" id="older">Show history</button></div></section>
+<section class="setting" aria-labelledby="s-history"><h2 id="s-history">History</h2>
+<div><ul class="list" id="history"></ul><button class="btn secondary" id="older" hidden>Show older</button></div></section>
 </main>
 <dialog id="invited" aria-labelledby="invited-title"><header><h2 id="invited-title">Send this link</h2>${closeButton}</header>
 <p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy invite link</button></div></dialog>

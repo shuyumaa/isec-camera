@@ -102,6 +102,16 @@ On a new server, set up [DNS and the firewall](#deploy), clone this repository a
 
 Everything is then as it was at that moment. **Links and PD access that you replaced or revoked since work again,** so do that once more. The database from before the restore stays in the `control_data` volume as `isec-camera.db.before-restore`.
 
+### Alerts
+
+GitHub can look at the site from outside, twice an hour from 08:00 to midnight in China, and tell a chat when the page, the certificate or the relay breaks and when it works again. In the repository's **Settings, Secrets and variables, Actions**:
+
+1. Add the variable `SITE`: `cam.isec.net.cn`.
+2. Add the secret `ALERT_WEBHOOK`: the webhook address of a Discord channel, or of a Feishu, WeCom or DingTalk group robot.
+3. Under **Actions, Watch**, choose **Run workflow** once to try it.
+
+GitHub runs it late when it is busy, and it takes about 960 of a private repository's free minutes a month. Another computer can do it instead, but not the server itself: see the top of `deploy/watch.mjs`.
+
 ### Coming from a version with HLS
 
 
@@ -118,6 +128,8 @@ Everything is then as it was at that moment. **Links and PD access that you repl
 **Add someone without a match.** **Add players** on the board shows everyone on ISEC, team by team. Tick as many as you like. **Not on ISEC** adds a name of your own.
 
 **Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
+
+**The day before.** Ask players to open their link on the network they will use and follow the setup. It ends with a test of camera, light, mic, upload and relay, for about ten seconds. The board then says **Tested**, or what to fix, and **Matches** counts who is ready. A test counts for two days.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
@@ -170,6 +182,8 @@ Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and follow
 
 **What the board says about a poor picture.** *Slow camera*: usually a dark room, so add light. *Slow upload* and *Unstable network*: move closer to the router or use a cable. *Slow device*: close other programs or choose a lower quality. The player's page says the same.
 
+**Who did what.** **Settings, History** lists what admins did in the last 90 days, such as opening a camera link, approving a player or revoking access.
+
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
 
 ### Player check
@@ -197,7 +211,7 @@ Choose how in **Settings**:
 - A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Backups from before then still hold it, for up to two weeks. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
 - One check takes about 1 second of one core, or 0.15 seconds when the pictures can't be used, and runs beside the web server, one at a time. At most six wait; after that an admin decides. The engine uses about 270 MB while it runs. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
-- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera such as OBS's. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
+- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a program. When the camera's name is that of a known one, such as OBS Virtual Camera, the board and the check show it, but a name is easy to change. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
 - **How well it works.** In small trials, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. All 10 real people in openly licensed clips passed, and none of 6 printed photos did: the turn stopped all six, while the model alone missed one. It hasn't been tried on phone or laptop screens. Hold one up yourself, and try your own players' photos, before you rely on it. The [models](control/models/README.md) are open source.
 - **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. The server keeps who agreed, to what and when, and takes no pictures without it: [the record and the wording](docs/consent.md). China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
@@ -263,6 +277,7 @@ Last result, on a 4-core test machine with 72 players and 3 PDs watching everyon
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
 deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
 deploy/backup.test.sh                                 # backup and restore, after the build above
+node --test deploy/watch.test.mjs                     # the alerts
 node design/mascot/draw.cjs                           # paints Tally again after a change to tally.js
 ```
 

@@ -22,11 +22,11 @@ Match-day production: OBS/vMix on the PD machine, players spread across homes or
 ## Capabilities and Constraints
 - Server-rendered HTML with vanilla JS, a strict CSP (no inline scripts or styles, no external hosts), and at most 98 KiB of HTML, CSS and JS per page, about 35 KiB compressed (fonts and pictures excluded).
 - End-to-end encrypted only. Direct whenever possible, relayed when not. The server never decodes or stores video, and nobody has to choose.
-- Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it.
+- Player setup: welcome, camera, placement, check, ready. One thing per step, with Tally beside it. The last one tests camera, light, mic, upload and relay, and the board shows who is ready.
 - Player check, against the ISEC photo or one an admin added: automatic then an admin, admin only, or off. Asking an admin is always possible.
 - Matches: teams and matches synced from ISEC, put on a station, stopped one minute after they finish.
 - Invite card: one picture with the player's name, photo, match, QR code and link.
-- Settings: player check, admins, server version, updates and logs, latency test.
+- Settings: player check, admins, server version, updates and logs, what admins did, latency test.
 - Player page: camera picker, preview, Go live/Stop, the resolution, frame rate, bitrate and codec actually sent, and plain advice when something limits them.
 - Admin: players (status, picture, camera link, replace, remove), PD access (per player, station or all, with optional expiry), and sign-in with a password plus a 6-digit code.
 - The player's mic is on while they are live, and they can mute it. The page says that they may be recorded.

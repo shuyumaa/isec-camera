@@ -372,19 +372,19 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   const early = await open(b.link);
   await early.evaluate(() => Object.defineProperty(MediaStreamTrack.prototype, 'label', { get: () => 'OBS Virtual Camera' }));
   for (const step of ['welcome', 'place']) await early.locator(`[data-step=${step}] #setup .acts button`).first().click({ timeout: 15000 });
-  await says(early, '#su-body', 'Testing your camera and network', 'the test starts by itself');
+  await says(early, '#su-h', 'Testing your camera and network', 'the test starts by itself');
   const mine = async () => (await (await page.request.get(BASE + '/api/status')).json()).players.find(p => p.id === b.player.id);
   const { test } = await until(async () => { const p = await mine(); return p.test && p; }, 40000, 'the board knows how it went');
   console.log('  setup test:', JSON.stringify(test));
   assert.ok(!test.problems.includes('relay') && test.width === 854 && test.kbps > 0);
   assert.equal(test.camera, 'OBS Virtual Camera');
-  await says(early, '#su-body', test.problems.length ? 'Try again' : 'Your camera and network work.', 'the player knows too');
+  await says(early, '#su-h', test.problems.length ? 'to fix' : 'You’re all set', 'the player knows too');
   assert.equal(await connected(early), 0, 'nothing is left open');
   const line = page.locator('#board tr', { hasText: 'Other Player' });
   await page.bringToFront();
-  await until(async () => (await line.locator('.badge').getAttribute('data-state')) === (test.problems.length ? 'warn' : 'done') && /Virtual camera: OBS Virtual Camera/.test(await line.innerText()) && /Tested /.test(await line.innerText()), 10000, 'the board shows it');
-  await early.locator('#setup .acts button').nth(1).click(); await early.click('#test');
-  await says(early, '#su-body', 'Testing your camera and network', 'and once more');
+  await until(async () => (await line.locator('.badge').getAttribute('data-state')) === (test.problems.length ? 'warn' : 'done') && /OBS Virtual Camera/.test(await line.innerText()) && /\d:\d\d/.test(await line.innerText()), 10000, 'the board shows it');
+  await early.locator('#setup .acts button').last().click(); await early.click('#test');
+  await says(early, '#su-h', 'Testing your camera and network', 'and once more');
   await until(async () => (await connected(early)) > 0, 15000, 'the second test sends');
   await early.locator('#setup .acts button').first().click();
   await until(async () => (await early.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live in the middle of a test');
@@ -392,7 +392,7 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await early.close();
   ok('a player’s setup is tested through the relay before they go live, and the board shows how it went');
 
-  await page.goto(BASE + '/settings'); await page.click('#older');
+  await page.goto(BASE + '/settings'); await page.locator('#older').click();
   await until(async () => (await page.locator('#history li').count()) > 5, 10000, 'history');
   const past = await page.locator('#history').innerText();
   for (const what of ['Signed in', 'Added E2E Player', 'Revoked the PD access PD-a', 'Replaced the camera link of Tampered Player', 'Muted Loud Player', 'Hid IP addresses', 'Removed E2E Player']) assert.ok(past.includes(what), what);

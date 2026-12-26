@@ -42,7 +42,8 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
       case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? p(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')), tried, acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'ready': return [tried?.pose ?? 'cheer', tried?.title ?? t('su-ready'), tried?.advice?.length > 1 ? list(tried.advice) : tried?.advice ? p(tried.advice[0]) : '', check?.state === 'passed' && !tried ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')),
+        acts(...[button('su-ready-go', () => { leave(); goLive(); }), tried?.advice && button('test-again', tryOut, 'secondary'), button('su-view', leave, 'secondary')].filter(Boolean))];
       case 'vpn': return ['oops', t('su-vpn'), from ? p(t('su-vpn-at', new Intl.DisplayNames(['en'], { type: 'region' }).of(from))) : '', /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? p(t('su-vpn-p')) : '', p(t('su-vpn-no'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
@@ -80,7 +81,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     $('su-bar').setAttribute('aria-label', t('step', at + 1, all.length));
     const src = `/static/tally-${picture}.webp`;
     if (!$('su-img').src.endsWith(src)) $('su-img').src = src;
-    $('su-h').textContent = title;
+    $('su-h').textContent = title; $('su-h').ariaLive = step === 'ready' ? 'polite' : 'off';   // the test changes it
     $('su-body').replaceChildren(...body.filter(Boolean));
     if (moved) { $('su-h').focus({ preventScroll: true }); scrollTo({ top: 0 }); }
     if (still && step === 'check') follow();
@@ -95,13 +96,13 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   }
 
   // ---- a try, for the player and the admins: rehearse.js ----
-  const tried = el('div', { className: 'setup', role: 'status' });
-  let trying = null;
-  function quiet() { trying?.then(x => x.stop()); trying = null; }
+  let trying = null, tried = null;
+  function quiet() { trying?.abort(); trying = tried = null; }
   function tryOut() {
     quiet();
-    const mine = trying = import('./rehearse.js').then(m => mine === trying ? m.rehearse({ root: tried, token, device, video, quality: () => $('quality').value, light, micProblem, t }) : { stop() {} });
-    mine.catch(() => { trying = null; });   // it's only a test
+    const mine = trying = new AbortController();
+    const show = x => { if (mine === trying) { tried = x; if (step === 'ready') render(); } };
+    import('./rehearse.js').then(m => mine.signal.aborted || m.rehearse({ show, token, device, video, quality: $('quality').value, light, micProblem, t, ended: mine.signal })).catch(() => show(null));   // it's only a test
   }
 
   // ---- light ----

@@ -41,14 +41,16 @@ press($('logs'), async () => {
   throw new Error('No logs yet. Try again in a minute.');
 });
 
-// Older entries go below. The first page comes when somebody asks.
-let last = null;
-press($('older'), async () => {
-  const { entries } = await api('GET', '/api/history' + (last ? `?before=${last}` : ''));
-  $('history').append(...entries.map(e => h('li', {}, h('div', {}, h('strong', {}, e.text), h('span', {}, `${capital(e.who)}, ${when(e.at)}`)))));
-  last = entries.at(-1)?.id ?? last;
-  $('older').hidden = entries.length < 50; put($('older'), 'Show older');
-});
+// The latest few at once, older ones on demand.
+const past = [];
+let first = 5, last = '', end = false;
+async function more() {
+  if (!past.length) { const { entries } = await api('GET', `/api/history${last && `?before=${last}`}`); past.push(...entries); last = entries.at(-1)?.id ?? last; end = entries.length < 50; }
+  $('history').append(...past.splice(0, first).map(e => h('li', {}, h('div', {}, e.text), h('div', { class: 'muted' }, `${capital(e.who)}, ${new Date(e.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`))));
+  first = 50;
+  $('older').hidden = !past.length && end;
+}
+press($('older'), more); more().catch(() => {});
 
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
@@ -65,9 +67,10 @@ function render() {
   const s = data.server, at = when;
   $('server-actions').hidden = $('auto-f').hidden = !s.installed;
   put($('version'), [s.updated && `Updated ${at(s.updated)}`, s.backup && `Backed up ${at(s.backup)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
-  if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run once on the server: cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'
+  if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run this once on the server:'
     : !s.alive ? `The updater hasn’t reported since ${at(s.seen)}.`
       : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date.'));
+  if (!s.installed) { $('log').hidden = false; put($('log'), 'cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'); }
   if (document.activeElement !== $('auto')) $('auto').checked = s.auto;
 }
 const refresh = every(3000, async current => {

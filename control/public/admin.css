@@ -44,6 +44,8 @@
   .identity span { color: var(--text-2); font-weight: 400; }
   .identity span:empty { display: none; }
   .seat { min-inline-size: 3.25rem; }
+  .note { display: block; margin-block-start: var(--s1); color: var(--text-2); font-size: var(--t-supporting); }
+  .note:empty { display: none; }
   [data-kind=offline] td[data-title] { color: var(--text-2); }
   .actions, .air { white-space: nowrap; }
   .air .btn { padding-inline: var(--s2); }
@@ -73,11 +75,12 @@
     tbody tr + tr > * { border: 0; }
     tbody tr + tr { border-block-start: 1px solid var(--border); }
     tbody th { grid-column: 1; }
-    tbody .team { grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--body); }
-    .air { grid-column: 1 / -1; display: flex; gap: var(--s2); }
+    tbody .team { grid-template-columns: minmax(0, 1fr); background: var(--body); }
+    .team td { margin-inline-start: calc(var(--s3) * -1); text-align: start; }
+    .air { grid-column: 1 / -1; display: flex; gap: var(--s2); margin-inline-start: calc((1rem - var(--h)) / 2); }
     .status { text-align: end; }
     td[data-title]::before { content: attr(data-title); display: block; color: var(--text-2); font-size: var(--t-supporting); }
-    [data-kind=offline] td[data-title]:not([data-note]) { display: none; }
+    [data-kind=offline] td[data-title] { display: none; }
     .actions { grid-column: 1 / -1; display: flex; gap: var(--s2); }
     .actions .btn { flex: 1; background-color: var(--neutral); }
   }
@@ -146,8 +149,8 @@
   .panel > .list li:last-child { padding-block-end: 0; }
   .panel > p + .faces { margin-block-start: var(--s4); }
   .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: var(--s6); padding: 0; list-style: none; }
-  .faces .pair { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
-  .faces figure { display: grid; gap: var(--s1); }
+  .faces .pair { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+  .faces figure { display: grid; align-content: start; gap: var(--s1); }
   .faces figcaption { color: var(--text-2); }
   .faces .face { inline-size: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-element); background: var(--neutral); }
   .faces p.face { display: grid; place-items: center; padding: var(--s3); color: var(--text-2); text-align: center; }
@@ -175,6 +178,7 @@
   .setting > div { display: grid; gap: var(--s4); align-content: start; }
   .setting > div:first-child { gap: var(--s1); }
   .setting .list { margin-block: 0; }
+  #older { justify-self: start; }
   .setting .choice { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 var(--s3); cursor: pointer; }
   .setting .choice input { inline-size: 1rem; min-block-size: 0; block-size: 1rem; translate: 0 .15rem; }
   .setting .choice span { grid-column: 2; color: var(--text-2); }
