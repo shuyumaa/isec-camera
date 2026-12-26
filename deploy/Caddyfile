@@ -1,11 +1,19 @@
 {
 	email {$ACME_EMAIL}
 	admin off
-	# Handler errors would log clients' addresses and full requests. Keep TLS and ACME logs only.
+	# These would log visitors' addresses and full requests, also when somebody just closes a page. Keep TLS and ACME logs only.
 	log default {
-		exclude http.log.error
+		exclude http.log.error http.handlers
 	}
 	servers {
+		# The front says who the visitor is. Nobody else is believed.
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 172.30.0.14/32 fd30:ca3e::14/128
+			}
+			tls
+		}
 		# No HTTP/3: a connection over it survives a change of network and can't be closed for X-Reconnect below, and many networks slow UDP down.
 		protocols h1 h2
 		timeouts {

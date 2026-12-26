@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-ignore browser module (plain JS)
 import { createHold, firstFrame, HOLD_MS, parseLink, watch } from '../public/watch.js';
 // @ts-ignore browser module (plain JS)
-import { createSharer, GRACE_MS } from '../public/direct.js';
+import { createSharer, DEAD_MS, GRACE_MS } from '../public/direct.js';
 // @ts-ignore browser module (plain JS)
 import { iceGathered } from '../public/player-core.js';
+// @ts-ignore browser module (plain JS)
+import { createMemory, createRouter, WINDOW_MS } from '../public/route.js';
 import { createDirect } from '../src/direct.js';
 
 const ICE = [{ urls: ['stun:cam.test:3478'] }, { urls: ['turn:cam.test:3478'], username: 'u', credential: 'c' }];
@@ -37,6 +39,9 @@ class FakePC {
   removeEventListener(_type: string, fn: () => void) { this.gathering.delete(fn); }
   become(state: string) { this.connectionState = state; for (const fn of this.listeners) fn(); }
   close() { this.connectionState = 'closed'; }
+  signalingState = 'stable'; restarts = 0;
+  setConfiguration(c: unknown) { this.config = c; }
+  restartIce() { this.restarts++; }
 }
 const sender = () => { const s = { track: null as unknown, streams: [] as unknown[], limits: undefined as any, setStreams: (...x: unknown[]) => { s.streams = x; }, getParameters: () => ({ encodings: [{}] }), setParameters: async (p: unknown) => { s.limits = p; }, replaceTrack: async (t: unknown) => { s.track = t; } }; return s; };
 
@@ -70,6 +75,43 @@ describe('holding the picture back a little', () => {
   });
   it('leaves a good network alone, and one that loses a packet now and then', () => { expect(line()(120, 0)).toBe(0); expect(line()(120, .5)).toBe(0); });
   it('says nothing until there is something to go by', () => { const hold = createHold(); for (let i = 0; i < 40; i++) expect(hold({ received: 0, missing: 0, at: i * 500 })).toBe(0); });
+});
+
+describe('choosing a way', () => {
+  /** Runs the router against ways that lose this share of the packets. Gives the ways taken, in order. */
+  const drive = (loss: Record<string, number>, { start = '', seconds = 120, stuck = [] as string[], routes = ['', 'relay', 'tcp'] } = {}) => {
+    const r = createRouter(routes, start), taken: string[] = [];
+    let received = 0, missing = 0;
+    for (let at = 0; at < seconds * 1000; at += 500) {
+      received += 60; missing += 60 * loss[r.route]!;
+      let to = r.look({ received, missing, rtt: .05, at });
+      while (to !== undefined) { if (stuck.includes(to)) { to = r.stuck(to, at); continue; } r.moved(to); taken.push(to); to = undefined; }
+    }
+    return taken;
+  };
+  it('stays with a way that works', () => expect(drive({ '': .01, relay: 0, tcp: 0 })).toEqual([]));
+  it('takes the first good one', () => expect(drive({ '': .08, relay: 0, tcp: 0 })).toEqual(['relay']));
+  it('goes on to TCP if the relay is no better', () => expect(drive({ '': .08, relay: .08, tcp: 0 })).toEqual(['relay', 'tcp']));
+  it('comes back if nothing is better, and then waits', () => expect(drive({ '': .08, relay: .08, tcp: .2 })).toEqual(['relay', 'tcp', '']));
+  it('passes over a way that doesn’t connect', () => expect(drive({ '': .08, relay: 0, tcp: 0 }, { stuck: ['relay'] })).toEqual(['tcp']));
+  it('stays when even the way back doesn’t connect', () => { const all = drive({ '': .08, relay: .08, tcp: .2 }, { seconds: 600, stuck: ['tcp', ''] }); expect(all).toEqual(['relay']); });
+  it('judges nothing while it changes', () => { const r = createRouter(['', 'relay']); let n = 0; for (let at = 0; at < 100_000; at += 500) if (r.look({ received: at, missing: at * .1, at }) !== undefined) n++; expect(n).toBe(1); });
+  it('stays if no other connects', () => expect(drive({ '': .08, relay: 0, tcp: 0 }, { stuck: ['relay', 'tcp'] })).toEqual([]));
+  it('leaves a remembered way that has gone bad', () => expect(drive({ '': 0, relay: .1, tcp: 0 }, { start: 'relay' })).toEqual(['']));
+  it('tries again later, and less and less often', () => {
+    const all = drive({ '': .08, relay: .08, tcp: .08 }, { seconds: 3600 });
+    expect(all.length).toBeGreaterThan(6); expect(all.length).toBeLessThan(20);
+  });
+  it('knows no direct way when addresses are hidden', () => expect(drive({ '': .08, tcp: 0 }, { routes: ['', 'tcp'], start: 'relay' })).toEqual(['tcp']));
+  it('needs some seconds of packets to judge', () => { const r = createRouter(['', 'relay']); for (let at = 0; at < 60_000; at += WINDOW_MS) expect(r.look({ received: 0, missing: 0, at })).toBeUndefined(); });
+  it('remembers the best way for half a day, and lives without storage', () => {
+    const saved = new Map<string, string>(); let now = 0;
+    const m = createMemory({ getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } }, () => now);
+    m.set(STREAM, 'relay'); expect(m.get(STREAM)).toBe('relay'); expect(m.get('other')).toBe('');
+    now = 13 * 3600_000; expect(m.get(STREAM)).toBe('');
+    m.set(STREAM, ''); expect(saved.size).toBe(0);
+    const none = createMemory(undefined); none.set(STREAM, 'relay'); expect(none.get(STREAM)).toBe('');
+  });
 });
 
 describe('first frame', () => {
@@ -116,6 +158,7 @@ describe('watch', () => {
     deletes = []; posts = [];
     vi.stubGlobal('fetch', async (u: string, o: any) => {
       if (o.method === 'DELETE') { deletes.push(u); expect(o).toMatchObject({ keepalive: true, headers: { authorization: 'Bearer ' + TOKEN } }); return { status: 200 }; }
+      if (o.method === 'PATCH') return { status: 409 };
       posts.push([u, o]);
       return reply();
     });
@@ -138,6 +181,67 @@ describe('watch', () => {
     await pass(10, 5); expect(camera.jitterBufferTarget).toBe(HOLD_MS);
     await pass(80, 0); expect(camera.jitterBufferTarget).toBeNull();
     (await p).close();
+  });
+  /** Connected and playing. `run` lets some seconds pass: frames and packets come, or don't. */
+  async function playing(o: object = {}) {
+    let patch: () => unknown = () => ({ status: 200, text: async () => 'v=0 again' });
+    const patches: string[] = [];
+    serve(answer);
+    const plain = fetch;
+    vi.stubGlobal('fetch', async (u: string, i: any) => i.method === 'PATCH' ? (patches.push(u.replace(session, '')), patch()) : plain(u, i));
+    const s = start(o);
+    await flush();
+    const pc = pcs.at(-1)!;
+    pc.connectionState = 'connected'; pc.localDescription.sdp = 'v=0 local\r\na=candidate:1 1 udp 1 203.0.113.7 5 typ relay';
+    const run = async (seconds: number, { lost = 0, dead = false } = {}) => { for (let i = 0; i < seconds * 2; i++) { if (!dead) { pc.frames += 15; pc.packets += 60; pc.missing += typeof lost === 'function' ? (lost as () => number)() : lost; } await vi.advanceTimersByTimeAsync(500); } };
+    await run(2); await s.p;
+    return { ...s, pc, patches, run, refuse: (status: number) => { patch = () => ({ status }); } };
+  }
+  it('asks for another way when this one loses packets, once, and goes on until it is there', async () => {
+    const onRoute = vi.fn(), router = createRouter(['', 'relay']), { patches, run, onFail } = await playing({ onRoute, router });
+    await run(60, { lost: 5 });
+    expect(onRoute.mock.calls).toEqual([['relay']]);
+    expect(patches).toEqual([]);
+    expect(onFail).not.toHaveBeenCalled();
+  });
+  it('leaves a good way alone', async () => { const onRoute = vi.fn(), { patches, run } = await playing({ onRoute, router: createRouter(['', 'relay']) }); await run(120); expect(patches).toEqual([]); expect(onRoute).not.toHaveBeenCalled(); });
+  it('takes the way it is told, and says which view it takes over from', async () => {
+    const { p, pc } = await playing({ route: 'relay', instead: 'old' });
+    expect((await p as any).id).toBe('123');
+    expect(posts[0][0]).toBe(url + '?route=relay&instead=old');
+    expect(pc.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'relay' });
+  });
+  it('looks for another way as soon as nothing comes, and keeps the connection if there is one', async () => {
+    const { patches, run, onFail } = await playing();
+    await run(2, { dead: true });
+    expect(patches).toEqual(['']);
+    await run(10);
+    expect(onFail).not.toHaveBeenCalled();
+    expect(pcs).toHaveLength(1);
+  });
+  it('gives up on a connection that stays silent, and leaves its last frame up', async () => {
+    const { run, onFail, el } = await playing();
+    await run(12, { dead: true });
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onFail.mock.calls[0]![0]).toMatchObject({ held: true });
+    expect(deletes).toEqual([session]);
+    expect(el.srcObject).toBeDefined();
+  });
+  it('never asks a player’s page again that doesn’t know how', async () => {
+    let small = false;
+    const { patches, run, refuse, pc } = await playing({ small: () => small });
+    refuse(409); small = true;
+    await run(60);
+    expect(patches).toHaveLength(1);
+    expect(pc.restarts).toBe(0);
+  });
+  it('asks for a small picture for a small tile, and for the whole one when that changes', async () => {
+    let small = true;
+    const { patches, run, pc } = await playing({ small: () => small });
+    expect(posts[0][0]).toBe(url + '?small=1');
+    await run(6); expect(patches).toEqual([]);
+    small = false; await run(1); expect(patches).toEqual(['']);
+    expect(pc.restarts).toBe(0);
   });
   it('offers to receive one video and one mic, plays, and ends its session on close', async () => {
     serve(answer);
@@ -209,11 +313,12 @@ describe('watch', () => {
     expect(pcs[0]!.config).toEqual({ iceServers: ICE.slice(1), iceTransportPolicy: 'relay' });
   });
 
-  it('fails once after 5 s without a new frame, or 3 s disconnected, or at once when the connection fails or the other side hangs up', async () => {
+  it('without another way, fails once after 5 s without a new frame, or 3 s disconnected, or at once when the connection fails or the other side hangs up', async () => {
     for (const [ms, stop] of [[5000, () => {}], [3000, (pc: FakePC) => { pc.connectionState = 'disconnected'; }], [0, (pc: FakePC) => { pc.connectionState = 'failed'; }], [0, (pc: FakePC) => { pc.transceivers[0].receiver.transport.state = 'closed'; }]] as [number, (pc: FakePC) => void][]) {
       serve(answer);
       const { p, onFail } = start(), pc = pcs.at(-1)!;
-      const beat = setInterval(() => { pc.frames++; }, 100);
+      pc.localDescription.sdp += '\r\na=candidate:1 1 udp 1 203.0.113.7 5 typ relay';
+      const beat = setInterval(() => { pc.frames++; pc.packets++; }, 100);
       await vi.advanceTimersByTimeAsync(20_000);
       await p;
       expect(onFail).not.toHaveBeenCalled();
@@ -221,7 +326,7 @@ describe('watch', () => {
       if (ms === 5000) clearInterval(beat);
       if (ms) await vi.advanceTimersByTimeAsync(ms - 600);
       expect(onFail).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(ms ? 1700 : 600);
+      await vi.advanceTimersByTimeAsync(ms ? 1700 : 1100);
       expect(onFail).toHaveBeenCalledOnce();
       expect(deletes).toEqual([session]);
       clearInterval(beat);
@@ -270,14 +375,14 @@ describe('sharer', () => {
   let polls: Poll[], answers: any[], stops: Poll[], held: { reply(status: number, body?: object): Promise<void>; drop(): Promise<void>; signal: AbortSignal }[];
   let down = false, answerStatus = 204;
   const events = () => ({ onViews: vi.fn(), onBlocked: vi.fn(), onEnd: vi.fn(), onOnline: vi.fn() });
-  let ev: ReturnType<typeof events>, camera: unknown, tuned: unknown[];
+  let ev: ReturnType<typeof events>, camera: unknown, tuned: unknown[], sizes: boolean[];
   const res = (status: number, body?: object) => ({ ok: status < 300, status, headers: new Headers(body ? { 'content-type': 'application/json' } : {}), json: async () => body });
   const state = (offers: string[] = [], keep = offers) => ({ offers: offers.map(id => ({ id, sdp: 'v=0 ' + id })), keep, ice: ICE });
-  const make = (limit = 4) => createSharer({ token: TOKEN, limit, track: () => camera, tune: async (s: unknown) => { tuned.push(s); }, ...ev });
+  const make = (limit = 4) => createSharer({ token: TOKEN, limit, track: () => camera, tune: async (s: unknown, small: boolean) => { tuned.push(s); sizes.push(small); }, ...ev });
   const last = () => held.at(-1)!;
 
   beforeEach(() => {
-    polls = []; answers = []; stops = []; held = []; down = false; answerStatus = 204; ev = events(); camera = 'front'; tuned = [];
+    polls = []; answers = []; stops = []; held = []; down = false; answerStatus = 204; ev = events(); camera = 'front'; tuned = []; sizes = [];
     vi.stubGlobal('fetch', (path: string, o: any) => {
       const body = JSON.parse(o.body);
       if (down) return Promise.reject(new TypeError('offline'));
@@ -337,11 +442,43 @@ describe('sharer', () => {
     await last().reply(200, state([], ['a', 'b']));
     expect(pcs.map(pc => pc.connectionState)).toEqual(['connected', 'connected', 'closed']);
     pcs[0]!.become('failed');
-    expect(pcs[0]!.connectionState).toBe('closed');
     expect(ev.onViews).toHaveBeenLastCalledWith(1);
+    await vi.advanceTimersByTimeAsync(DEAD_MS - 1); expect(pcs[0]!.connectionState).toBe('failed');   // its viewer may bring it back
+    await vi.advanceTimersByTimeAsync(1); expect(pcs[0]!.connectionState).toBe('closed');
     await last().reply(200, state([], ['a', 'b']));
     expect(polls.at(-1)!.have).toEqual(['b']);
     expect(s.senders()).toHaveLength(1);
+  });
+  it('agrees again on a view that is up, by another way and in another size', async () => {
+    const s = make();
+    s.start(); await flush();
+    await last().reply(200, { ...state(), offers: [{ id: 'a', sdp: 'v=0 a', small: true }], keep: ['a'] });
+    expect(sizes).toEqual([true]);
+    const pc = pcs[0]!;
+    pc.become('connected');
+    const again = { id: 'a', sdp: 'v=0 b', rev: 1, route: 'relay' };
+    await last().reply(200, { ...state(), offers: [again], keep: ['a'] });
+    expect(polls.at(-1)!.have).toEqual(['a:1']);
+    expect(pcs).toHaveLength(1);
+    expect(pc.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'relay' });
+    expect(sizes).toEqual([true, false]);
+    expect(answers.at(-1)).toEqual({ token: TOKEN, id: 'a', rev: 1, sdp: 'v=0 local' });
+    await last().reply(200, { ...state(), offers: [again], keep: ['a'] });   // the same one is answered once
+    expect(answers).toHaveLength(2);
+    await last().reply(200, { ...state(), offers: [{ id: 'gone', sdp: 'v=0', rev: 3 }], keep: ['a'] });   // a view this page doesn't have
+    expect(pcs).toHaveLength(1);
+  });
+  it('lets one view take over from another past the limit, but not from one it doesn’t have', async () => {
+    const s = make(1);
+    s.start(); await flush();
+    await last().reply(200, state(['a']));
+    const offer = (id: string, instead: string) => ({ ...state(), offers: [{ id, sdp: 'v=0 ' + id, route: 'relay', instead }], keep: ['a', id] });
+    await last().reply(200, offer('x', 'nope'));
+    expect(answers.at(-1)).toEqual({ token: TOKEN, id: 'x', refuse: true });
+    await last().reply(200, offer('b', 'a'));
+    expect(answers.at(-1)).toMatchObject({ id: 'b', sdp: 'v=0 local' });
+    expect(pcs.at(-1)!.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'relay' });
+    expect(s.senders()).toHaveLength(2);
   });
   it('refuses past the limit and what it cannot negotiate', async () => {
     const s = make(2);

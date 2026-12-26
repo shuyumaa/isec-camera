@@ -16,6 +16,10 @@ describe('loadConfig', () => {
     for (const bad of ['turn:a.example', 'a.example:3478', 'stun:', 'stun:a.example:99999', 'stun:a b', 'stun:a.example,', 'stun://a.example'])
       expect(() => loadConfig({ ...good, STUN_URLS: bad })).toThrow(/STUN_URLS/);
   });
+  it('names the relay on every port that a network may let through', () => {
+    expect(loadConfig(good).turn).toEqual(['turn:cam.isec.net.cn:3478?transport=udp', 'turn:cam.isec.net.cn:443?transport=udp',
+      'turns:cam.isec.net.cn:443?transport=tcp', 'turn:cam.isec.net.cn:3478?transport=tcp']);
+  });
   it('refuses short secrets, non-https origins and origins with paths', () => {
     expect(() => loadConfig({ ...good, DATA_KEY: 'x' })).toThrow(/DATA_KEY/);
     expect(() => loadConfig({ ...good, PUBLIC_ORIGIN: 'http://cam.isec.net.cn' })).toThrow(/PUBLIC_ORIGIN/);

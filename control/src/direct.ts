@@ -1,37 +1,46 @@
 import { randomBytes } from 'node:crypto';
 
-export const MAX_VIEWS = 4, MAX_VIEWS_PER_TOKEN = 3, HOLD_MS = 10_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
+export const MAX_VIEWS = 4, MAX_VIEWS_PER_TOKEN = 3, HOLD_MS = 10_000, LEAVE_MS = 30_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
 // The page keeps its views for 60 s without us, so we must remember them for longer than that.
 export const VIEW_MEMORY_MS = 75_000;
 
 export class DirectError extends Error {
-  constructor(public code: 403 | 404 | 503 | 504) { super('direct view ' + code); }
+  constructor(public code: 403 | 404 | 409 | 503 | 504) { super('direct view ' + code); }
 }
 
 type Answer = { id: string; sdp: string };
-type State = { offers: Answer[]; keep: string[] };
-/** `settle` is set while the viewer is still waiting for the answer. */
-interface View { hash: string; sdp: string; timer: NodeJS.Timeout; settle: ((r: Answer | DirectError) => void) | undefined }
+/**
+ * What a viewer asks for: a way through the network (none: whatever connects), and a small picture for a small tile. `instead`:
+ * the viewer's own view that this one takes over from. It may play on beside it for a moment, whatever the limits.
+ */
+export interface Wish { route?: 'relay' | 'tcp' | undefined; small?: boolean | undefined; instead?: string | undefined }
+/** `rev` counts the times a view that is already up was agreed on again. */
+type Offer = Answer & Wish & { rev?: number };
+type State = { offers: Offer[]; keep: string[] };
+/** `settle` is set while the viewer is still waiting for the answer, `from` is the view this one takes over from, and `leaving` runs in that one. */
+interface View { hash: string; sdp: string; wish: Wish; rev: number; timer: NodeJS.Timeout; from?: string | undefined; leaving?: NodeJS.Timeout | undefined; settle: ((r: Answer | DirectError) => void) | undefined }
 /** Why a held poll ends without a state. `closed`: we are shutting down, which says nothing about the views. */
 type Why = 'replaced' | 'closed';
 /** A live player page. `held` ends its long poll; `seen` is when the last one ended. */
-interface Station { player: string; tab: string; since: number; seen: number; views: Map<string, View>; held: ((why?: Why) => void) | undefined }
+interface Station { player: string; tab: string; since: number; seen: number; renews: boolean; views: Map<string, View>; held: ((why?: Why) => void) | undefined }
 
 /** Brokers offers and answers between viewers and live player pages. All state is in memory. */
-export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = STATION_TTL_MS, memoryMs = VIEW_MEMORY_MS } = {}) {
+export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = STATION_TTL_MS, memoryMs = VIEW_MEMORY_MS, leaveMs = LEAVE_MS } = {}) {
   const stations = new Map<string, Station>();
   let closed = false;
 
   const snapshot = (st: Station, have: Set<string>): State => ({
-    offers: [...st.views].filter(([id, v]) => v.settle && !have.has(id)).map(([id, v]) => ({ id, sdp: v.sdp })),
+    offers: [...st.views].filter(([id, v]) => v.settle && !have.has(v.rev ? `${id}:${v.rev}` : id)).map(([id, v]) => ({ id, sdp: v.sdp, ...v.wish, ...(v.rev ? { rev: v.rev } : {}) })),
     keep: [...st.views.keys()],
   });
   function remove(st: Station, id: string, code: DirectError['code'] = 404) {
     const v = st.views.get(id);
     if (!v) return;
     st.views.delete(id);
-    clearTimeout(v.timer);
+    clearTimeout(v.timer); clearTimeout(v.leaving);
     v.settle?.(new DirectError(code));
+    const from = v.from && st.views.get(v.from);
+    if (from) { clearTimeout(from.leaving); from.leaving = undefined; }   // it stays after all
   }
   function drop(stream: string, why?: Why) {
     const st = stations.get(stream);
@@ -58,8 +67,31 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
     st.seen = now;
   }
 
+  /** Puts an offer to the player's page and waits for the answer. `withdraw` runs if none comes, or if the viewer hangs up. */
+  function ask(st: Station, id: string, v: Omit<View, 'timer' | 'settle'>, withdraw: (code: DirectError['code']) => void, signal?: AbortSignal): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+      const abort = () => withdraw(404);
+      const settle = (r: Answer | DirectError) => {
+        signal?.removeEventListener('abort', abort);
+        if (r instanceof DirectError) reject(r); else resolve(r);
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      st.views.set(id, { ...st.views.get(id), ...v, timer: setTimeout(() => withdraw(504), answerMs), settle });
+      st.held?.();
+    });
+  }
+  /** Ends the wait for an answer about a view that is up. The view itself stays as it was. */
+  function unanswered(v: View | undefined, rev: number, code: DirectError['code']) {
+    if (!v?.settle || v.rev !== rev) return;
+    clearTimeout(v.timer);
+    const settle = v.settle;
+    v.settle = undefined; v.sdp = '';
+    settle(new DirectError(code));
+  }
+
   return {
-    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; signal?: AbortSignal }): Promise<State | Why> {
+    /** `have`: the views the page knows, with `:rev` after those it has been asked about again. `renews`: whether it understands that. */
+    poll(p: { stream: string; player: string; tab: string; start: boolean; have: string[]; renews?: boolean; signal?: AbortSignal }): Promise<State | Why> {
       if (closed) return Promise.resolve('closed');
       let st = current(p.stream);
       if (st && st.player !== p.player) { drop(p.stream); st = undefined; }
@@ -69,16 +101,17 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       }
       if (!st) {
         const now = Date.now();
-        st = { player: p.player, tab: p.tab, since: now, seen: now, views: new Map(), held: undefined };
+        st = { player: p.player, tab: p.tab, since: now, seen: now, renews: false, views: new Map(), held: undefined };
         stations.set(p.stream, st);
       }
-      const station = st, have = new Set(p.have);
+      const station = st, have = new Set(p.have), ids = new Set(p.have.map(id => id.split(':')[0]!));
+      station.renews = p.renews ?? false;
       station.held?.();
       see(station);
       // The page no longer has an answered view: it ended. One still waiting for its answer may not have arrived yet.
-      for (const [id, v] of station.views) if (!v.settle && !have.has(id)) remove(station, id);
+      for (const [id, v] of station.views) if ((!v.settle || v.rev) && !ids.has(id)) remove(station, id);
       const state = snapshot(station, have);
-      if (p.signal?.aborted || state.offers.length || p.have.some(id => !station.views.has(id))) return Promise.resolve(state);
+      if (p.signal?.aborted || state.offers.length || [...ids].some(id => !station.views.has(id))) return Promise.resolve(state);
       return new Promise(resolve => {
         const done = (why?: Why) => {
           clearTimeout(timer);
@@ -94,31 +127,37 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       });
     },
     /** Aborting `signal` (the viewer hung up) withdraws an unanswered offer. */
-    async offer(stream: string, viewerHash: string, sdp: string, signal?: AbortSignal): Promise<Answer> {
+    async offer(stream: string, viewerHash: string, sdp: string, signal?: AbortSignal, wish: Wish = {}): Promise<Answer> {
       if (closed) throw new DirectError(503);
       const st = online(stream);
       if (!st || signal?.aborted) throw new DirectError(404);
-      let mine = 0;
-      for (const v of st.views.values()) if (v.hash === viewerHash) mine++;
-      if (st.views.size >= MAX_VIEWS || mine >= MAX_VIEWS_PER_TOKEN) throw new DirectError(503);
       const id = randomBytes(16).toString('base64url');
-      return new Promise((resolve, reject) => {
-        const withdraw = (code: DirectError['code']) => { remove(st, id, code); st.held?.(); };
-        const abort = () => withdraw(404);
-        const settle = (r: Answer | DirectError) => {
-          signal?.removeEventListener('abort', abort);
-          if (r instanceof DirectError) reject(r); else resolve(r);
-        };
-        const timer = setTimeout(() => withdraw(504), answerMs);
-        signal?.addEventListener('abort', abort, { once: true });
-        st.views.set(id, { hash: viewerHash, sdp, timer, settle });
-        st.held?.();
-      });
+      if (wish.instead) {
+        // One successor at a time, and the old one goes soon even if nobody ends it, so this is no way around the limits.
+        const from = st.views.get(wish.instead);
+        if (!from || from.hash !== viewerHash) throw new DirectError(404);
+        if (!st.renews || from.settle || from.leaving || st.views.has(from.from ?? '')) throw new DirectError(409);
+        from.leaving = setTimeout(() => { remove(st, wish.instead!); st.held?.(); }, leaveMs);
+      } else {
+        const staying = [...st.views.values()].filter(v => !v.leaving);
+        if (staying.length >= MAX_VIEWS || staying.filter(v => v.hash === viewerHash).length >= MAX_VIEWS_PER_TOKEN) throw new DirectError(503);
+      }
+      return ask(st, id, { hash: viewerHash, sdp, wish, rev: 0, from: wish.instead }, code => { remove(st, id, code); st.held?.(); }, signal);
+    },
+    /** Agrees again on a view that is up, after its connection broke or for another size. It keeps playing meanwhile, and if this fails. */
+    async renew(stream: string, id: string, viewerHash: string, sdp: string, wish: Wish = {}, signal?: AbortSignal): Promise<Answer> {
+      const st = current(stream), v = st?.views.get(id);
+      if (closed) throw new DirectError(503);
+      if (!st || !v || v.hash !== viewerHash || signal?.aborted) throw new DirectError(404);
+      if (!st.renews || v.settle) throw new DirectError(409);
+      const rev = v.rev + 1;
+      return ask(st, id, { hash: viewerHash, sdp, wish, rev }, code => unanswered(st.views.get(id), rev, code), signal);
     },
     /** A null sdp refuses the view. */
-    answer(stream: string, player: string, id: string, sdp: string | null): boolean {
+    answer(stream: string, player: string, id: string, sdp: string | null, rev = 0): boolean {
       const st = stations.get(stream), v = st?.views.get(id);
-      if (!st || st.player !== player || !v?.settle) return false;
+      if (!st || st.player !== player || !v?.settle || v.rev !== rev) return false;
+      if (sdp === null && rev) { unanswered(v, rev, 503); return true; }
       if (sdp === null) { remove(st, id, 503); st.held?.(); return true; }
       clearTimeout(v.timer);
       v.settle({ id, sdp });

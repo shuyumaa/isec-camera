@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
-import { DirectError } from '../direct.js';
+import { DirectError, type Wish } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
 import { hideAddresses, isCameraSdp } from '../sdp.js';
 import { hidesIps, iceFor } from '../turn.js';
@@ -9,7 +9,14 @@ import { endsIn, hasEnded, stationOf } from '../stations.js';
 
 const ID = /^[\w-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID.test(v);
+/** A view the page has, with the number of times it was agreed on again. */
+const isHeld = (v: unknown) => typeof v === 'string' && /^[\w-]{1,64}(:\d{1,6})?$/.test(v);
 const BODY = 32 * 1024;
+
+function wishOf(q: unknown): Wish {
+  const { route, small, instead } = q as Record<string, unknown>;
+  return { ...(route === 'relay' || route === 'tcp' ? { route } : {}), ...(small === '1' ? { small: true } : {}), ...(isId(instead) ? { instead } : {}) };
+}
 
 /** Aborts when the connection closes, so nothing waits for a client that has gone. */
 function disconnected(reply: FastifyReply): AbortSignal {
@@ -62,12 +69,12 @@ export function directRoutes(ctx: Ctx) {
       const mayShow = () => ctx.faces.allowed(p, isToken(b.device) ? hashToken(b.device) : undefined, onAir ? null : req.ip);
       const ended = () => reply.code(410).send({ error: 'The match is over.' });
       const unchecked = () => reply.code(403).send({ error: 'Finish the setup first.' });
-      if (typeof start !== 'boolean' || !Array.isArray(have) || have.length > 16 || !have.every(isId)) return bad();
+      if (typeof start !== 'boolean' || !Array.isArray(have) || have.length > 16 || !have.every(isHeld)) return bad();
       if (over()) return ended();
       const vpn = ctx.vpn.on(p, req.ip, b.zone);
       if (vpn) { ctx.direct.leave(p.stream, tab); return vpnOn(reply, vpn); }
       if (!mayShow()) return unchecked();
-      const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, signal: disconnected(reply) });
+      const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, renews: b.renews === true, signal: disconnected(reply) });
       // Not a list of permitted views: the page keeps them for its grace period and asks again after a restart.
       if (state === 'closed') return reply.code(503).send({ error: 'restarting' });
       // The link may have been revoked or replaced while the poll was held.
@@ -84,8 +91,9 @@ export function directRoutes(ctx: Ctx) {
       if (!ctx.limit.answer.hit(p?.id, req.ip)) return limited(reply, p);
       if (!p) return gone(reply);
       const sdp = b.refuse === true ? null : b.sdp;
-      if (!isId(b.id) || (sdp !== null && !isCameraSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
-      return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp)) ? 204 : 404).send();
+      const rev = b.rev ?? 0;
+      if (!isId(b.id) || typeof rev !== 'number' || (sdp !== null && !isCameraSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
+      return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp), rev) ? 204 : 404).send();
     });
 
     app.delete<{ Params: { stream: string; id: string } }>('/api/direct/:stream/:id', async (req, reply) => {
@@ -108,11 +116,27 @@ export function directRoutes(ctx: Ctx) {
         if (!isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
-          const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal);
+          const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal, wishOf(req.query));
           // Access may have ended, or the viewer left, while the player was answering.
           const status = !allowed() ? 403 : signal.aborted ? 404 : 201;
           if (status !== 201) { ctx.direct.end(id, hash!); return reply.code(status).send(); }
           return reply.code(201).header('Location', `/api/direct/${stream}/${id}`).type('application/sdp').send(sdp);
+        } catch (e) {
+          if (e instanceof DirectError) return reply.code(e.code).send();
+          throw e;
+        }
+      });
+
+      // The same view by another way, or in another size.
+      sdpOnly.patch<{ Params: { stream: string; id: string } }>('/api/direct/:stream/:id', { bodyLimit: BODY }, async (req, reply) => {
+        const { hash, known } = viewer(req), { stream, id } = req.params;
+        if (!within('offer', req, stream)) return slow(reply);
+        const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
+        if (!known || !allowed()) return reply.code(403).send();
+        if (!isId(id) || !isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
+        try {
+          const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wishOf(req.query), disconnected(reply));
+          return allowed() ? reply.type('application/sdp').send(sdp) : reply.code(403).send();
         } catch (e) {
           if (e instanceof DirectError) return reply.code(e.code).send();
           throw e;

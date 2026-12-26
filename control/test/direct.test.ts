@@ -281,4 +281,89 @@ describe('direct view broker', () => {
     expect(d.end(id, 'v1', 'bbbbbbbbbbbb')).toBe(false);
     expect(d.end(id, 'v1', S)).toBe(true);
   });
+
+  describe('a view that is up', () => {
+    const up = async () => {
+      const m = mk({ holdMs: 5000, answerMs: 60 });
+      await m.poll({ start: true, have: ['start'], renews: true });
+      const id = await m.answered();
+      await soon(m.poll({ have: [id, 'x'], renews: true }));
+      return { ...m, id };
+    };
+    it('is agreed on again without leaving its place', async () => {
+      const { d, poll, state, id } = await up();
+      const held = state({ have: [id], renews: true });
+      const answer = d.renew(S, id, 'v1', 'v=0 again', { route: 'relay', small: true });
+      expect(await held).toEqual({ offers: [{ id, sdp: 'v=0 again', route: 'relay', small: true, rev: 1 }], keep: [id] });
+      const next = state({ have: [id + ':1'], renews: true });
+      expect(await soon(next)).toBe(false);                 // it is known now
+      expect(d.answer(S, 'p1', id, 'v=0 old', 0)).toBe(false);
+      expect(d.answer(S, 'p1', id, 'v=0 yes', 1)).toBe(true);
+      expect(await answer).toEqual({ id, sdp: 'v=0 yes' });
+      expect(d.online(S)!.views).toBe(1);
+      d.drop(S); await next; void poll;
+    });
+    it('stays as it was when the player refuses, or doesn’t answer', async () => {
+      const { d, state, id } = await up();
+      const refused = d.renew(S, id, 'v1', 'v=0');
+      expect(d.answer(S, 'p1', id, null, 1)).toBe(true);
+      expect(await code(refused)).toBe(503);
+      expect(await code(d.renew(S, id, 'v1', 'v=0'))).toBe(504);
+      expect(d.online(S)!.views).toBe(1);
+      const again = d.renew(S, id, 'v1', 'v=0');
+      const { offers } = await state({ have: [id + ':2'], renews: true });
+      expect(offers[0]!.rev).toBe(3);
+      d.answer(S, 'p1', id, 'v=0 yes', 3); await again;
+    });
+    it('is only its own viewer’s, one question at a time, and only for a page that understands', async () => {
+      const { d, state, id } = await up();
+      expect(await code(d.renew(S, id, 'v2', 'v=0'))).toBe(404);
+      expect(await code(d.renew(S, 'nope', 'v1', 'v=0'))).toBe(404);
+      const first = d.renew(S, id, 'v1', 'v=0'); first.catch(() => {});
+      expect(await code(d.renew(S, id, 'v1', 'v=0'))).toBe(409);
+      expect(await code(first)).toBe(504);
+      const old = state({ have: [id] });
+      expect(await code(d.renew(S, id, 'v1', 'v=0'))).toBe(409);
+      d.drop(S); await old;
+    });
+    it('may be taken over from past the limits, by one other at a time', async () => {
+      const { d, state, answered, id } = await up();
+      const have = [id];
+      for (const v of ['v1', 'v1', 'v2']) have.push(await (async () => { const a = d.offer(S, v, 'v=0'); const { offers } = await state({ have, renews: true }); d.answer(S, 'p1', offers[0]!.id, 'v=0 yes'); return (await a).id; })());
+      const over = (from: string, viewer = 'v1') => d.offer(S, viewer, 'v=0 b', undefined, { route: 'relay', instead: from });
+      expect(await code(d.offer(S, 'v1', 'v=0'))).toBe(503);
+      expect(await code(over(id, 'v2'))).toBe(404);
+      expect(await code(over('nope'))).toBe(404);
+      const answer = over(id);
+      const { offers, keep } = await state({ have, renews: true });
+      expect(offers).toMatchObject([{ route: 'relay', instead: id }]); expect(keep).toHaveLength(5);
+      expect(await code(over(id))).toBe(409);
+      d.answer(S, 'p1', offers[0]!.id, 'v=0 yes');
+      const next = (await answer).id;
+      expect(await code(over(next))).toBe(409);                      // while the old one is still there
+      expect(await code(d.offer(S, 'v3', 'v=0'))).toBe(503);
+      d.end(id, 'v1');
+      expect(d.online(S)!.views).toBe(4); void answered;
+    });
+    it('goes soon after somebody took over, but stays if they gave up', async () => {
+      const m = mk({ leaveMs: 40, answerMs: 20 }), { d, state } = m;
+      await m.poll({ start: true, have: ['start'], renews: true });
+      const id = await m.answered();
+      await state({ have: [id], renews: true });
+      expect(await code(d.offer(S, 'v1', 'v=0', undefined, { instead: id }))).toBe(504);
+      await sleep(60); expect(d.online(S)!.views).toBe(1);
+      const answer = d.offer(S, 'v1', 'v=0', undefined, { instead: id });
+      const { offers } = await state({ have: [id], renews: true });
+      d.answer(S, 'p1', offers[0]!.id, 'v=0 yes'); await answer;
+      const held = state({ have: [id, offers[0]!.id], renews: true });
+      expect((await held).keep).toEqual([offers[0]!.id]);
+    });
+    it('ends while it is asked about, if its player closed it', async () => {
+      const { d, state, id } = await up();
+      const answer = d.renew(S, id, 'v1', 'v=0'); answer.catch(() => {});
+      await state({ have: ['x'], renews: true });
+      expect(await code(answer)).toBe(404);
+      expect(d.online(S)!.views).toBe(0);
+    });
+  });
 });

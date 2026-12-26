@@ -1,6 +1,7 @@
 import { fillAvatar } from './avatar-core.js';
 import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
 import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, region, submit, toast, versus } from './ui.js';
+import { sceneCollection } from './obs-core.js';
 import { readPhoto } from './photo.js';
 import { drawCard, fileName, save, toBlob, zip } from './card.js';
 // The admin board.
@@ -69,7 +70,7 @@ function renderBoard() {
   }
   const covered = visiblePlayers.filter(p => covers(access, p)).length;
   $('copy-grid').disabled = !access;
-  $('copy-all').disabled = !covered;
+  $('copy-all').disabled = $('obs').disabled = !covered;
   put($('copy-all'), `Copy ${covered || ''} view link${covered === 1 ? '' : 's'}`.replace('  ', ' '));
 }
 
@@ -116,25 +117,29 @@ function renderOptions() {
   previousRoster = roster; previousAccess = access;
 }
 
-const noAccess = 'Couldn’t copy. This access may have ended.';
+const noAccess = 'That didn’t work. This access may have ended.';
 async function copyGrid(id) {
   try { await copy(liveUrl(state.origin, (await api('GET', `/api/viewers/${id}/token`)).token), 'Grid link'); }
   catch { toast(noAccess); }
 }
 $('copy-grid').onclick = () => copyGrid(pdSelect.value);
 
-async function copyLinks(id) {
+async function withLinks(use, id) {
   const v = state.viewers.find(x => x.id === pdSelect.value);
   const players = visiblePlayers.filter(p => (!id || p.id === id) && covers(v, p));
   if (!players.length) return;
   try {
     const { token } = await api('GET', `/api/viewers/${v.id}/token`);
     if (v.id !== pdSelect.value) return;
-    const lines = players.map(p => (id ? '' : p.name + '\t') + liveUrl(state.origin, token, p.stream));
-    await copy(lines.join('\n'), lines.length === 1 ? 'View link' : `${lines.length} view links`);
+    await use(players.map(p => ({ name: p.name, url: liveUrl(state.origin, token, p.stream) })));
   } catch { toast(noAccess); }
 }
+const copyLinks = id => withLinks(links => copy(links.map(l => (id ? '' : l.name + '\t') + l.url).join('\n'), links.length === 1 ? 'View link' : `${links.length} view links`), id);
 $('copy-all').onclick = () => copyLinks();
+$('obs').onclick = () => withLinks(links => {
+  save(new Blob([JSON.stringify(sceneCollection(links), null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
+  toast('Saved. In OBS: Scene Collection, Import.');
+});
 
 const linkDialog = $('player-link');
 let requestId = 0;

@@ -1,4 +1,4 @@
-import { acquire, acquireMic, createEaser, connectionWarning, limitSender, post, sending, sendingAdvice, zone } from './player-core.js';
+import { SMALL, acquire, acquireMic, createEaser, connectionWarning, limitSender, post, sending, sendingAdvice, zone } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
@@ -73,7 +73,7 @@ async function init() {
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
   setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, micProblem: () => micWhy, goLive: start });
-  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => live ? mic : null, tune: applyEncoding, onEnd: ended, onEnding: ending,
+  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => live ? mic : null, tune: (to, small) => { asked.set(to, small); return applyEncoding(to); }, onEnd: ended, onEnding: ending,
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   if (!setup.begin()) await openCamera();
@@ -223,13 +223,20 @@ async function switchTrack(to, track) {
   catch { /* a view that was just closing */ }
 }
 
+/** What this view gets, before easing. */
+function limitsFor(to) {
+  const limits = target();
+  if (asked.get(to)) { limits.scale *= Math.max(1, Math.min(limits.w, limits.h) / SMALL.height); limits.kbps = Math.min(limits.kbps, SMALL.kbps); }
+  return limits;
+}
 async function applyEncoding(to) {
   if (!stream) return;
-  const limits = target();
+  const limits = limitsFor(to);
   limits.scale *= easers.get(to)?.scale ?? 1;
   await limitSender(to, limits);
 }
 
+const asked = new WeakMap();   // by view: whether it's a small tile
 const easers = new WeakMap();   // by view: each has its own encoder
 async function ease() {
   for (const to of sharer.senders()) {
@@ -316,8 +323,8 @@ function stop() {
   if (stream) showPreflight();
 }
 
-/** What the stats describe: the first connected view. */
-const measurable = () => sharer.senders().find(s => s.transport?.state === 'connected');
+/** What the stats describe: the first connected view, and a full one if there is any. */
+const measurable = () => { const up = sharer.senders().filter(s => s.transport?.state === 'connected'); return up.find(s => !asked.get(s)) ?? up[0]; };
 
 const SLOW_CAMERA = 20;   // frames a second. Most cameras give fewer when it's dark, whatever they are asked for.
 let dim = 0, lossy = 0;
@@ -351,7 +358,7 @@ async function stats() {
   if (from.transport?.state === 'connected') {
     dim = camera > 0 && camera < SLOW_CAMERA ? dim + 1 : 0;
     lossy = share > .03 ? lossy + 1 : 0;
-    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, target().kbps) || (lossy > 2 ? 'loss' : dim > 2 ? 'dim' : '');
+    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, limitsFor(from).kbps) || (lossy > 2 ? 'loss' : dim > 2 ? 'dim' : '');
     why = { cpu: 'device', bandwidth: 'upload', slow: 'upload', loss: 'network', dim: 'camera' }[k];
     if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
@@ -380,6 +387,8 @@ ui.facing.addEventListener('click', e => {
   pick = { facing: b.dataset.facing }; openCamera();
 });
 ui.quality.addEventListener('change', () => openCamera());
+// Another network: the page must be reachable on it before anybody asks for the picture there.
+for (const [where, what] of [[window, 'online'], [navigator.connection, 'change']]) where?.addEventListener?.(what, () => { if (live) sharer.wake(); });
 addEventListener('pagehide', () => { stop(); releaseCamera(); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('orientationchange', () => setTimeout(() => stream && showPreflight(), 300));

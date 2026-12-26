@@ -1,18 +1,20 @@
 // The player's side of direct views: a long poll that brings offers and says which views are still permitted.
-import { connection, iceGathered, limitVoice, post, zone } from './player-core.js';
+import { connection, iceGathered, limitVoice, post, ways, zone } from './player-core.js';
 
-export const GRACE_MS = 60_000;
+export const GRACE_MS = 60_000, DEAD_MS = 10_000;
 const BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
+const ufrag = sdp => /^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
- * `track()` is the current camera, `voice()` the current mic or null, and `tune(sender)` applies the camera's encoding limits. `onViews` gets the number of
+ * `track()` is the current camera, `voice()` the current mic or null, and `tune(sender, small)` applies the
+ * camera's encoding limits, or those for a small tile. `onViews` gets the number of
  * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onEnding`
  * gets the time left once the match is over (null: no end in sight), and `onEnd` why sharing has stopped for good.
  */
 export function createSharer({ token, device, limit, track, voice = () => null, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
   const tab = crypto.randomUUID();
-  const views = new Map();   // id → { pc, sender, voice, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
+  const views = new Map();   // id → { pc, sender, voice, up, at, small, rev }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
   let run = 0, hurry = false, ice = [], poll, grace, online, shown = 0;
 
   function count() {
@@ -22,6 +24,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
   function close(id) {
     const view = views.get(id);
     views.delete(id);
+    clearTimeout(view?.dead);
     view?.pc?.close();
     count();
     return view;
@@ -38,13 +41,19 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     closeAll();
   }
 
-  async function negotiate(id, view, sdp) {
-    const pc = view.pc = connection(ice);
+  /** The page was asleep, or the network changed: whatever it was waiting for may be long gone. */
+  function wake() { if (poll) { hurry = true; poll.abort(); } }
+
+  async function negotiate(id, view, sdp, route) {
+    const pc = view.pc = connection(ice, route);
     pc.addEventListener('connectionstatechange', () => {
       if (views.get(id) !== view) return;
-      if (pc.connectionState === 'failed') return lost(id, 0);
+      // The viewer looks for another way at once and asks for it here, so listen, on a new connection if the network has changed.
+      if (pc.connectionState === 'disconnected') wake();
+      clearTimeout(view.dead);
+      if (pc.connectionState === 'failed') { if (!view.shown) return lost(id, 0); view.dead = setTimeout(() => { if (views.get(id) === view) lost(id, 0); }, DEAD_MS); }
       view.up = pc.connectionState === 'connected';
-      if (view.up) view.at = undefined;
+      if (view.up) { view.at = undefined; view.shown = true; }
       count();
     });
     await pc.setRemoteDescription({ type: 'offer', sdp });
@@ -62,18 +71,36 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       await mic.sender.replaceTrack(voice());
     }
     await pc.setLocalDescription();
-    await tune(view.sender);   // some browsers have no encodings to limit before this point
+    await tune(view.sender, view.small);   // some browsers have no encodings to limit before this point
     if (view.voice) await view.voice.setParameters(limitVoice(view.voice.getParameters())).catch(() => {});
     await iceGathered(pc);
     return pc.localDescription.sdp;
   }
 
-  async function answer({ id, sdp }) {
-    const view = {}, full = [...views.values()].filter(v => v.pc).length >= limit;
+  /** The viewer of a view that is up wants it by another way, or in another size. It goes on meanwhile. */
+  async function renew({ id, sdp, rev, route, small = false }) {
+    const view = views.get(id), pc = view.pc;
+    view.rev = rev;
+    let reply = { refuse: true };
+    try {
+      try { pc.setConfiguration(ways(ice, route)); } catch { /* It keeps the ways it has. The viewer's side decides. */ }
+      const before = pc.remoteDescription?.sdp;
+      await pc.setRemoteDescription({ type: 'offer', sdp });
+      await pc.setLocalDescription();
+      if (small !== view.small) { view.small = small; await tune(view.sender, small); }
+      await iceGathered(pc, ufrag(before) !== ufrag(sdp));
+      reply = { sdp: pc.localDescription.sdp };
+    } catch { /* refused */ }
+    if (views.get(id) === view && view.rev === rev) await post('/api/player/direct/answer', { token, id, rev, ...reply }).catch(() => {});
+  }
+
+  async function answer({ id, sdp, route, small = false, instead }) {
+    // One that takes over from another only plays beside it for a moment.
+    const view = { small }, full = !views.get(instead)?.pc && [...views.values()].filter(v => v.pc).length >= limit;
     views.set(id, view);   // before anything is awaited: the next poll must list it, or the offer comes again
     let reply = { refuse: true };
     if (!full) {
-      try { reply = { sdp: await negotiate(id, view, sdp) }; }
+      try { reply = { sdp: await negotiate(id, view, sdp, route) }; }
       catch { view.pc?.close(); view.pc = view.sender = view.voice = undefined; }
     }
     if (views.get(id) !== view) return;
@@ -94,7 +121,10 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     ice = r.body.ice;
     const keep = new Set(r.body.keep);
     for (const id of [...views.keys()]) if (!keep.has(id)) lost(id, BLOCKED_MS);
-    for (const offer of r.body.offers) if (!views.has(offer.id)) answer(offer);
+    for (const offer of r.body.offers) {
+      const view = views.get(offer.id);
+      if (!view) { if (!offer.rev) answer(offer); } else if (offer.rev && offer.rev !== view.rev && view.pc) renew(offer);
+    }
     onEnding?.(r.body.endsIn ?? null);
     setOnline(true);
     return 0;
@@ -105,8 +135,8 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     while (current === run) {
       const request = poll = new AbortController(), timer = setTimeout(() => request.abort(), POLL_MS);
       // The server answers at once when `have` holds an id it does not know, so the first poll need not be held.
-      const have = start ? ['start'] : [...views.keys()];
-      const r = await post('/api/player/direct', { token, device, tab, start, have, zone }, { signal: request.signal }).catch(() => null);
+      const have = start ? ['start'] : [...views].map(([id, v]) => v.rev ? `${id}:${v.rev}` : id);
+      const r = await post('/api/player/direct', { token, device, tab, start, have, renews: true, zone }, { signal: request.signal }).catch(() => null);
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;
@@ -125,8 +155,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       halt();
       post('/api/player/direct', { token, tab, stop: true }, { keepalive: true }).catch(() => {});
     },
-    /** The page was asleep: whatever it was waiting for may be long gone. */
-    wake() { if (poll) { hurry = true; poll.abort(); } },
+    wake,
     senders: () => [...views.values()].flatMap(v => v.sender ?? []),
     voices: () => [...views.values()].flatMap(v => v.voice ?? []),
   };

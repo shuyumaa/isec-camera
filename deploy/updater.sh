@@ -51,13 +51,19 @@ main() {
 
 # start <from> <to>: builds and starts what is checked out
 start() {
+  local part
   docker compose build -q control >/dev/null 2>&1 && docker compose up -d --remove-orphans >/dev/null 2>&1 || return 1
   # A changed file behind a bind mount is only seen by a new container.
-  if git diff --name-only "$1" "$2" | grep -q '^deploy/.*addy'; then docker compose up -d --force-recreate --no-deps caddy >/dev/null 2>&1 || return 1; fi
+  for part in caddy:addy front:front; do
+    git diff --name-only "$1" "$2" | grep -q "^deploy/.*${part#*:}" && docker compose config --services 2>/dev/null | grep -qx "${part%:*}" || continue
+    docker compose up -d --force-recreate --no-deps "${part%:*}" >/dev/null 2>&1 || return 1
+  done
   healthy
 }
 health() { timeout 10 docker compose exec -T control wget -qO- http://127.0.0.1:3000/healthz 2>/dev/null | head -c 16; }   # it could answer without end
-healthy() { local i; for i in $(seq "${TRIES:-30}"); do [[ $(health) =~ ^(free|busy)$ ]] && return 0; sleep "${PAUSE:-2}"; done; return 1; }
+# The rest too: without the front, for one, nobody reaches the website.
+running() { ! docker compose config --services 2>/dev/null | grep -vxFf <(docker compose ps --services --status running 2>/dev/null) | grep -q .; }
+healthy() { local i; for i in $(seq "${TRIES:-30}"); do [[ $(health) =~ ^(free|busy)$ ]] && running && return 0; sleep "${PAUSE:-2}"; done; return 1; }
 
 say() { echo "$2" > run/status/message; state "$1"; }
 state() {

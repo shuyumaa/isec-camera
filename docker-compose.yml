@@ -14,9 +14,7 @@ services:
     <<: *hardening
     image: caddy:2.11-alpine
     cap_add: [NET_BIND_SERVICE]
-    ports:
-      - "80:80"
-      - "443:443"
+    ports: ["80:80"]                 # 443 comes in through the front
     environment:
       # Keep internal service traffic, including credentials, on the Compose network.
       NO_PROXY: "control,localhost,127.0.0.1,${NO_PROXY:-}"
@@ -34,6 +32,28 @@ services:
     networks: { edge: { ipv4_address: 172.30.0.10 } }
     mem_limit: 512m
     pids_limit: 256
+
+  # Port 443: the website's connections go on to Caddy, the relay's to the service below. See deploy/front.conf.
+  front:
+    <<: *hardening
+    image: nginx:1.30-alpine
+    cap_add: [NET_BIND_SERVICE, SETGID]  # nginx sets its group even if it stays the same
+    entrypoint: ["/bin/sh", "/front.sh"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      TLS_FILE: ${TLS_FILE:-tls.caddy}
+    ports: ["443:443/tcp"]
+    volumes:
+      - ./deploy/front.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/front.js:/front.js:ro
+      - ./deploy/front.sh:/front.sh:ro
+      - { type: volume, source: caddy_data, target: /data, read_only: true, volume: { nocopy: true } }
+      - ./certs:/certs:ro
+    tmpfs: [/tmp]
+    depends_on: [caddy]              # which held port 443 before this existed
+    networks: { edge: { ipv4_address: 172.30.0.14 } }
+    mem_limit: 128m
+    pids_limit: 32
 
   control:
     <<: *hardening
@@ -79,6 +99,7 @@ services:
         --pidfile=/tmp/turn.pid --userdb=/tmp/turn.db --simple-log --log-file=/dev/null --no-stdout-log
     ports:
       - "3478:3478/udp"
+      - "443:3478/udp"               # for networks that only let web traffic out
       - "3478:3478/tcp"              # for networks that block UDP
     volumes:
       - { type: volume, source: turn, target: /turn, read_only: true, volume: { nocopy: true } }

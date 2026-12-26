@@ -5,6 +5,8 @@ export const QUALITY = {
   ld: { label: '480p', width: 854, height: 480, fps: 30, kbps: 1200 },
   sd: { label: '720p', width: 1280, height: 720, fps: 30, kbps: 2500 },
 };
+/** For a small tile beside others: a player's upload should go to the picture that is on air. */
+export const SMALL = { height: 270, kbps: 350 };
 export const qualityFor = name => QUALITY[name] ?? QUALITY.ld;
 
 /** What a view gets from a camera with these track settings. One that gives more than was chosen is scaled down. */
@@ -133,8 +135,17 @@ export function limitVoice(p) {
 export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // ---- WebRTC and signalling ----
-/** Without a STUN server in the list, addresses are to stay hidden: use only the relay. */
-export const connection = ice => new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: ice.some(s => [s.urls].flat().some(u => u.startsWith('stun'))) ? 'all' : 'relay' });
+const overTcp = u => /^turns:|transport=tcp$/.test(u);
+/**
+ * How to connect. `route`: '' takes the most direct way there is, 'relay' goes through the server, and 'tcp' does too, over TCP, for
+ * networks that slow UDP down. Without a STUN server in the list, addresses are to stay hidden: use only the relay.
+ */
+export function ways(ice, route = '') {
+  const list = s => [s.urls].flat(), direct = ice.some(s => list(s).some(u => u.startsWith('stun')));
+  const iceServers = route === 'tcp' ? ice.map(s => ({ ...s, urls: list(s).filter(overTcp) })).filter(s => s.urls.length) : ice;
+  return { iceServers, iceTransportPolicy: direct && !route ? 'all' : 'relay' };
+}
+export const connection = (ice, route) => new RTCPeerConnection(ways(ice, route));
 
 export function preferCodecs(transceiver, side) {
   const caps = side.getCapabilities?.('video');
@@ -145,12 +156,13 @@ export function preferCodecs(transceiver, side) {
  * Waits until the description lists the ways to reach this browser. The relay's comes last and matters most on mobile
  * networks, so wait for it, but not for the slower attempts after it, nor longer than 5 s.
  */
-export function iceGathered(pc) {
+export function iceGathered(pc, restarted = false) {
   const relayed = () => / typ relay/.test(pc.localDescription?.sdp);
   return new Promise(res => {
     let soon;
     const done = () => { clearTimeout(late); clearTimeout(soon); pc.removeEventListener('icegatheringstatechange', look); pc.removeEventListener('icecandidate', look); res(); };
-    const look = () => { if (pc.iceGatheringState === 'complete') done(); else if (relayed()) soon ??= setTimeout(done, 300); };
+    // Just after a restart the state may still be the old one, but the description is empty again.
+    const look = () => { if (pc.iceGatheringState === 'complete' && (!restarted || /^a=candidate/m.test(pc.localDescription?.sdp))) done(); else if (relayed()) soon ??= setTimeout(done, 300); };
     const late = setTimeout(done, 5000);
     pc.addEventListener('icegatheringstatechange', look);
     pc.addEventListener('icecandidate', look);
@@ -159,14 +171,22 @@ export function iceGathered(pc) {
 }
 
 /** Posts a viewer's offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
-export async function openSession(url, token, offer, signal = AbortSignal.timeout(12000)) {
-  const r = await fetch(url, { method: 'POST', signal, redirect: 'error', credentials: 'omit',
+export async function openSession(url, token, offer, signal = AbortSignal.timeout(12000), query = '') {
+  const r = await fetch(url + (query && `?${query}`), { method: 'POST', signal, redirect: 'error', credentials: 'omit',
     headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
   if (r.status !== 201) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
   const at = new URL(r.headers.get('location') ?? '', location.href);
   if (at.origin !== location.origin || !at.pathname.startsWith(url + '/')) throw new Error('Invalid session location');
   try { return { session: at.href, sdp: await r.text() }; }
   catch (e) { endSession(at.href, token); throw e; }
+}
+
+/** The same view by another way, or in another size. Gives the answer, or throws and leaves the view as it was. */
+export async function renewSession(session, token, offer, signal, query = '') {
+  const r = await fetch(session + (query && `?${query}`), { method: 'PATCH', signal, redirect: 'error', credentials: 'omit',
+    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
+  if (r.status !== 200) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
+  return r.text();
 }
 
 export function endSession(session, token) {

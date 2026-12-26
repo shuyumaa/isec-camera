@@ -46,7 +46,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const secret = /secret: ([A-Z2-7]+)/.exec(out)[1];
   ok('admin created via CLI');
 
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--remote-debugging-port=9334'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--ignore-certificate-errors', '--remote-debugging-port=9334'] });
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   await page.goto(BASE + '/login');
@@ -72,9 +72,9 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await ctx.addInitScript(() => {
     const Real = window.RTCPeerConnection, all = [];
     window.RTCPeerConnection = class extends Real {
-      // `via`: this page's network allows no direct path, only the relay over udp or tcp.
+      // `via`: this page's network allows no direct path, only the relay on this port.
       constructor(config) {
-        const { via } = window, turn = s => ({ ...s, urls: s.urls.filter(u => u.startsWith('turn:') && u.endsWith(via)) });
+        const { via } = window, turn = s => ({ ...s, urls: s.urls.filter(u => u.startsWith('turn') && u.endsWith(via)) });
         super(via ? { iceTransportPolicy: 'relay', iceServers: config.iceServers.map(turn).filter(s => s.urls.length) } : config);
         all.push(this);
       }
@@ -181,9 +181,9 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await until(async () => (await advancing(grid)) && (await advancing(single)), 30000, 'views play after a restart');
   ok('live views come back by themselves after a server restart');
 
-  // Neither network allows a direct path, and one of them blocks UDP as well.
+  // Neither network allows a direct path or port 3478, and one of them lets nothing but HTTPS out.
   const r = await api('/api/players', { name: 'Mobile Player' });
-  const mobileCam = await goLive(r.link, 'udp'), strict = await view(vAll.token, r.player.stream, 'tcp');
+  const mobileCam = await goLive(r.link, ':443?transport=udp'), strict = await view(vAll.token, r.player.stream, ':443?transport=tcp');
   await until(() => advancing(strict), 30000, 'plays through the relay');
   const path = await mobileCam.evaluate(async () => {
     const all = []; (await window.connections()[0].getStats()).forEach(x => all.push(x));
@@ -319,7 +319,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   for (const path of [`/live/${b.player.stream}/whip`, '/api/delivery'])
     assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
   const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
-  assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '80/tcp']);
+  assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '443/udp', '80/tcp']);
   const visit = (path, ua) => execFileSync('curl', ['-sk', '-o', '/dev/null', '-w', '%{http_code}', '-A', ua, BASE + path]).toString();
   assert.deepEqual([visit('/', 'Mozilla/5.0 GPTBot/1.2'), visit('/login', 'sqlmap/1.8'), visit('/.env', 'Mozilla/5.0'), visit('/robots.txt', 'GPTBot/1.2'), visit('/', 'Mozilla/5.0 (iPhone) MicroMessenger/8.0')], ['403', '403', '404', '200', '200']);
   ok('named AI crawlers and scanners are turned away, WeChat isn’t');

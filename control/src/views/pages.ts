@@ -141,6 +141,7 @@ export function dashboardPage(o: Signed): Safe {
 <label id="pd-pick">View links for <select id="pd-select"></select></label>
 <button id="copy-grid" class="btn secondary">Copy grid link</button>
 <button id="copy-all" class="btn secondary">Copy view links</button>
+<button id="obs" class="btn secondary">Save OBS scenes</button>
 </div>
 <table id="lineup" aria-label="Players" hidden>
 <thead><tr><th scope="col">Player</th><th scope="col">Status</th><th scope="col">Picture</th><th scope="col">Bitrate</th><th scope="col">Links</th></tr></thead>

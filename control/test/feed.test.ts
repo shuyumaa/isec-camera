@@ -107,4 +107,63 @@ describe('one camera in the live view', () => {
     await seconds(30);
     expect(tries).toHaveLength(1);
   });
+
+  it('leaves the last frame up while it connects again, until there is another or 8 s have passed', async () => {
+    const held = Object.assign(new Error('gone'), { held: true });
+    const breaks = async () => { fails.at(-1)!(held); await flush(); };
+    const fails: ((e: Error) => void)[] = [], signals: AbortSignal[] = [], shows: (() => void)[] = [];
+    const f = createFeed({ open: ({ signal, onFail }: any) => { signals.push(signal); fails.push(onFail); return new Promise<void>(r => { shows.push(r); }); }, onState: () => {} });
+    f.update({ live: true, version: '1' });
+    shows[0]!(); await seconds(20);
+    await breaks();
+    expect(signals.map(x => x.aborted)).toEqual([false, false]);   // it had held, so the next attempt is already under way
+    shows[1]!(); await flush();
+    expect(signals.map(x => x.aborted)).toEqual([true, false]);
+    await seconds(20); await breaks(); await seconds(7.9);
+    expect(signals[1]!.aborted).toBe(false);
+    await seconds(.2);
+    expect(signals.map(x => x.aborted)).toEqual([true, true, false]);
+    shows[2]!(); await seconds(20); await breaks();
+    f.update({ live: false, version: '1' });                       // the attempt goes on, but not for an ended link
+    f.update({ live: true, version: '2' });
+    expect(signals.filter(x => !x.aborted)).toHaveLength(1);
+    f.stop();
+    expect(signals.every(x => x.aborted)).toBe(true);
+  });
+
+  describe('taking over', () => {
+    const shown = async () => { feed.update({ live: true, version: '1' }); await last().frame(); await seconds(20); };
+    it('keeps the picture up until the next one shows', async () => {
+      await shown();
+      const done = vi.fn(); feed.swap({ route: 'relay' }, done);
+      expect(open()).toBe(2); expect(done).not.toHaveBeenCalled();
+      await last().frame();
+      expect(tries.map(t => t.signal.aborted)).toEqual([true, false]);
+      expect(done.mock.calls).toEqual([[true]]);
+      expect(states).toEqual(['connecting', 'playing', 'playing']);
+    });
+    it('changes nothing if the next one fails', async () => {
+      await shown();
+      const done = vi.fn(); feed.swap({}, done);
+      await last().fail();
+      expect(tries.map(t => t.signal.aborted)).toEqual([false, true]);
+      expect(done.mock.calls).toEqual([[false]]);
+      expect(feed.playing()).toBe(true); expect(states).toEqual(['connecting', 'playing']);
+    });
+    it('goes on with the next one if the picture breaks meanwhile', async () => {
+      await shown();
+      feed.swap({}); await tries[0]!.fail();
+      expect(tries).toHaveLength(2); expect(states.at(-1)).toBe('connecting: x');
+      await last().frame(); expect(states.at(-1)).toBe('playing');
+      feed.swap({}); await tries[1]!.fail(); await last().fail();   // both
+      expect(states.at(-1)).toBe('retrying: x'); expect(open()).toBe(0);
+    });
+    it('does one at a time, never without a picture, and leaves nothing behind', async () => {
+      const done = vi.fn();
+      feed.update({ live: true, version: '1' }); feed.swap({}, done); expect(done).toHaveBeenCalledWith(false);
+      await last().frame(); feed.swap({}); feed.swap({}); expect(tries).toHaveLength(2);
+      feed.update({ live: true, version: '2' }); expect(open()).toBe(1);
+      feed.stop(); expect(open()).toBe(0);
+    });
+  });
 });

@@ -448,4 +448,27 @@ describe('enforcement', () => {
     sweep(m.ctx);
     expect(await revoked).toBe(403);
   });
+
+  it('agrees again on a view, for its own viewer, with the same checks as a new one', async () => {
+    const m = await mk(), { id } = await connect(m);
+    const renew = (o: { token?: string; id?: string; body?: string; q?: string; origin?: string; stream?: string } = {}) => m.app.inject({ method: 'PATCH', url: `/api/direct/${o.stream ?? m.p.stream}/${o.id ?? id}${o.q ?? ''}`,
+      headers: { origin: o.origin ?? ORIGIN, authorization: 'Bearer ' + (o.token ?? m.viewer.token), 'content-type': 'application/sdp' }, payload: o.body ?? SDP });
+    expect((await renew()).statusCode).toBe(409);                      // this page hasn't said that it understands
+    await m.poll({ have: [id, 'x'], renews: true });
+    const held = m.poll({ have: [id], renews: true }), res = renew({ q: '?route=relay&small=1&x=<b>' });
+    const { offers } = (await held).json();
+    expect(offers).toEqual([{ id, sdp: SDP, route: 'relay', small: true, rev: 1 }]);
+    expect((await m.answer({ id, sdp: ANSWER, rev: '1' })).statusCode).toBe(400);
+    expect((await m.answer({ id, sdp: ANSWER })).statusCode).toBe(404);
+    expect((await m.answer({ id, sdp: ANSWER, rev: 1 })).statusCode).toBe(204);
+    const done = await res;
+    expect([done.statusCode, done.body, done.headers['content-type']]).toEqual([200, ANSWER, 'application/sdp']);
+    const other = newToken(); m.db.createViewer('PD 2', other.hash, m.p.stream, null);
+    expect((await renew({ token: other.token })).statusCode).toBe(404);
+    expect((await renew({ token: newToken().token })).statusCode).toBe(403);
+    expect((await renew({ stream: 'bbbbbbbbbbbb' })).statusCode).toBe(403);
+    expect((await renew({ body: 'v=0' })).statusCode).toBe(400);
+    expect((await renew({ origin: 'https://evil.test' })).statusCode).toBe(403);
+    expect((await m.poll({ have: [id + ':1:2'], renews: true })).statusCode).toBe(400);
+  });
 });

@@ -89,7 +89,7 @@ await Promise.race([Promise.all(all), sleep(15_000)]);
 const at = (list, q) => list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * q))];
 console.log('\n' + 'Request'.padEnd(28) + 'count'.padStart(7) + 'half under'.padStart(13) + '95% under'.padStart(13) + 'slowest'.padStart(12));
 for (const [name, list] of took) console.log(name.padEnd(28) + String(list.length).padStart(7) + [.5, .95, 1].map((q, i) => `${at(list, q).toFixed(0)} ms`.padStart(i === 2 ? 12 : 13)).join(''));
-for (const part of ['control', 'caddy']) {
+for (const part of ['control', 'caddy', 'front', 'stun']) {
   const seen = usage.join('').split('\n').filter(l => l.includes(`-${part}-`)).map(l => l.split(' '));
   if (seen.length) console.log(`${part}: at most ${Math.max(...seen.map(l => parseFloat(l[1])))}% of one core, ${seen.map(l => l[2]).sort((a, b) => parseFloat(a) - parseFloat(b)).at(-1)} memory`);
 }

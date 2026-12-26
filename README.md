@@ -10,8 +10,8 @@ player browser ═════════ video + mic, SRTP ══════�
        └── HTTPS: "who wants to watch?" ──┐   ┌── HTTPS: "let me watch" + PD access token
                                           ▼   ▼
                               Caddy :443 ► control
-                              coturn :3478 (tells each side its public address,
-                                    relays when there is no direct path)
+                              coturn :3478, :443 (tells each side its public address,
+                                    relays when that is better than the direct path)
 
 isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lineups
 ```
@@ -31,13 +31,15 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 Read this before relying on it for a show.
 
 - **Some pairs need the relay.** Many mobile carriers, campuses and companies don't allow a direct connection. Those pictures go through the server on port 3478, over UDP, or over TCP where UDP is blocked. Browsers choose the direct path whenever there is one. A relayed picture is a little later, and each one uses its bitrate twice on the server, once in and once out: ten relayed 480p views need about 12 Mbps each way. **Rehearse with every player on the network they will use.**
-- **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. Two views use twice that. Every OBS source, grid and browser tab counts.
+- **The PD's browser picks the way for each camera.** It starts direct. If more than 3% of the packets go missing there, it tries the relay on this server, then the relay over TCP, and keeps the best. The new picture comes up before the old one goes, so there is no gap. If a connection breaks outright, it takes whichever way works within about four seconds. It remembers the choice for 12 hours.
+- **The relay also works on port 443,** for networks that block 3478. nginx (`front`) shares that port between the website and the relay.
+- **Each open view costs the player upload.** One full view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. A small tile in a grid gets a small picture instead, up to 0.35 Mbps, and a full one when it grows. OBS and recordings always get full ones. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. It then uses the server's bandwidth, and nothing plays if port 3478 is blocked, so try it before a match day.
 - **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing. On a network that loses 2% or more, it also shows the picture a quarter of a second later, which hides most gaps. That ends after a good minute. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
-This has been tested with Chromium on one machine, where the delay from camera to screen was about 0.04 s. Real networks add their own. It has not been tested with Safari, Firefox, OBS, vMix, phones, or across separate networks.
+This has been tested with Chromium on one machine, where the delay from camera to screen was about 0.04 s. Real networks add their own. Real OBS 32.2 on Linux kept every connection through scene switches. It has not been tested with Safari, Firefox, vMix, phones, OBS on Windows or a Mac, or across separate networks.
 
 ## Server
 
@@ -53,7 +55,7 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 ## Deploy
 
 1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
-2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, 443 and 3478 (UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478, players outside the PD's own network usually can't connect.** To test it from a computer elsewhere:
+2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, and 443 and 3478 (both UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478 UDP, players outside the PD's own network usually can't connect directly.** To test it from a computer elsewhere:
 
    ```sh
    nc -vz cam.isec.net.cn 3478      # TCP: "succeeded"
@@ -75,11 +77,11 @@ How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The 
 If the site itself doesn't open, use the server's terminal:
 
 ```sh
-cd ~/isec-camera && sudo docker compose logs --tail 50 caddy control
+cd ~/isec-camera && sudo docker compose logs --tail 50 front caddy control
 sudo journalctl -u isec-camera-updater -n 50
 ```
 
-To update by hand: `git pull && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy`.
+To update by hand: `git pull && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
 
 Coming from a version with HLS:
 
@@ -115,7 +117,9 @@ Coming from a version with HLS:
 
 Anyone who has a view link can watch, so treat it like a password.
 
-**OBS.** Add a **Browser Source** for each player, paste the view link, and set the size of the player's quality: 854 × 480, or 1280 × 720 for 720p. Scale it in the scene; a larger source only makes OBS work harder. Leave **Shutdown source when not visible** off so that scene switches are instant. With no picture the source is transparent and shows no text.
+**OBS.** Choose the PD access on the board and press **Save OBS scenes**. In OBS: **Scene Collection, Import**, choose the file, then switch to **ISEC Camera**. It has a scene for each player and one with all of them, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
+
+To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. With no picture the source is transparent and shows no text.
 
 If a camera stutters in OBS, open its view link in Chrome on the same computer. If it is smooth there, the cause is OBS:
 
@@ -128,7 +132,7 @@ OBS's own bitrate setting doesn't touch what a Browser Source receives. It limit
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 Mbps at 720p, and one view from every player. Use station access for a smaller grid.
+Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p. A grid of 36 small tiles takes up to 13 Mbps, and one view from every player. Use station access for a smaller grid.
 
 **Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
 
@@ -197,7 +201,7 @@ On a player's page:
 ## Security
 
 - Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream and one mic are refused.
-- Only ports 80, 443 and 3478 are published. Docker's published ports bypass UFW, so nothing else is.
+- Only ports 80, 443 and 3478 are published. On 443, nginx passes website connections to Caddy still encrypted. It opens only connections to the relay, and those from programs that don't say what they want, which it encrypts again for Caddy. The video inside stays encrypted either way. Docker's published ports bypass UFW, so nothing else is.
 - Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
 - Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
 - Revoking PD access tells the player's browser to stop sending to it. Replacing or removing a player's link also makes every PD's page hang up, even if that player has altered their own page. A PD's page that can't reach the server drops all pictures after a minute, because it can no longer check who is allowed.
@@ -205,7 +209,7 @@ On a player's page:
 - Admins sign in with a password (scrypt) and a 6-digit code. Sessions use `__Host-` cookies, CSRF tokens and an exact Origin check. A browser that has signed in before has its own attempt limit for 90 days, so strangers' failed attempts can't lock it out. A new browser shares the limit of its network: if it says there were too many attempts, wait a minute or use another network.
 - Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
 - The ISEC API, in both directions, uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
-- Containers are read-only and drop all capabilities, except that Caddy and coturn may bind low ports. Control and coturn run without root.
+- Containers are read-only and drop all capabilities, except that Caddy, nginx and coturn may bind low ports and nginx may give up its group. Control and coturn run without root.
 - The relay (coturn) sends only between its own relay addresses, so it can't be used to reach this server's other services or anyone else. It needs a login that lasts at most 13 hours, given only to players who may go live and to PD access. Its key is its own, made from `DATA_KEY`, which it never sees. It keeps no logs.
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
 - The player's page judges the light before it takes pictures, but the comparison itself happens on the server: a result from the player's own browser could be faked.

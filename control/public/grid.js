@@ -1,9 +1,13 @@
 // The PD's live view: every camera in scope, or one of them full frame.
 import { createFeed } from './feed.js';
+import { createMemory, createRouter, waysFor } from './route.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 import { createRecording, dayFolder, pickTypes, testFolder } from './record-core.js';
 
-const KEY = 'grid-access', GRACE_MS = 60_000;
+const KEY = 'grid-access', GRACE_MS = 60_000, AWAY_MS = 5 * 60_000;
+// A tile this low is fine with a small picture. Not in OBS, where it goes on air, and not while recording.
+const SMALL_PX = 360;
+const memory = createMemory(localStorage);
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
 const tiles = new Map();
 let hash = location.hash, blocked = 'Open a view link from PD access.';
@@ -89,7 +93,8 @@ function tile(stream) {
   const name = el('span'), message = el('p'), sound = button('Turn sound on', () => { loud = !(loud && !video.muted); listen(); });
   const texts = single ? [message] : [el('figcaption', name), message, sound];
   const root = el('figure', ...texts);
-  let ice, over = false, video, loud = single;   // one camera on its own is for the broadcast, so its mic is on
+  const videos = [];   // two while one takes over from another
+  let ice, over = false, video, router, ways, playing, loud = single;   // one camera on its own is for the broadcast, so its mic is on
   if (single && !onAir) texts.push(sound);
   root.append(...texts.filter(x => !x.isConnected));
   sound.className = 'sound'; sound.hidden = true;
@@ -103,14 +108,25 @@ function tile(stream) {
   function say() { sound.hidden = !video; sound.textContent = video && !video.muted ? 'Turn sound off' : 'Turn sound on'; }
   /** What there is to record, or nothing. */
   function taped() { if (recording && feed.playing() && video?.srcObject) recording.add(stream, name.textContent, video.srcObject, video.videoHeight); }
+  const small = () => !single && !onAir && !recording && root.clientHeight * devicePixelRatio <= SMALL_PX;
+  /** Tries another way to this camera, and keeps it once it shows the picture. */
+  function change(to) {
+    feed.swap({ route: to, instead: playing }, worked => {
+      if (worked) { router.moved(to); memory.set(stream, to); return; }
+      const other = router.stuck(to, performance.now());
+      if (other !== undefined) change(other);
+    });
+  }
   const feed = createFeed({
-    open({ signal, onFail }) {
+    open({ signal, onFail, route, instead }) {
+      if (ways !== `${waysFor(ice)}`) { ways = `${waysFor(ice)}`; router = createRouter(waysFor(ice), memory.get(stream)); } else if (route === undefined) router.reset(router.route);
       const mine = video = el('video');
       video.muted = video.playsInline = video.autoplay = true;
       video.onresize = () => { if (video === mine) recording?.resized(stream, mine.videoHeight); };
-      root.insertBefore(video, texts[0]);
-      signal.addEventListener('abort', () => { mine.remove(); recording?.remove(stream); if (video === mine) { video = undefined; say(); } });
-      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail }).then(() => firstFrame(mine)).then(listen);
+      videos.push(mine); root.insertBefore(video, texts[0]);
+      signal.addEventListener('abort', () => { mine.remove(); videos.splice(videos.indexOf(mine), 1); if (video === mine) { recording?.remove(stream); video = videos.at(-1); say(); } });
+      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail, small, route: route ?? router.route, router, onRoute: change, instead })
+        .then(async view => { await firstFrame(mine); playing = view.id; listen(); });
     },
     onState(state, error) {
       message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error) : 'Connecting…';
@@ -137,12 +153,14 @@ function show(feeds, ice, text) {
 }
 const clear = text => show([], [], text);
 
-let timer, generation = 0, heard = performance.now();
+let timer, away = 0, generation = 0, heard = performance.now();
 async function refresh() {
   const current = ++generation;
   clearTimeout(timer);
   if (!link) return clear(blocked);
-  if (document.hidden && !single && !recording) return clear('');   // one camera keeps playing, so OBS scene switches are instant
+  // OBS hides a page whose scene isn't on, so there the cameras stay connected. A forgotten tab lets go of them after a while.
+  away = document.hidden ? away || performance.now() : 0;
+  if (away && !single && !onAir && !recording && performance.now() - away >= AWAY_MS) { clear(''); timer = 0; return; }
   try {
     const response = await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + link.token },
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) });
