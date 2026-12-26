@@ -26,6 +26,21 @@ jobs:
       - run: deploy/updater.test.sh
       - run: node --test deploy/watch.test.mjs
 
+  # A prototype for the PD's computer. Servers don't run it, so it doesn't hold a release back.
+  hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+      - run: go vet ./... && go test -race ./...
+        working-directory: hub
+
   # The whole stack in Docker, with real browsers: video, relay, revoking, recording.
   e2e:
     runs-on: ubuntu-latest

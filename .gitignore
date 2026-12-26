@@ -7,3 +7,5 @@ data/
 run/
 backups/
 .backup-key
+hub/hub
+*.exe

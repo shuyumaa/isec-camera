@@ -1,0 +1,351 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
+)
+
+// The site and one player behind it: answers every view and sends a numbered packet every 10 ms.
+type site struct {
+	*httptest.Server
+	mu                                  sync.Mutex
+	offers, renews, ended, plis, refuse int
+	small                               []bool
+	slow                                time.Duration
+	auth, origins, agents               map[string]bool
+	sdp                                 string
+	cams                                []*webrtc.PeerConnection
+}
+
+func newSite(t *testing.T) *site {
+	s := &site{auth: map[string]bool{}, origins: map[string]bool{}, agents: map[string]bool{}}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		switch {
+		case r.URL.Path == "/api/grid":
+			fmt.Fprint(w, `{"feeds":[],"ice":[]}`)
+		case r.Method == "DELETE":
+			s.ended++
+			w.WriteHeader(204)
+		case strings.HasPrefix(r.URL.Path, "/api/direct/"):
+			s.auth[r.Header.Get("Authorization")], s.origins[r.Header.Get("Origin")], s.agents[r.UserAgent()] = true, true, true
+			if s.refuse != 0 {
+				w.WriteHeader(s.refuse)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			s.sdp, s.small = string(body), append(s.small, r.URL.Query().Get("small") == "1")
+			if r.Method == "PATCH" {
+				s.renews++
+				fmt.Fprint(w, answer(t, s.cams[len(s.cams)-1], s.sdp))
+				return
+			}
+			s.offers++
+			time.Sleep(s.slow)
+			w.Header().Set("Location", fmt.Sprintf("%s/view-%d", r.URL.Path, s.offers))
+			w.WriteHeader(201)
+			fmt.Fprint(w, answer(t, s.camera(t), s.sdp))
+		default:
+			fmt.Fprintf(w, "%s %s", r.Host, r.URL.Path)
+		}
+	}))
+	t.Cleanup(func() {
+		s.Close()
+		for _, c := range s.cams {
+			c.Close()
+		}
+	})
+	return s
+}
+
+func (s *site) camera(t *testing.T) *webrtc.PeerConnection {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	track, _ := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000}, "v", "cam")
+	sender, err := pc.AddTrack(track)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			ps, _, err := sender.ReadRTCP()
+			if err != nil {
+				return
+			}
+			for _, p := range ps {
+				if _, ok := p.(*rtcp.PictureLossIndication); ok {
+					s.mu.Lock()
+					s.plis++
+					s.mu.Unlock()
+				}
+			}
+		}
+	}()
+	go func() {
+		for n := uint16(0); pc.ConnectionState() != webrtc.PeerConnectionStateClosed; n++ {
+			track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: n, Timestamp: uint32(n) * 900}, Payload: []byte{0x10, 0, 0, 0}})
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	s.cams = append(s.cams, pc)
+	return pc
+}
+
+func answer(t *testing.T, pc *webrtc.PeerConnection, offer string) string {
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
+		t.Error(err)
+		return ""
+	}
+	a, err := pc.CreateAnswer(nil)
+	if err != nil {
+		t.Error(err)
+		return ""
+	}
+	done := webrtc.GatheringCompletePromise(pc)
+	pc.SetLocalDescription(a)
+	<-done
+	return pc.LocalDescription().SDP
+}
+
+func (s *site) seen(what func() bool) func() bool {
+	return func() bool { s.mu.Lock(); defer s.mu.Unlock(); return what() }
+}
+
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(8 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never: " + what)
+		}
+	}
+}
+
+func run(t *testing.T, s *site) *httptest.Server {
+	u, _ := url.Parse(s.URL)
+	h := newHub(u)
+	h.linger = 200 * time.Millisecond
+	l := httptest.NewServer(h)
+	t.Cleanup(l.Close)
+	return l
+}
+
+// A page on this computer that watches.
+type page struct {
+	pc      *webrtc.PeerConnection
+	at      string
+	status  int
+	mu      sync.Mutex
+	packets int
+}
+
+func (p *page) got() int { p.mu.Lock(); defer p.mu.Unlock(); return p.packets }
+
+func send(t *testing.T, method, url, token, body string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Origin", url[:strings.Index(url, "/api")])
+	req.Header.Set("User-Agent", "Mozilla/5.0 (a browser)")
+	req.Header.Set("Content-Type", "application/sdp")
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func watch(t *testing.T, base, token, query string) *page {
+	t.Helper()
+	p := &page{}
+	p.pc, _ = webrtc.NewPeerConnection(webrtc.Configuration{})
+	t.Cleanup(func() { p.pc.Close() })
+	p.pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			if _, _, err := tr.ReadRTP(); err != nil {
+				return
+			}
+			p.mu.Lock()
+			p.packets++
+			p.mu.Unlock()
+		}
+	})
+	for _, k := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
+		p.pc.AddTransceiverFromKind(k, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+	}
+	o, _ := p.pc.CreateOffer(nil)
+	done := webrtc.GatheringCompletePromise(p.pc)
+	p.pc.SetLocalDescription(o)
+	<-done
+	r := send(t, "POST", base+"/api/direct/abcdefghijkl"+query, token, p.pc.LocalDescription().SDP)
+	defer r.Body.Close()
+	p.status, p.at = r.StatusCode, r.Header.Get("Location")
+	if r.StatusCode == 201 {
+		b, _ := io.ReadAll(r.Body)
+		if err := p.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: string(b)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+func TestOneViewForEverybodyHere(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	var pages [3]*page
+	var all sync.WaitGroup
+	for i := range pages {
+		all.Go(func() { pages[i] = watch(t, l.URL, "one", "") })
+	}
+	all.Wait()
+	for i, p := range pages {
+		if p.status != 201 || !regexp.MustCompile(`^/api/direct/abcdefghijkl/[\w-]+$`).MatchString(p.at) {
+			t.Fatal(i, p.status, p.at)
+		}
+		until(t, "a picture for each", func() bool { return p.got() > 50 })
+	}
+	s.mu.Lock()
+	if s.offers != 1 || !s.auth["Bearer one"] || !s.origins[s.URL] || !s.agents["Mozilla/5.0 (a browser)"] || len(s.origins) != 1 {
+		t.Error(s.offers, s.auth, s.origins, s.agents)
+	}
+	plis := s.plis
+	s.mu.Unlock()
+	// A page that comes later can only begin at a full picture, so it asks the player for one.
+	late := watch(t, l.URL, "one", "")
+	until(t, "a full picture for the one who comes later", s.seen(func() bool { return s.plis > plis }))
+	until(t, "a picture for them", func() bool { return late.got() > 20 })
+
+	for _, p := range append(pages[:], late) {
+		if s.seen(func() bool { return s.ended > 0 })() {
+			t.Fatal("ended while someone still watched")
+		}
+		if r := send(t, "DELETE", l.URL+p.at, "one", ""); r.StatusCode != 204 {
+			t.Error("leaving:", r.StatusCode)
+		}
+	}
+	until(t, "the player stops sending after the last one", s.seen(func() bool { return s.ended == 1 }))
+}
+
+// What the site lets through, from control/src/sdp.ts.
+func TestTheSiteAcceptsTheOffer(t *testing.T) {
+	s := newSite(t)
+	watch(t, run(t, s).URL, "one", "")
+	lines := strings.Split(strings.TrimSuffix(s.sdp, "\r\n"), "\r\n")
+	var media []string
+	for _, x := range lines {
+		if !regexp.MustCompile(`^[a-z]=`).MatchString(x) || regexp.MustCompile(`(?i)^a=(simulcast|rid|crypto|ssrc-group:SIM)\b|x-google-`).MatchString(x) {
+			t.Error("refused:", x)
+		}
+		if strings.HasPrefix(x, "a=fingerprint:") && !strings.HasPrefix(x, "a=fingerprint:sha-256 ") {
+			t.Error(x)
+		}
+		if strings.HasPrefix(x, "m=") {
+			media = append(media, strings.Fields(x)[0]+" "+strings.Fields(x)[2])
+		}
+	}
+	if fmt.Sprint(media) != "[m=video UDP/TLS/RTP/SAVPF m=audio UDP/TLS/RTP/SAVPF]" {
+		t.Error(media)
+	}
+}
+
+func TestAccessIsNeverShared(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	mine := watch(t, l.URL, "one", "")
+	until(t, "a picture", func() bool { return mine.got() > 5 })
+	s.mu.Lock()
+	s.refuse = 403
+	s.mu.Unlock()
+	if p := watch(t, l.URL, "two", ""); p.status != 403 {
+		t.Error("another access rides along:", p.status)
+	}
+	if r := send(t, "DELETE", l.URL+mine.at, "two", ""); r.StatusCode != 404 {
+		t.Error("another access ended the view:", r.StatusCode)
+	}
+	// What the site says goes to the page, which knows what to do about it.
+	s.mu.Lock()
+	s.refuse = 503
+	s.mu.Unlock()
+	if p := watch(t, l.URL, "three", ""); p.status != 503 {
+		t.Error(p.status)
+	}
+}
+
+func TestSmallOnlyWhileThatWillDoForAll(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	grid := watch(t, l.URL, "one", "?small=1")
+	until(t, "a picture", func() bool { return grid.got() > 5 })
+	obs := watch(t, l.URL, "one", "")
+	until(t, "the full picture", s.seen(func() bool { return fmt.Sprint(s.small) == "[true false]" && s.renews == 1 }))
+	send(t, "DELETE", l.URL+obs.at, "one", "")
+	until(t, "small again", s.seen(func() bool { return fmt.Sprint(s.small) == "[true false true]" }))
+	n := grid.got()
+	until(t, "the picture goes on", func() bool { return grid.got() > n+20 })
+}
+
+func TestTheEndOfTheCameraEndsEveryView(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	p := watch(t, l.URL, "one", "")
+	until(t, "a picture", func() bool { return p.got() > 5 })
+	s.cams[0].Close()
+	until(t, "the page notices", func() bool {
+		st := p.pc.ConnectionState()
+		return st == webrtc.PeerConnectionStateClosed || st == webrtc.PeerConnectionStateDisconnected || st == webrtc.PeerConnectionStateFailed
+	})
+	if q := watch(t, l.URL, "one", ""); q.status != 201 {
+		t.Error(q.status)
+	}
+	if s.offers != 2 {
+		t.Error("a new view of the camera:", s.offers)
+	}
+}
+
+// The player may take seconds to answer, and the page may have gone by then.
+func TestAViewNobodyWaitsForIsGivenBack(t *testing.T) {
+	s := newSite(t)
+	s.slow = 600 * time.Millisecond
+	l := run(t, s)
+	ctx, stop := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer stop()
+	req, _ := http.NewRequestWithContext(ctx, "POST", l.URL+"/api/direct/abcdefghijkl", strings.NewReader("v=0"))
+	if _, err := http.DefaultClient.Do(req); err == nil {
+		t.Fatal("answered too soon")
+	}
+	until(t, "given back", s.seen(func() bool { return s.offers == 1 && s.ended == 1 }))
+}
+
+func TestTheRestIsTheSite(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	r, err := http.Get(l.URL + "/pd/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	if string(b) != strings.TrimPrefix(s.URL, "http://")+" /pd/" {
+		t.Error(string(b))
+	}
+	// Another site can point its own name at this computer. It gets nothing.
+	req, _ := http.NewRequest("GET", l.URL+"/pd/", nil)
+	req.Host = "evil.example"
+	if r, _ := http.DefaultClient.Do(req); r.StatusCode != 403 {
+		t.Error(r.StatusCode)
+	}
+}
