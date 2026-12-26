@@ -2,9 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { dropStream, type Ctx } from '../app.js';
 import { requireAdmin, session } from './auth.js';
 import { newToken, isStreamId } from '../tokens.js';
+import type { Player } from '../db.js';
 import { dashboardPage, homePage } from '../views/pages.js';
 import { qrSvg } from '../qr.js';
 import { endsIn, matchInfo } from '../stations.js';
+import { names } from '../history.js';
+import { lastTest } from '../rehearsal.js';
 
 const UUID = /^[0-9a-f-]{36}$/;
 export const cleanName = (v: unknown, max = 48): string | null => {
@@ -26,15 +29,21 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
     const players = ctx.db.listPlayers().map(row => {
-      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoV: ctx.faces.photoVersion(row), vpn: ctx.vpn.summary(row) };
+      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoV: ctx.faces.photoVersion(row), vpn: ctx.vpn.summary(row), test: lastTest(ctx, row, now) };
       const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
-        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why } : {}) } };
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why, camera: sent.camera } : {}) } };
     });
     return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
       stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
+  });
+
+  app.get<{ Querystring: { before?: string } }>('/api/history', { preHandler: api }, async (req, reply) => {
+    const { before } = req.query;
+    if (before !== undefined && !/^\d{1,15}$/.test(before)) return reply.code(400).send({ error: 'bad request' });
+    return reply.headers(noStore).send({ entries: ctx.history.page(before === undefined ? undefined : Number(before)) });
   });
 
   // Everyone on ISEC, for adding some of them without a match.
@@ -57,6 +66,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const name = cleanName(known?.nickname ?? b.name);
     if (!name) return reply.code(400).send({ error: 'Enter a name between 1 and 48 characters.' });
     const { player, link } = create(name, ref);
+    ctx.history.by(req, `Added ${name}`);
     return reply.code(201).headers(noStore).send({ player, link, qr: qrSvg(link) });
   });
 
@@ -66,7 +76,9 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!Array.isArray(refs) || !refs.length || refs.length > 300 || !refs.every(r => typeof r === 'string')) return reply.code(400).send({ error: 'Choose up to 300 players.' });
     const chosen = [...new Set(refs as string[])].map(ref => ({ ref, name: cleanName(ctx.isec.player(ref)?.nickname) }));
     if (chosen.some(c => !c.name)) return reply.code(400).send({ error: gone });
-    return reply.code(201).headers(noStore).send({ ids: chosen.map(c => create(c.name!, c.ref).player.id) });
+    const ids = ctx.db.tx(() => chosen.map(c => create(c.name!, c.ref).player.id));
+    ctx.history.by(req, `Added ${names(chosen as { name: string }[])}`);
+    return reply.code(201).headers(noStore).send({ ids });
   });
 
   app.post<{ Params: { id: string } }>('/api/players/:id/rotate', { preHandler: api }, async (req, reply) => {
@@ -77,6 +89,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     ctx.db.rotatePlayerToken(p.id, hash, ctx.box.seal(token));
     ctx.vpn.forget(p.id);
     dropStream(ctx, p.stream);   // ends whatever used the old link
+    ctx.history.by(req, `Replaced the camera link of ${p.name}`);
     const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
     return reply.headers(noStore).send({ link, qr: qrSvg(link), player: ctx.db.playerById(p.id) });
   });
@@ -85,6 +98,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const allow = (req.body as { allow?: unknown } | undefined)?.allow;
     if (typeof allow !== 'boolean') return reply.code(400).send({ error: 'bad request' });
     if (!UUID.test(req.params.id) || !ctx.db.allowVpn(req.params.id, allow)) return reply.code(404).send({ error: 'not found' });
+    ctx.history.by(req, `${allow ? 'Allowed a VPN' : 'Blocked VPNs'} for ${ctx.db.playerById(req.params.id)!.name}`);
     return reply.send({ ok: true });
   });
 
@@ -93,11 +107,13 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const b = (req.body ?? {}) as Record<string, unknown>, { ids } = b;
     const what = (['muted', 'hidden'] as const).filter(k => typeof b[k] === 'boolean');
     if (!Array.isArray(ids) || !ids.length || ids.length > 300 || !ids.every(id => typeof id === 'string' && UUID.test(id)) || what.length !== 1) return reply.code(400).send({ error: 'bad request' });
-    const off = b[what[0]!] as boolean;
+    const off = b[what[0]!] as boolean, changed: Player[] = [];
     for (const id of ids as string[]) {
       const p = ctx.db.setAir(id, what[0]!, off);
+      if (p) changed.push(p);
       if (p && what[0] === 'hidden' && off) ctx.direct.cut(p.stream); else if (p) ctx.direct.wake(p.stream);
     }
+    if (changed.length) ctx.history.by(req, `${what[0] === 'muted' ? off ? 'Muted' : 'Unmuted' : off ? 'Hid the camera of' : 'Showed the camera of'} ${names(changed)}`);
     return reply.send({ ok: true });
   });
 
@@ -106,6 +122,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const enc = UUID.test(req.params.id) ? ctx.db.playerTokenEnc(req.params.id) : undefined;
     const token = enc ? ctx.box.open(enc) : null;
     if (!token) return reply.code(404).send({ error: 'not found' });
+    ctx.history.seen(req, `Opened the camera link of ${ctx.db.playerById(req.params.id)!.name}`);
     const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
     return reply.headers(noStore).send({ link, qr: qrSvg(link) });
   });
@@ -116,9 +133,11 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!p) return reply.code(404).send({ error: 'not found' });
     ctx.vpn.forget(p.id);
     dropStream(ctx, p.stream);
+    ctx.history.by(req, `Removed ${p.name}`);
     return reply.send({ ok: true });
   });
 
+  const viewerName = (id: string) => ctx.db.listViewers().find(v => v.id === id)?.name ?? '';
   app.post('/api/viewers', { preHandler: api }, async (req, reply) => {
     const b = (req.body ?? {}) as any;
     const name = cleanName(b.name);
@@ -133,6 +152,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 30) return reply.code(400).send({ error: 'Choose an expiry of up to 30 days.' });
     const { token, hash } = newToken();
     const v = ctx.db.createViewer(name, hash, stream, hours ? Date.now() + hours * 3600_000 : null, ctx.box.seal(token));
+    ctx.history.by(req, `Created the PD access ${name}`);
     return reply.code(201).headers(noStore).send({ viewer: v, token });
   });
 
@@ -140,11 +160,14 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     const enc = UUID.test(req.params.id) ? ctx.db.viewerTokenEnc(req.params.id) : undefined;
     const token = enc ? ctx.box.open(enc) : null;
     if (!token) return reply.code(404).send({ error: 'not found' });
+    ctx.history.seen(req, `Copied a link of the PD access ${viewerName(req.params.id)}`);
     return reply.headers(noStore).send({ token });
   });
 
   app.post<{ Params: { id: string } }>('/api/viewers/:id/revoke', { preHandler: api }, async (req, reply) => {
+    const name = viewerName(req.params.id);
     if (!UUID.test(req.params.id) || !ctx.db.revokeViewer(req.params.id)) return reply.code(404).send({ error: 'not found' });
+    ctx.history.by(req, `Revoked the PD access ${name}`);
     return reply.send({ ok: true });
   });
 }

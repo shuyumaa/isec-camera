@@ -68,7 +68,7 @@ describe('a player with a VPN', () => {
   it('can’t send the pictures through one either', async () => {
     const m = await start();
     m.at.ip = HOME;
-    const { id } = (await m.post('/api/player/check/begin', { token: m.token, device: m.d })).json();
+    const { id } = (await m.post('/api/player/check/begin', { token: m.token, device: m.d, consent: m.consent(m.token) })).json();
     m.at.ip = VPN;
     const r = await m.app.inject({ method: 'POST', url: '/api/player/check', remoteAddress: VPN, headers: { origin: 'https://cam.example.test', 'content-type': 'application/octet-stream', authorization: `Bearer ${m.token}`, 'x-device': m.d, 'x-check': id }, payload: Buffer.alloc(2 * FRAME_BYTES, 7) });
     expect(r.statusCode).toBe(403);

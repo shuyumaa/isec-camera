@@ -4,6 +4,7 @@ import type { Ctx } from '../app.js';
 import { verifyPassword, verifyTotp, newSessionId, hashSessionId, newDevice, deviceId, DEVICE_MS } from '../auth.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { loginPage } from '../views/pages.js';
+import { openTotp } from '../totp.js';
 
 export const COOKIE = '__Host-isec', DEVICE = '__Host-isec-device';
 const SESSION_MS = 12 * 3600_000;
@@ -52,7 +53,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     let pwOk: boolean;
     try { pwOk = await (device ? ctx.loginKnown : ctx.login).run(() => verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash)); }
     catch { return reply.code(503).header('Retry-After', '5').type('text/html').send(loginPage({ error: 'The server is busy. Try again in a few seconds.' }).v); }
-    const totpOk = !!admin && pwOk && verifyTotp(admin.totpSecret, b.totp, Date.now(), ctx.totpUsed, admin.id);
+    const totpOk = !!admin && pwOk && verifyTotp(openTotp(ctx.box, admin), b.totp, Date.now(), ctx.totpUsed, admin.id);
     // The per-account lock counts failures only and never blocks the right password + code: an attacker who
     // knows the username must not be able to keep the admin out (TOTP already makes guessing infeasible).
     const { id, hash } = newSessionId();
@@ -62,6 +63,7 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     }
     ctx.limit.loginUser.reset(userKey);
     if (device) ctx.limit.loginDevice.reset(device); else ctx.limit.login.reset(ipk);
+    ctx.history.add(admin.username, 'Signed in');
     const attributes = (ms: number) => `Path=/; HttpOnly; ${ctx.cfg.secureCookies ? 'Secure; ' : ''}SameSite=Strict; Max-Age=${ms / 1000}`;
     reply.header('Set-Cookie', [`${COOKIE}=${id}; ${attributes(SESSION_MS)}`, `${DEVICE}=${newDevice(ctx.cfg.dataKey, admin.id, Date.now())}; ${attributes(DEVICE_MS)}`]);
     return reply.code(303).header('Location', '/').send();

@@ -5,9 +5,16 @@ import type { FastifyInstance } from 'fastify';
 
 const TYPES: Record<string, string> = { txt: 'text/plain; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', woff2: 'font/woff2', ico: 'image/x-icon', png: 'image/png', webp: 'image/webp' };
 
+const dir = fileURLToPath(new URL('../public/', import.meta.url));
+/** Every script that these import, directly or not. Named in the page, a browser gets them all at once instead of one after another. */
+export function imports(scripts: string[]): string[] {
+  const all = new Set(scripts);
+  for (const f of all) for (const [, dep] of readFileSync(dir + f, 'utf8').matchAll(/^import .*? from '\.\/([a-z0-9-]+\.js)';/gm)) all.add(dep!);
+  return [...all].filter(f => !scripts.includes(f));
+}
+
 /** Serves files from ./public loaded into memory at boot. Requests never touch the filesystem. */
 export function registerStatic(app: FastifyInstance) {
-  const dir = fileURLToPath(new URL('../public/', import.meta.url));
   const files = new Map<string, { body: Buffer; type: string; etag: string }>();
   for (const f of readdirSync(dir)) {
     const ext = f.split('.').pop()!;

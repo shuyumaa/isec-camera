@@ -1,5 +1,5 @@
 import { fillAvatar } from './avatar-core.js';
-import { filterPlayers, stationOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from './board-core.js';
+import { filterPlayers, foundIn, stationOf, testedOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from './board-core.js';
 import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, region, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
 import { drawCard, fileName, toBlob, zip } from './card.js';
@@ -16,14 +16,14 @@ const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : 
 function makeRow(id) {
   const name = h('strong'), team = h('span'), seat = h('span', { class: 'seat' });
   const label = h('span', { class: 'badge' });
-  const status = h('td', { class: 'status' }, label);
+  const note = h('span', { class: 'note' }), status = h('td', { class: 'status' }, label, note);
   const values = ['Picture', 'Bitrate'].map(title => h('td', { 'data-title': title }));
   const qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
   const copyBtn = h('button', { class: 'btn ghost', onclick: () => copyLinks(id) }, icon('copy'), 'Copy view link');
   const mic = airButton('muted', 'mic'), cam = airButton('hidden', 'cam');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
     status, ...values, h('td', { class: 'air' }, mic.root, cam.root), h('td', { class: 'actions' }, qr, copyBtn));
-  return { root, name, team, seat, label, values, qr, copyBtn, mic, cam };
+  return { root, name, team, seat, label, note, values, qr, copyBtn, mic, cam };
 }
 
 /** Turns mics or cameras off for every viewer, or on again. `show` says for whom. */
@@ -54,11 +54,16 @@ function makeTeam(key) {
 const nameOf = p => p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
 const matchOf = p => p.seat ? state.stations.find(s => s.n === Number(p.seat[1]))?.match ?? null : null;
 
+/** A program that acts as a camera can show anything. */
+const virtual = name => !name || /virtual/i.test(name) ? name : `Virtual camera: ${name}`;
+const testedAt = at => new Date(at).toLocaleString([], new Date(at).toDateString() === new Date().toDateString() ? { timeStyle: 'short' } : { day: 'numeric', month: 'short' });
+
 function updateRow(row, p, status, access) {
   const live = p.live;
   put(row.name, nameOf(p)); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
   put(row.label, status.label);
-  row.label.dataset.state = status.warn ? 'warn' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
+  put(row.note, [...(live || !p.test ? [] : [...foundIn(p.test).slice(1), testedAt(p.test.at)]), virtual((live ?? p.test)?.camera)].filter(Boolean).join(', '));
+  row.label.dataset.state = status.warn ? 'warn' : status.done ? 'done' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
   const values = [
     live?.width ? `${live.width} × ${live.height}${live.fps ? `, ${live.fps} fps` : ''}` : '–',
@@ -248,9 +253,10 @@ function renderStations() {
         over ? act('Turn cameras back on', 'keep', 'Cameras can go live again') : ending ? act('Keep on', 'keep', 'Cameras stay on') : null, over ? null : end));
     }));
   }
+  const ready = n => { const { ok, of } = testedOf(state.players, n); return of ? `. ${ok} of ${of} tested` : ''; };
   for (const s of state.stations) put(document.querySelector(`[data-station="${s.n}"]`),
     s.endsIn === 0 ? 'Match over. Cameras are off.' : s.endsIn ? `Match over. Cameras stop in ${inTime(s.endsIn)}.`
-      : s.match?.status === 'live' ? `Live, ${s.match.score.join(' to ')}` : s.match?.status === 'completed' ? 'Match over. Cameras stay on.' : s.match ? 'Upcoming' : 'Cameras stay on.');
+      : s.match?.status === 'live' ? `Live, ${s.match.score.join(' to ')}` : s.match?.status === 'completed' ? 'Match over. Cameras stay on.' : s.match ? `Upcoming${ready(s.n)}` : 'Cameras stay on.');
 }
 
 // ---- people to check ----
@@ -270,7 +276,7 @@ function renderChecks() {
       pic(photoOf(p), `Photo of ${p.name}`, 'No photo', p.photo === 'own' ? 'Photo added by an admin' : 'ISEC photo'),
       pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'Now'),
       pic(`/api/checks/${c.id}/picture/turned`, `The same person, turned to the ${c.side === 'left' ? 'right' : 'left'}`, '', c.side === 'left' ? 'Should face right' : 'Should face left')),
-    h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null,
+    h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null, c.camera ? h('p', {}, h('span', { class: 'badge', 'data-state': 'warn' }, virtual(c.camera))) : null,
     h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
   }));
 }

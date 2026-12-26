@@ -57,8 +57,9 @@ export function totpAt(secret: string, ms: number): string { return hotp(base32D
 /** Accepts current ±1 step; rejects reuse of a step already accepted for `who`. */
 export interface TotpStore { get(who: string): number | undefined; set(who: string, step: number): unknown }
 
-export function verifyTotp(secret: string, code: unknown, nowMs: number, lastUsed: TotpStore, who: string): boolean {
-  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) return false;
+/** `secret` is null when it can't be opened: then no code is right. */
+export function verifyTotp(secret: string | null, code: unknown, nowMs: number, lastUsed: TotpStore, who: string): boolean {
+  if (!secret || typeof code !== 'string' || !/^\d{6}$/.test(code)) return false;
   const key = base32Decode(secret); const step = Math.floor(nowMs / 30_000);
   for (const d of [-1, 0, 1]) {
     const s = step + d;

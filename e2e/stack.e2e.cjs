@@ -32,14 +32,14 @@ const stunMapped = () => new Promise(resolve => {
   socket.send(request, 3478, '127.0.0.1');
 });
 /** Ten more frames presented within 3 s: the picture is moving, not just on screen. */
-const advancing = page => page.evaluate(() => new Promise(resolve => {
+const advancing = page => page.bringToFront().then(() => page.evaluate(() => new Promise(resolve => {   // behind another tab, Chromium may report no frames
   const video = document.querySelector('video');
   if (!video) return resolve(false);
   let n = 0;
   const frame = () => ++n >= 10 ? resolve(true) : video.requestVideoFrameCallback(frame);
   video.requestVideoFrameCallback(frame);
   setTimeout(resolve, 3000, false);
-}));
+})));
 (async () => {
   const user = 'e2e' + crypto.randomBytes(3).toString('hex');
   const out = execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', '--disable-warning=ExperimentalWarning', 'dist/cli.js', 'create-admin', user], { input: 'e2e-password-123\n' }).toString();
@@ -150,8 +150,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.ok(quiet); await cam.click('#mute');
   // Recording: into a real folder handle, in a file that plays back with both picture and sound.
   await grid.evaluate(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
-  await grid.mouse.move(220, 220); await grid.click('#bar button'); await sleep(4000); await grid.mouse.move(240, 240); await grid.click('#bar button');
-  await until(async () => (await grid.locator('#bar p').textContent()) === 'Saved.', 10000, 'recording saved');
+  await grid.mouse.move(220, 220); await grid.click('text=Record'); await sleep(4000); await grid.mouse.move(240, 240); await grid.click('text=Stop recording');
+  await until(async () => (await grid.locator('#bar p').first().textContent()) === 'Saved.', 10000, 'recording saved');
   const tape = await grid.evaluate(async () => {
     const files = [];
     for await (const day of (await navigator.storage.getDirectory()).values()) for await (const f of day.values()) files.push(await f.getFile());
@@ -162,6 +162,22 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal(tape.names.length, 1); assert.match(tape.names[0], /^E2E Player \d\d-\d\d-\d\d\.(mp4|webm)$/);
   assert.ok(tape.size > 50_000 && tape.seconds > 3 && tape.loud, 'the file holds the picture and the voice');
   ok('the mic plays in the live view, mute silences it, and Record writes a file with both');
+
+  // An ace in the game saves every camera, from before it until after.
+  {
+  const cfg = await (await ctx.request.get(BASE + '/api/observer/file', { headers: { authorization: 'Bearer ' + vGrid.token } })).text(), key = /"token" "([^"]+)"/.exec(cfg)[1];
+  const round = async kills => assert.equal((await ctx.request.post(BASE + '/api/observer', { headers: { 'user-agent': 'Valve/Steam HTTP Client 1.0 (730)', 'content-type': 'application/json' },
+    data: { map: { phase: 'live' }, round: { phase: 'live' }, allplayers: { '76561198000000001': { name: 'e2e player', team: 'T', state: { health: 100, round_kills: kills } } }, auth: { token: key } } })).status(), 200);
+  await grid.mouse.move(200, 220); await grid.click('text=Clip reactions'); await round(4); await sleep(3000); await round(5);
+  await until(async () => /^Saved .* E2E Player ace$/.test(await grid.locator('#bar p').last().textContent()), 20000, 'the clip of the ace');
+  const made = await grid.evaluate(async () => { for await (const day of (await navigator.storage.getDirectory()).values()) for await (const d of day.values()) if (d.kind === 'directory') { const out = []; for await (const f of d.values()) { const file = await f.getFile(); out.push([f.name, (await new AudioContext().decodeAudioData(await file.arrayBuffer())).duration]); } return [d.name, out]; } });
+  console.log('  clip:', JSON.stringify(made));
+  assert.match(made[0], /^\d\d-\d\d-\d\d E2E Player ace$/); assert.ok(made[1].length >= 1);
+  const secs = t => { const [h, m, s] = /(\d\d)-(\d\d)-(\d\d)/.exec(t).slice(1).map(Number); return h * 3600 + m * 60 + s; }, ace = secs(made[0]), files = made[1].map(([n, long]) => [secs(n) - ace, secs(n) - ace + long]);
+  assert.ok(Math.min(...files.map(f => f[0])) <= -2 && Math.max(...files.map(f => f[1])) >= 7, 'from before the ace until after it');
+  await grid.mouse.move(220, 220); await grid.click('text=Stop clips');
+  }
+  ok('an ace in the game saves a clip of every camera');
 
   // A slow test machine encodes fewer frames, and the board has to say so.
   await until(async () => {
@@ -206,7 +222,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await air({ muted: false }); await until(lit, 5000, 'and comes back');
   await air({ hidden: true });
   console.log(`  hidden after ${await heard(async () => (await second.locator('video').count()) === 0)} ms`);
-  assert.equal(await second.innerText(), 'Loud Player', 'the place and the name stay');
+  assert.deepEqual(await second.evaluate(f => [f.innerText, getComputedStyle(f.querySelector('.card')).visibility]), ['Loud Player', 'visible'], 'the place and the name stay, on the card');
   await air({ hidden: false }); await until(async () => (await second.locator('video').count()) === 1, 15000, 'shown again');
   await row.close();
 
@@ -330,6 +346,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await sleep(5000);
   assert.equal(await cutOff.locator('video').count(), 0);
   assert.match(await cutOff.locator('#notice').textContent(), /reach the server/);
+  assert.equal(await cutOff.locator('.card').evaluate(c => getComputedStyle(c).visibility), 'visible', 'with the card in its place');
   await cutOff.close(); await again.close();
   await rogue.close(); await victim.close();
   await api(`/api/players/${d.player.id}/revoke`, {});
@@ -367,6 +384,36 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal(await connected(cam), 0);
   await until(async () => (await grid.locator('video').count()) === 0, 10000, 'grid drops the camera');
   ok('removing the player ends the camera and every view of it');
+
+  // The day before: the end of the setup tries everything, through the relay, and the board has it before the player ever goes live.
+  const early = await open(b.link);
+  await early.evaluate(() => Object.defineProperty(MediaStreamTrack.prototype, 'label', { get: () => 'OBS Virtual Camera' }));
+  for (const step of ['welcome', 'place']) await early.locator(`[data-step=${step}] #setup .acts button`).first().click({ timeout: 15000 });
+  await says(early, '#su-h', 'Testing your camera and network', 'the test starts by itself');
+  const mine = async () => (await (await page.request.get(BASE + '/api/status')).json()).players.find(p => p.id === b.player.id);
+  const { test } = await until(async () => { const p = await mine(); return p.test && p; }, 40000, 'the board knows how it went');
+  console.log('  setup test:', JSON.stringify(test));
+  assert.ok(!test.problems.includes('relay') && test.width === 854 && test.kbps > 0);
+  assert.equal(test.camera, 'OBS Virtual Camera');
+  await says(early, '#su-h', test.problems.length ? 'to fix' : 'You’re all set', 'the player knows too');
+  assert.equal(await connected(early), 0, 'nothing is left open');
+  const line = page.locator('#board tr', { hasText: 'Other Player' });
+  await page.bringToFront();
+  await until(async () => (await line.locator('.badge').getAttribute('data-state')) === (test.problems.length ? 'warn' : 'done') && /OBS Virtual Camera/.test(await line.innerText()) && /\d:\d\d/.test(await line.innerText()), 10000, 'the board shows it');
+  await early.locator('#setup .acts button').last().click(); await early.click('#test');
+  await says(early, '#su-h', 'Testing your camera and network', 'and once more');
+  await until(async () => (await connected(early)) > 0, 15000, 'the second test sends');
+  await early.locator('#setup .acts button').first().click();
+  await until(async () => (await early.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live in the middle of a test');
+  assert.equal(await connected(early), 0, 'which ends the test');
+  await early.close();
+  ok('a player’s setup is tested through the relay before they go live, and the board shows how it went');
+
+  await page.goto(BASE + '/settings'); await page.locator('#older').click();
+  await until(async () => (await page.locator('#history li').count()) > 5, 10000, 'history');
+  const past = await page.locator('#history').innerText();
+  for (const what of ['Signed in', 'Added E2E Player', 'Revoked the PD access PD-a', 'Replaced the camera link of Tampered Player', 'Muted Loud Player', 'Hid IP addresses', 'Removed E2E Player']) assert.ok(past.includes(what), what);
+  ok('Settings shows what admins did');
 
   const req = ctx.request;
   for (const path of [`/hls/${vAll.token}/${b.player.stream}/index.m3u8`, `/lineup/${vAll.token}/index.m3u`, `/live/${b.player.stream}/whep`, '/internal/mtx-auth', '/static/hls.js'])
@@ -440,6 +487,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await kid.check('#setup .consent input'); await press('check', 1);
   const waiting = await until(pending, 30000, 'the admin is asked again');
   assert.deepEqual([waiting.note, waiting.picture], ['asked', true], 'asking for an admin sends a picture');
+  const agreed = execFileSync('docker', [...P, 'exec', '-T', 'control', 'node', 'dist/cli.js', 'consents']).toString().trim().split('\n').slice(1).map(l => l.split(',').slice(4, 6).join());
+  assert.deepEqual(agreed, ['"age","face"', '"age","admin"'], 'what they agreed to is kept');
   await api(`/api/checks/${waiting.id}`, { action: 'approve' });
   await press('welcome'); await press('place'); await press('ready');
   await until(async () => (await kid.locator('#state').getAttribute('data-state')) === 'live', 20000, 'live after the check');

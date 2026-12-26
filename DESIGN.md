@@ -15,6 +15,7 @@ All in `@layer tokens`, once for light and once for dark in a `prefers-color-sch
 | Accent (primary button, focus) | `#1b1b1b` | `#f1f1f1` |
 | Error (Live, armed) | `#c9303a` | `#ff705d` |
 | Warning badge | `#fae19e` with `#4b3900` | `#e2b623` at 24% with `#eec448` |
+| Done badge | `#c4ecd0` with `#0a4a20` | `#4cc97a` at 24% with `#8fe3ad` |
 | Border, control border | black at 8%, `#d4d4d4` | white at 10%, `#525252` |
 
 - **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. English only, as on ISEC. A player's Chinese name uses the system font.
@@ -26,7 +27,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 ## Components
 
 - **Button:** primary, secondary, ghost, destructive. One primary per view. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts. In a dialog, buttons share rows of two, and the destructive one has the last row to itself, so its question always fits.
-- **Badge:** Live is solid red. A quality problem is yellow. Offline is grey. The word is always there.
+- **Badge:** Live is solid red. A problem is yellow. Tested is green. Offline is grey. A second line under it holds the rest: a further problem, when it was tested, a virtual camera. The word is always there.
 - **Banner:** grey for information, yellow for a warning, light red for an error.
 - **Segmented control:** board filters, and front or back camera.
 - **Also:** field, select, dialog, toast, table in a card.
@@ -38,8 +39,9 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - **VPN:** a step of its own with Tally, no button. It names the country they connect from and goes on by itself.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, and on air for speaking.
 - **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
+- **Setup test:** runs by itself on the last step, in Tally's title. A pass changes nothing on the page; only what needs fixing is said.
 - **PD page:** numbered steps with one primary button, then what comes up during a match, then the links. No panels.
-- **Live view:** the grid is black, with names and controls. A view or team link goes on air as it is: 16:9, the name on black in the bottom left corner, a green border while they speak, no other text. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
+- **Live view:** the grid is black, with names and controls. A view or team link goes on air as it is: 16:9, the name on black in the bottom left corner, a green border while they speak, no other text. Without a picture, their ISEC cut-out stands on the bottom edge on flat ISEC blue (#0043ce), or the white logo sits in the middle, and the name stays where it was. It changes at once, without motion. **Record**, **Clip reactions** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
 - **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
 - **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. Each face is centred in its circle, measured like "Recent transfers" on ISEC. Without a photo the circle shows the name's first letter. The whole tile is the checkbox. Players already on the board are dimmed.
 
@@ -54,7 +56,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 - Sentence case. Say what happened and what to do next. The words to use are in PRODUCT.md.
 - Every page ends with the ISEC logo, "© 2026 International School Esports Committee. All rights reserved." (the current year) and, on the right, a link to ISEC. The camera page has no link, so nobody leaves it by accident. The live view has no footer, because it goes on air.
 - The middle of the logo's letters sits on the middle of the text. The plus sign rises above them.
-- The ISEC logo appears only in the footer, in the text colour, and on invite cards. The header shows Tally's face and "ISEC Camera".
+- The ISEC logo appears only in the footer, in the text colour, on invite cards, and on air for a player without a photo. The header shows Tally's face and "ISEC Camera".
 
 ## Tally
 

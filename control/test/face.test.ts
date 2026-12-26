@@ -126,7 +126,7 @@ describe('checking that it’s the player', () => {
     const m = await matchday([result(.1), result(.9)]), token = await m.token('M1-A1'), d = device();
     expect((await m.check(token, d, Buffer.alloc(10))).statusCode).toBe(409);
     expect((await m.check(token, d, Buffer.alloc(2 * FRAME * FRAME * 3 + 1))).statusCode).toBe(413);
-    const { id } = (await m.post('/api/player/check/begin', { token, device: d })).json();
+    const { id } = (await m.post('/api/player/check/begin', { token, device: d, consent: m.consent(token) })).json();
     const send = () => m.app.inject({ method: 'POST', url: '/api/player/check', headers: { origin: 'https://cam.example.test', 'content-type': 'application/octet-stream', authorization: `Bearer ${token}`, 'x-device': d, 'x-check': id }, payload: Buffer.alloc(2 * FRAME * FRAME * 3) });
     expect((await send()).statusCode).toBe(200);
     expect((await send()).statusCode).toBe(409);

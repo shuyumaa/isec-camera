@@ -25,28 +25,28 @@ export function lineupOf(station: number, a: FeedTeam, b: FeedTeam): Seat[] {
 export function seatLineup(ctx: Ctx, n: number, match: string, want: Seat[]) {
   const have = new Map(seats(ctx, n).map(p => [p.seat!, p]));
   const wanted = new Map(want.map(s => [s.seat, s]));
-  for (const [seat, p] of have) {
-    if (wanted.get(seat)?.ref === p.ref) continue;
-    ctx.db.revokePlayer(p.id);
-    dropStream(ctx, p.stream);
-    have.delete(seat);
-  }
-  for (const s of want) {
-    const name = `${s.seat} ${s.name}`, existing = have.get(s.seat);
-    if (existing) {
-      if (existing.name !== name || existing.team !== s.team) ctx.db.updateSeatLabel(existing.id, name, s.team);
-      continue;
+  const leaving = [...have].filter(([seat, p]) => wanted.get(seat)?.ref !== p.ref).map(([seat, p]) => { have.delete(seat); return p; });
+  ctx.db.tx(() => {
+    for (const p of leaving) ctx.db.revokePlayer(p.id);
+    for (const s of want) {
+      const name = `${s.seat} ${s.name}`, existing = have.get(s.seat);
+      if (existing) {
+        if (existing.name !== name || existing.team !== s.team) ctx.db.updateSeatLabel(existing.id, name, s.team);
+        continue;
+      }
+      const { token, hash } = newToken();
+      ctx.db.createSeatPlayer({ seat: s.seat, name, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
     }
-    const { token, hash } = newToken();
-    ctx.db.createSeatPlayer({ seat: s.seat, name, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
-  }
-  if (ctx.db.station(n)?.match !== match) ctx.db.saveStation({ n, match, status: ctx.isec.match(match)?.status ?? '', endsAt: null, keep: false });
+    if (ctx.db.station(n)?.match !== match) ctx.db.saveStation({ n, match, status: ctx.isec.match(match)?.status ?? '', endsAt: null, keep: false });
+  });
+  for (const p of leaving) dropStream(ctx, p.stream);   // only once the new lineup is saved
   wake(ctx, n);
 }
 
 export function clearStation(ctx: Ctx, n: number) {
-  for (const p of seats(ctx, n)) { ctx.db.revokePlayer(p.id); dropStream(ctx, p.stream); }
-  ctx.db.deleteStation(n);
+  const leaving = seats(ctx, n);
+  ctx.db.tx(() => { for (const p of leaving) ctx.db.revokePlayer(p.id); ctx.db.deleteStation(n); });
+  for (const p of leaving) dropStream(ctx, p.stream);
 }
 
 /** After a sync: a match that finished stops its cameras in a minute, and one that is reopened gets them back. */

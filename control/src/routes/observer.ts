@@ -21,7 +21,7 @@ export function observerRoutes(ctx: Ctx) {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
 
     // From CS2. The one POST without an Origin, because it isn't a browser: the key in the body is all that counts.
-    app.post('/api/observer', async (req, reply) => {
+    app.post('/api/observer', { bodyLimit: 64 * 1024 }, async (req, reply) => {
       const b = req.body as any, id = ctx.observer.owner(b?.auth?.token);
       if (!ctx.limit.observer.hit(id, req.ip)) return reply.code(429).send();
       if (!id) return reply.code(403).send();
@@ -39,6 +39,16 @@ export function observerRoutes(ctx: Ctx) {
       return look();
     });
 
+    /** Aces and clutches, for the view that saves clips of them. With `after`, once there is a new one. */
+    app.get('/api/observer/moments', async (req, reply) => {
+      const v = viewer(req), sent = (req.query as Record<string, unknown>).after, after = sent && Number.isSafeInteger(Number(sent)) ? Number(sent) : undefined;
+      if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
+      if (!v) return reply.code(403).send();
+      const look = () => ctx.observer.moments(v.id, players(v.scope), after);
+      if (after !== undefined && !look().moments.length && !await ctx.observer.wait(v.id, disconnected(reply), 'clips')) return reply.code(503).send();
+      return look();
+    });
+
     app.get('/api/observer/file', async (req, reply) => {
       const v = viewer(req);
       if (!v) return reply.code(403).send();
@@ -50,7 +60,7 @@ export function observerRoutes(ctx: Ctx) {
   "throttle" "0.1"
   "heartbeat" "10.0"
   "auth" { "token" "${ctx.observer.key(v.id)}" }
-  "data" { "provider" "1" "player_id" "1" }
+  "data" { "provider" "1" "player_id" "1" "map" "1" "round" "1" "allplayers_id" "1" "allplayers_state" "1" }
 }
 `);
     });

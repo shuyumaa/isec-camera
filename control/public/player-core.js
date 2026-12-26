@@ -25,6 +25,10 @@ export function source(pick) {
   return {};
 }
 
+const PROGRAMS = /virtual|manycam|vcam|loopback|dummy video|\b(obs|snap camera|ndi|xsplit|droidcam|iriun|epoccam|ivcam|camo|splitcam|youcam|mmhmm|nvidia broadcast)\b/i;
+/** The camera's name if it's a program, which can show anything, not only what a lens sees. Only a hint: whoever wants to can rename it. */
+export const virtualCamera = label => PROGRAMS.test(label ?? '') ? label : '';
+
 /** '' when the measured uplink can carry the target, 'slow' when it can't. */
 export const connectionWarning = (availableKbps, targetKbps) =>
   typeof availableKbps === 'number' && availableKbps < targetKbps * 0.9 ? 'slow' : '';

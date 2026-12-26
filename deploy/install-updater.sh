@@ -10,6 +10,8 @@ install -d -m 755 run run/status
 install -d -m 700 -o 1000 -g 1000 run/request          # the web server's user
 [[ -f run/status/auto ]] || echo on > run/status/auto
 
+command -v gpg >/dev/null || { echo "Backups need gpg. Run: apt install gpg" >&2; exit 1; }
+
 cat > /etc/systemd/system/isec-camera-updater.service <<UNIT
 [Unit]
 Description=ISEC Camera: requests from Settings, and updates
@@ -47,3 +49,4 @@ docker compose up -d --force-recreate --no-deps caddy front   # they only see ch
 systemctl enable -q --now isec-camera-updater.timer isec-camera-updater.path
 systemctl start isec-camera-updater.service || true
 echo "Done. Open Settings on the camera site to update, restart or read the logs."
+echo "Backups go to $ROOT/backups once a day. Save their key in your password manager: sudo cat $ROOT/.backup-key"

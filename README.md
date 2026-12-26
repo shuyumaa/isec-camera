@@ -18,7 +18,7 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
 - **Microphone.** The page asks for it together with the camera. It is heard only while a player is live, with a mute button. Without a mic, or if they refuse it, the camera goes live alone. It adds up to 0.05 Mbps.
-- **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer. See [Recording](docs/recording.md).
+- **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer, or only the seconds around aces and clutches. See [Recording](docs/recording.md).
 - **VPNs are blocked.** A player with one on is told to turn it off, and their camera stops until they do. The page then goes on by itself.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
 - **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes.
@@ -70,9 +70,9 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 
 ### Updates
 
-After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
+After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes, once the tests have passed there. GitHub then moves the branch `release` up to it, and the server follows that branch. It backs up first, and doesn't update by itself if that fails. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
 
-How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to `main` can therefore change what runs on the server, so protect that branch and use two-factor sign-in on GitHub.
+How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to this repository can therefore change what runs on the server: the tests stop mistakes, not someone who means harm. Use two-factor sign-in on GitHub.
 
 If the site itself doesn't open, use the server's terminal:
 
@@ -81,9 +81,39 @@ cd ~/isec-camera && sudo docker compose logs --tail 50 front caddy control
 sudo journalctl -u isec-camera-updater -n 50
 ```
 
-To update by hand: `git pull && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
+To update by hand: `sudo deploy/backup.sh; git pull --ff-only origin release && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
 
-Coming from a version with HLS:
+### Backups
+
+With the updater installed, the server saves the database and `.env` into one encrypted file in `backups/`, once a day and before each update. **Settings, Server** says when the last one was made. It keeps them for two weeks, and at most five from before updates. To make one now, run `sudo deploy/backup.sh`.
+
+**Two things are up to you,** because all of this is on the server's own disk:
+
+1. Save the key in your password manager: `sudo cat .backup-key`. Without it nobody can open a backup, you included.
+2. Copy the newest file to another computer now and then, and before a big match. Don't keep the key next to it.
+
+To go back to a backup:
+
+```sh
+sudo deploy/backup.sh restore backups/daily-2026-12-26-030000.tar.gpg --yes
+```
+
+On a new server, set up [DNS and the firewall](#deploy), clone this repository and run the same command with your copy of the file. It asks for the key and brings back `.env` too, so skip `deploy/init.sh`. Then run `sudo deploy/install-updater.sh`. Your own certificate in `certs/` isn't in the backup.
+
+Everything is then as it was at that moment. **Links and PD access that you replaced or revoked since work again,** so do that once more. The database from before the restore stays in the `control_data` volume as `isec-camera.db.before-restore`.
+
+### Alerts
+
+GitHub can look at the site from outside, twice an hour from 08:00 to midnight in China, and tell a chat when the page, the certificate or the relay breaks and when it works again. In the repository's **Settings, Secrets and variables, Actions**:
+
+1. Add the variable `SITE`: `cam.isec.net.cn`.
+2. Add the secret `ALERT_WEBHOOK`: the webhook address of a Discord channel, or of a Feishu, WeCom or DingTalk group robot.
+3. Under **Actions, Watch**, choose **Run workflow** once to try it.
+
+GitHub runs it late when it is busy, and it takes about 960 of a private repository's free minutes a month. Another computer can do it instead, but not the server itself: see the top of `deploy/watch.mjs`.
+
+### Coming from a version with HLS
+
 
 - `--remove-orphans` stops the old MediaMTX container.
 - HLS links and playlists no longer work. Give the PD view links instead.
@@ -98,6 +128,8 @@ Coming from a version with HLS:
 **Add someone without a match.** **Add players** on the board shows everyone on ISEC, team by team. Tick as many as you like. **Not on ISEC** adds a name of your own.
 
 **Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
+
+**The day before.** Ask players to open their link on the network they will use and follow the setup. It ends with a test of camera, light, mic, upload and relay, for about ten seconds. The board then says **Tested**, or what to fix, and **Matches** counts who is ready. A test counts for two days.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
@@ -119,15 +151,15 @@ Coming from a version with HLS:
 
 Anyone who has one of these links can watch, so treat it like a password.
 
-Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air.
+Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air. Without a picture, the player's ISEC photo stands on ISEC blue instead, or the ISEC logo if they have no confirmed photo. A photo an admin added never goes on air.
 
 **Muting and hiding.** On the board, the microphone and camera on a player's row turn their mic or picture off for every viewer, and on again. **Mute team** does it for a whole team. A mute stops the sound at the player's own browser and tells them. A hidden camera disappears from every view within a second, and the player stays live. Only admins can do this.
 
 **OBS.** Send the PD their **PD link**. It opens the setup guide, where **Save OBS scenes** gives a file with a scene for all cameras, the observed player, each team and each player, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
 
-**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player's name and Steam ID to this server, and nothing else. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
+**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player, the round, and all ten players' names, Steam IDs, health and kills to this server. The server uses the rounds only for [clips of aces and clutches](docs/recording.md#clips) and doesn't store them. A file from before December 2026 lacks the rounds: save it again. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
 
-To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. With no picture a player's source is transparent and shows no text.
+To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. **Observed player** is transparent while nobody is watched.
 
 If a camera stutters in OBS, open its view link in Chrome on the same computer. If it is smooth there, the cause is OBS:
 
@@ -144,11 +176,15 @@ Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and follow
 
 **Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
 
-**Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record**. See [Recording](docs/recording.md).
+**Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record** or **Clip reactions**. See [Recording](docs/recording.md).
+
+**One upload per player.** Each source and page is another upload for the player, and a phone sends three at most. [The hub](hub/README.md), a prototype for the PD's computer, receives each camera once and shares it.
 
 **VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow VPN**. **Settings, Block VPNs** also shows what the server makes of your own connection, so you can try a VPN yourself. Clearing it turns the rule off for everyone.
 
 **What the board says about a poor picture.** *Slow camera*: usually a dark room, so add light. *Slow upload* and *Unstable network*: move closer to the router or use a cable. *Slow device*: close other programs or choose a lower quality. The player's page says the same.
+
+**Who did what.** **Settings, History** lists what admins did in the last 90 days, such as opening a camera link, approving a player or revoking access.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
 
@@ -174,12 +210,12 @@ Choose how in **Settings**:
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
 - Players see their own ISEC photo and name at the top of their page.
 - Photos from ISEC are fetched ahead of time, and an admin's browser keeps them until the photo changes or the admin signs out.
-- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
+- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Backups from before then still hold it, for up to two weeks. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
 - One check takes about 1 second of one core, or 0.15 seconds when the pictures can't be used, and runs beside the web server, one at a time. At most six wait; after that an admin decides. The engine uses about 270 MB while it runs. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
-- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera such as OBS's. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
+- **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a program. When the camera's name is that of a known one, such as OBS Virtual Camera, the board and the check show it, but a name is easy to change. Someone skilled enough to copy the browser's stored key to another computer on the same network could get past the device rule.
 - **How well it works.** In small trials, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. All 10 real people in openly licensed clips passed, and none of 6 printed photos did: the turn stopped all six, while the model alone missed one. It hasn't been tried on phone or laptop screens. Hold one up yourself, and try your own players' photos, before you rely on it. The [models](control/models/README.md) are open source.
-- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
+- **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. The server keeps who agreed, to what and when, and takes no pictures without it: [the record and the wording](docs/consent.md). China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
 ### VPNs
 
@@ -225,7 +261,8 @@ On a player's page:
 - Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
 - Only a player's page may ask for the camera and the mic. Copying and developer tools: [above](#copying-screenshots-and-developer-tools).
 - There are no access logs.
-- Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
+- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: make a new admin as in [Deploy](#deploy), step 6, under another name.
+- [Back up](#backups) the database and `.env`. Without them you have to send lineups and create access again.
 
 ## Latency and pressure tests
 
@@ -241,6 +278,8 @@ Last result, on a 4-core test machine with 72 players and 3 PDs watching everyon
 (cd control && npm ci && npm run build && npm test)   # unit and integration tests
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
 deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
+deploy/backup.test.sh                                 # backup and restore, after the build above
+node --test deploy/watch.test.mjs                     # the alerts
 node design/mascot/draw.cjs                           # paints Tally again after a change to tally.js
 ```
 

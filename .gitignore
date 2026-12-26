@@ -5,3 +5,7 @@ dist/
 .env
 data/
 run/
+backups/
+.backup-key
+hub/hub
+*.exe

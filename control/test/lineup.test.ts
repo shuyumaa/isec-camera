@@ -23,7 +23,7 @@ describe('PD access', () => {
       const grid = () => app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + token } });
       const response = await grid();
       expect(response.json().feeds).toEqual(allowed.map(p => ({ stream: p.stream,
-        name: p.seat ? 'River' : 'Solo', seat: p.seat, team: p.team, muted: false, hidden: false, live: false, version: expect.any(String), endsIn: null })));
+        name: p.seat ? 'River' : 'Solo', seat: p.seat, team: p.team, muted: false, hidden: false, live: false, version: expect.any(String), endsIn: null, photo: null })));
       expect(response.body).not.toContain('secret-ref');
       for (const p of [...players,manual]) {
         expect(db.viewerAllows(hashToken(token), p.stream)).toBe(allowed.includes(p));

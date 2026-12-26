@@ -23,6 +23,26 @@ ISEC 2026-12-26/
 - **Keep the page open.** It keeps recording behind other windows. Closing it asks first.
 - **Load.** Each camera is encoded again. In a test, ten at 480p took about one extra processor core, so record on another computer if the one with OBS is busy.
 
+## Clips
+
+**Clip reactions** saves every camera whenever somebody aces or wins a clutch (the last one standing against two or more), from at least 15 seconds before, if it was on by then, until 8 seconds after. **Clip now** does the same at any moment.
+
+1. On the PC that spectates, save the file for CS2 from the PD link again, and restart the game.
+2. Open the grid link, move the mouse, press **Clip reactions** and choose a folder.
+3. It says **Waiting for CS2** until the first report from the game arrives.
+
+```
+ISEC 2026-12-26/
+  19-05-25 Kestrel ace/
+    M1-A1 Kestrel 19-05-00.mp4
+    M1-B1 Moss 19-05-00.mp4
+```
+
+- Moments that follow each other closely share one folder. A camera that reconnected or changed size has two files.
+- The last minute of each camera waits in the browser's memory, about 15 MB each at 480p. It is written only when there is a clip.
+- It can run together with **Record**. Each encodes every camera, so the load doubles.
+- It has been tested with messages in Valve's format, not yet with the game itself. Keep **Clip now** at hand the first time.
+
 ## Where to save
 
 | | How | Watch out |

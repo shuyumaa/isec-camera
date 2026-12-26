@@ -22,4 +22,54 @@ jobs:
         working-directory: control
       - run: npm run build && npm test
         working-directory: control
+      - run: deploy/backup.test.sh   # needs the build above
       - run: deploy/updater.test.sh
+      - run: node --test deploy/watch.test.mjs
+
+  # A prototype for the PD's computer. Servers don't run it, so it doesn't hold a release back.
+  hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+      - run: go vet ./... && go test -race ./...
+        working-directory: hub
+
+  # The whole stack in Docker, with real browsers: video, relay, revoking, recording.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock --prefix e2e playwright@1.63.0 && npx --prefix e2e playwright install --with-deps chromium
+      - run: e2e/run.sh
+
+  # Servers install the branch `release` (deploy/updater.sh), so what fails above never reaches them.
+  release:
+    needs: [test, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Move release up to this commit
+        run: |
+          # Never forced: if a newer commit got there first, that one stays.
+          git push origin "$GITHUB_SHA:refs/heads/release" && exit 0
+          git fetch -q origin '+refs/heads/release:refs/remotes/origin/release'
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/release && echo "A newer commit is out already."

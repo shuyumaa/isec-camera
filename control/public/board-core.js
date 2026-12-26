@@ -1,10 +1,19 @@
 // Board logic without DOM. Unit-tested in Node.
 // What the player's page says is holding the picture back.
 const SLOW = { camera: 'Slow camera', upload: 'Slow upload', device: 'Slow device', network: 'Unstable network' };
-export function feedStatus(live, now, check, vpn) {
+// What a player's own test found, worst first.
+const FOUND = { relay: 'Video blocked', upload: SLOW.upload, network: SLOW.network, camera: SLOW.camera, light: 'Poor light', mic: 'No mic' };
+export const foundIn = test => (test?.problems ?? []).map(k => FOUND[k]);
+/** How many of a station's players are live or have tested their setup without a problem. */
+export function testedOf(players, station) {
+  const here = players.filter(p => p.seat?.startsWith(`M${station}-`));
+  return { ok: here.filter(p => p.live || p.test && !p.test.problems.length).length, of: here.length };
+}
+export function feedStatus(live, now, check, vpn, test) {
   if (!live && vpn?.state === 'on') return { label: 'VPN on', kind: 'offline', attention: true, warn: true };
   if (!live && check === 'review') return { label: 'Needs a check', kind: 'offline', attention: true, warn: true };
   if (!live && check === 'refused') return { label: 'Refused', kind: 'offline', attention: true, warn: true };
+  if (!live && test) { const [worst] = foundIn(test); return worst ? { label: worst, kind: 'offline', attention: true, warn: true } : { label: 'Tested', kind: 'offline', attention: false, done: true }; }
   if (!live) return { label: 'Offline', kind: 'offline', attention: false };
   const issue = label => ({ label, kind: 'issue', attention: true });
   if (live.width && Math.min(live.width, live.height) < 240) return issue(SLOW[live.why] ?? 'Low resolution');
@@ -46,7 +55,7 @@ export function filterPlayers(players, now, station, search, filter) {
   for (const p of players) {
     if (station && station !== stationOf(p)) continue;
     if (query && ![p.name, p.team, p.seat].some(s => s?.toLowerCase().includes(query))) continue;
-    const status = feedStatus(p.live, now, p.check, p.vpn);
+    const status = feedStatus(p.live, now, p.check, p.vpn, p.test);
     const matches = { all: true, live: !!p.live, offline: !p.live, attention: status.attention };
     for (const key in matches) if (matches[key]) counts[key]++;
     if (matches[filter]) visible.push({ p, status });
