@@ -64,7 +64,9 @@ export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
 
     (async () => {
       preferCodecs(pc.addTransceiver('video', { direction: 'recvonly' }), RTCRtpReceiver);
-      pc.ontrack = e => { video.srcObject = media = new MediaStream([e.track]); };
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+      // One stream for both, so that the voice stays with the lips. A player page from before mics sends no sound.
+      pc.ontrack = e => { if (media) media.addTrack(e.track); else video.srcObject = media = new MediaStream([e.track]); };
       await pc.setLocalDescription();
       await iceGathered(pc);
       if (closed) return;

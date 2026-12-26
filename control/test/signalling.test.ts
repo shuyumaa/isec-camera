@@ -7,7 +7,7 @@ import { makeCtx, buildApp, dropStream } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { hashToken, newToken } from '../src/tokens.js';
 import { iceServers } from '../src/turn.js';
-import { hideAddresses } from '../src/sdp.js';
+import { hideAddresses, isCameraSdp } from '../src/sdp.js';
 import { ORIGIN, login, sdp, setup, testConfig } from './helpers.js';
 
 const SDP = sdp(), ANSWER = sdp('a=sendonly\r\n');
@@ -44,7 +44,7 @@ async function connect(m: Awaited<ReturnType<typeof mk>>) {
 describe('player session', () => {
   it('gives the page a name, and neither a relay login nor anywhere to upload to', async () => {
     const m = await mk();
-    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, photo: null, match: null, endsIn: null, check: null });
+    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, photo: null, match: null, endsIn: null, check: null, vpn: false });
   });
 });
 
@@ -282,14 +282,17 @@ describe('signalling', () => {
 });
 
 describe('what a browser may send', () => {
-  const X = 'm=video 9 UDP/TLS/RTP/SAVPF 96\r\n';
+  const X = 'm=video 9 UDP/TLS/RTP/SAVPF 96\r\n', A = 'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
   it.each([
     ['a bitrate floor that would override congestion control', sdp('a=fmtp:96 profile-level-id=42e01f;X-Google-Min-Bitrate=40000\r\n')],
     ['simulcast', sdp('a=rid:h recv\r\na=rid:l recv\r\na=simulcast:recv h;l\r\n')],
     ['simulcast after a bare line feed', sdp('a=mid:0\na=simulcast:recv h;l\n')],
     ['a rid alone', sdp('a=rid:h recv\r\n')],
     ['a second video', sdp(X)],
-    ['audio as well', sdp('m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n')],
+    ['a second mic', sdp(A + A)],
+    ['sound without a picture', SDP.replace(/m=video.*\r\n/, A)],
+    ['sound before the picture', SDP.replace(/(m=video.*\r\n)/, A + '$1')],
+    ['unencrypted sound', sdp(A.replace('UDP/TLS/RTP/SAVPF', 'RTP/AVP'))],
     ['a data channel as well', sdp('m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n')],
     ['no media', SDP.replace(/m=video.*\r\n/, '')],
     ['unencrypted video', SDP.replace('UDP/TLS/RTP/SAVPF', 'RTP/AVP')],
@@ -306,6 +309,13 @@ describe('what a browser may send', () => {
     expect((await m.answer({ id: 'a', sdp: body })).statusCode).toBe(400);
     expect(m.ctx.direct.online(m.p.stream)!.views).toBe(0);
   });
+});
+
+it('takes one mic with the picture', () => {
+  const both = sdp('m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtcp:9 IN IP4 203.0.113.9\r\n');
+  expect(isCameraSdp(both)).toBe(true);
+  expect(isCameraSdp(SDP)).toBe(true);   // a page from before mics
+  expect(hideAddresses(both.replace('m=audio 9', 'm=audio 50123'))).not.toMatch(/203\.0\.113\.9|50123/);
 });
 
 describe('what viewers and the admin see', () => {

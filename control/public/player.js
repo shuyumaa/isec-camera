@@ -1,4 +1,4 @@
-import { acquire, createEaser, connectionWarning, limitEncoding, post, sending, sendingAdvice } from './player-core.js';
+import { acquire, acquireMic, createEaser, connectionWarning, limitEncoding, post, sending, sendingAdvice, zone } from './player-core.js';
 import { createSharer } from './direct.js';
 import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
@@ -64,7 +64,7 @@ async function showMe() {
 async function init() {
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return fatal('noLink');
-  const r = await post('/api/player/session', { token, device }).catch(() => null);
+  const r = await post('/api/player/session', { token, device, zone }).catch(() => null);
   if (r?.status === 429) { setTimeout(init, 10_000); return; }   // busy venue NAT: try again, never a dead end
   if (!r?.ok) return fatal(r?.status === 404 ? 'badLink' : 'offline');
   session = r.body;
@@ -72,8 +72,8 @@ async function init() {
   showMe();
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
-  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, goLive: start });
-  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, tune: applyEncoding, onEnd: ended, onEnding: ending,
+  setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, askMic, goLive: start });
+  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => mic, tune: applyEncoding, onEnd: ended, onEnding: ending,
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   if (!setup.begin()) await openCamera();
@@ -103,7 +103,11 @@ $('retry').onclick = () => {
 
 async function listCameras() {
   if (opening || revoked || !navigator.mediaDevices.enumerateDevices) return;
-  const devs = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput');
+  const all = await navigator.mediaDevices.enumerateDevices().catch(() => []), devs = all.filter(d => d.kind === 'videoinput');
+  // Named only once the mic is allowed. Chrome lists the default one twice.
+  const mics = all.filter(d => d.kind === 'audioinput' && d.label && !['default', 'communications'].includes(d.deviceId));
+  $('mic').replaceChildren(...mics.map(d => { const o = new Option(d.label, d.deviceId); o.selected = d.deviceId === (mic?.getSettings().deviceId ?? micPick); return o; }));
+  $('mic-f').hidden = mobile || mics.length < 2;
   const current = stream?.getVideoTracks()[0]?.getSettings().deviceId;
   ui.cam.replaceChildren(...devs.map((d, i) => { const o = new Option(d.label || `${t('camera')} ${i + 1}`, d.deviceId); o.selected = d.deviceId === current; return o; }));
   ui.cam.disabled = devs.length < 2 || opening || revoked;
@@ -118,8 +122,54 @@ function releaseCamera() {
   ui.video.srcObject = null;
 }
 
+// ---- the mic: on only while live ----
+const MIC = 'isec-cam-mic';
+let mic = null, muted = false, micPick = '', micTry = 0;
+try { micPick = localStorage.getItem(MIC) ?? ''; } catch { /* the default one */ }
+const hear = () => acquireMic(c => navigator.mediaDevices.getUserMedia(c), micPick);
+
+/** During setup, so that the question doesn't come at the moment they go live. */
+async function askMic() {
+  try { (await hear()).getTracks().forEach(tr => tr.stop()); listCameras(); } catch { /* going live asks again, and says why */ }
+}
+function releaseMic() {
+  micTry++; mic?.stop(); mic = null;
+  for (const s of sharer?.voices() ?? []) s.replaceTrack(null).catch(() => {});
+  showMic();
+}
+/** The camera never waits for it: without a mic, they are live with the picture alone. */
+async function openMic() {
+  releaseMic();
+  const mine = micTry;
+  let why = '';
+  try {
+    const got = (await hear()).getAudioTracks()[0];
+    if (mine !== micTry) return got.stop();
+    mic = got;
+    mic.contentHint = 'speech'; mic.enabled = !muted;
+    mic.addEventListener('ended', () => { if (mic === got) releaseMic(); });
+    for (const s of sharer.voices()) s.replaceTrack(mic).catch(() => {});
+    listCameras();
+  } catch (e) { if (mine !== micTry) return; why = e?.name === 'NotAllowedError' ? 'mic-blocked' : 'mic-none'; }
+  showMic(why);
+}
+function showMic(why = '') {
+  $('mute').hidden = !live;
+  $('mute').textContent = t(!mic ? 'mic-on' : muted ? 'unmute' : 'mute');
+  $('mic-why').textContent = live && why ? t(why) : '';
+}
+$('mute').onclick = () => { if (!mic) { muted = false; openMic(); return; } muted = !muted; mic.enabled = !muted; showMic(); };
+$('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem(MIC, micPick); } catch { /* until a reload */ } if (live) openMic(); };
+
+// Another window is in front, such as the game or a capture program: the camera goes on, but its picture isn't on show.
+const look = () => { const away = live && !mobile && !document.hasFocus(); document.documentElement.toggleAttribute('data-away', away); $('away').hidden = !away; };
+for (const type of ['focus', 'blur']) addEventListener(type, look);
+
+let closed = false;
+document.addEventListener('tools-open', () => { closed = true; stop(); releaseCamera(); keepAwake(); });   // protect.js
+
 async function openCamera() {
-  if (opening || revoked) return;
+  if (opening || revoked || closed) return;
   opening = true;
   ui.go.disabled = !live;
   ui.cam.disabled = ui.quality.disabled = true;
@@ -130,7 +180,7 @@ async function openCamera() {
   releaseCamera();
   try {
     stream = await acquire(c => navigator.mediaDevices.getUserMedia(c), pick, ui.quality.value);
-    if (revoked) { releaseCamera(); return; }
+    if (revoked || closed) { releaseCamera(); return; }
     const track = stream.getVideoTracks()[0];
     track.contentHint = 'motion';
     track.addEventListener('ended', () => {
@@ -195,7 +245,7 @@ async function ease() {
 
 /** Another device took over, or the link is off. */
 function ended(why) {
-  if (why === 'over' || why === 'check') { stop(); return why === 'over' ? setup.over() : setup.recheck(); }
+  if (why === 'over' || why === 'check' || why === 'vpn') { stop(); return { over: () => setup.over(), check: () => setup.recheck(), vpn: () => setup.vpn() }[why](); }
   revoked = why === 'revoked'; stop();
   if (!revoked) return say('replaced', 'warn');
   releaseCamera(); keepAwake();
@@ -244,12 +294,13 @@ async function comeBack() {
   await new Promise(r => setTimeout(r, 1000));
   const track = stream?.getVideoTracks()[0];
   if (!document.hidden && track && (track.readyState === 'ended' || track.muted)) await openCamera();
+  if (!document.hidden && live && mic && (mic.readyState === 'ended' || mic.muted)) openMic();
   if (msgKey === 'paused') say('');
 }
 
 function start() {
-  if (!stream || opening || revoked) return;
-  live = true;
+  if (!stream || opening || revoked || closed) return;
+  live = true; openMic(); look();
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
   statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 1000);
   online = false; views = 0;
@@ -258,7 +309,7 @@ function start() {
 }
 
 function stop() {
-  live = false; endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
+  live = false; releaseMic(); look(); endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
   measured = null; lastReport = 0; $('stats').hidden = true;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
   ui.go.disabled = opening || !stream;

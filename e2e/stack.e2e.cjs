@@ -46,7 +46,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const secret = /secret: ([A-Z2-7]+)/.exec(out)[1];
   ok('admin created via CLI');
 
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--remote-debugging-port=9334'] });
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await ctx.newPage();
   await page.goto(BASE + '/login');
@@ -131,6 +131,30 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.notEqual(wire.type, 'relay');
   const seen = await until(async () => { const l = await live(a.player.id); return l?.views === 1 && l.kbps > 0 && l.width ? l : null; }, 30000, 'admin sees the view');
   assert.equal(Math.min(seen.width, seen.height), 480, 'default quality is 480p even on a 4K-capable camera');
+  // Their mic arrives with the picture, silent until the PD asks for it.
+  const voice = p => p.evaluate(async () => { let heard = 0; (await window.connections()[0].getStats()).forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'audio') heard = r.totalAudioEnergy; }); return heard; });
+  await until(async () => (await voice(grid)) > 0, 15000, 'the mic is heard');
+  assert.equal(await grid.locator('video').evaluate(v => v.muted), true, 'the grid starts silent');
+  await grid.mouse.move(200, 200); await grid.click('.sound');
+  await until(() => grid.locator('video').evaluate(v => !v.muted && !v.paused), 5000, 'sound on');
+  await cam.click('#mute');
+  const quiet = await until(async () => { const before = await voice(grid); await sleep(1500); return (await voice(grid)) === before; }, 15000, 'muted');
+  assert.ok(quiet); await cam.click('#mute');
+  // Recording: into a real folder handle, in a file that plays back with both picture and sound.
+  await grid.evaluate(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+  await grid.mouse.move(220, 220); await grid.click('#bar button'); await sleep(4000); await grid.mouse.move(240, 240); await grid.click('#bar button');
+  await until(async () => (await grid.locator('#bar p').textContent()) === 'Saved.', 10000, 'recording saved');
+  const tape = await grid.evaluate(async () => {
+    const files = [];
+    for await (const day of (await navigator.storage.getDirectory()).values()) for await (const f of day.values()) files.push(await f.getFile());
+    const v = document.createElement('video'), sound = await new AudioContext().decodeAudioData(await files[0].arrayBuffer());
+    return { names: files.map(f => f.name), size: files[0].size, seconds: sound.duration, loud: sound.getChannelData(0).some(x => Math.abs(x) > .01), plays: v.canPlayType(files[0].type) !== '' };
+  });
+  console.log('  recording:', JSON.stringify(tape));
+  assert.equal(tape.names.length, 1); assert.match(tape.names[0], /^E2E Player \d\d-\d\d-\d\d\.(mp4|webm)$/);
+  assert.ok(tape.size > 50_000 && tape.seconds > 3 && tape.loud, 'the file holds the picture and the voice');
+  ok('the mic plays in the live view, mute silences it, and Record writes a file with both');
+
   // A slow test machine encodes fewer frames, and the board has to say so.
   await until(async () => {
     const said = (await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()).trim(), { fps } = await live(a.player.id) ?? {};
@@ -255,6 +279,25 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   await rogue.close(); await victim.close();
   await api(`/api/players/${d.player.id}/revoke`, {});
   ok('replacing a camera link takes a tampered page off the PD’s screen, and no picture outlives a minute without the server');
+
+  // Developer tools: a debugger on the page's own worker, as real ones attach.
+  const nosy = await api('/api/players', { name: 'Nosy Player' }), desk = await goLive(nosy.link);
+  await sleep(4500);
+  assert.equal(await desk.locator('#state').getAttribute('data-state'), 'live', 'nobody is accused without them');
+  const { webSocketDebuggerUrl } = await (await fetch('http://127.0.0.1:9334/json/version')).json(), ws = new WebSocket(webSocketDebuggerUrl);
+  await new Promise(r => { ws.onopen = r; });
+  let n = 0; const answers = new Map();
+  const cdp = (method, params = {}, sessionId) => new Promise(r => { answers.set(++n, r); ws.send(JSON.stringify({ id: n, method, params, sessionId })); });
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) answers.get(m.id)(m.result ?? {}); else if (m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'worker') cdp('Debugger.enable', {}, m.params.sessionId); };
+  await desk.evaluate(() => { document.title = 'nosy'; });
+  const target = await until(async () => (await cdp('Target.getTargets')).targetInfos.find(t => t.title === 'nosy'), 5000, 'the page');
+  const { sessionId } = await cdp('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+  await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
+  await says(desk, '#cover', 'Close the developer tools', 'the page is covered');
+  assert.deepEqual(await desk.evaluate(() => [document.querySelector('#state').dataset.state, document.querySelector('#preview').srcObject]), ['idle', null], 'and the camera is off');
+  const back = desk.waitForNavigation({ timeout: 15000 }); ws.close(); await back;
+  await desk.close(); await api(`/api/players/${nosy.player.id}/revoke`, {});
+  ok('open developer tools turn the camera off, and closing them brings the page back');
 
   const takeover = await goLive(a.link);
   await says(cam, '#msg', 'You’re live somewhere else', 'replaced text');

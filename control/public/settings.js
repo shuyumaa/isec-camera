@@ -10,6 +10,10 @@ $('hide-ips').onchange = async () => {
   try { await api('POST', '/api/settings/addresses', { hide: $('hide-ips').checked }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
 };
+$('vpn').onchange = async () => {
+  try { await api('POST', '/api/settings/vpn', { block: $('vpn').checked }); toast('Saved'); } catch (e) { toast(e.message); }
+  refresh();
+};
 submit($('invite'), async ({ username, code }) => {
   link = (await api('POST', '/api/admins', { username, code })).link;
   $('invite').reset();
@@ -37,7 +41,7 @@ press($('logs'), async () => {
 
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
-  $('hide-ips').checked = data.hideIps;
+  $('hide-ips').checked = data.hideIps; $('vpn').checked = data.vpn;
   const key = JSON.stringify([data.admins, data.invites, data.me]);
   if (key !== previous) {
     previous = key;

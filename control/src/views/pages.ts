@@ -78,7 +78,8 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
-<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Sends video through this server. Every camera reconnects.</span></label></div></section>
+<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Sends video through this server. Every camera reconnects.</span></label>
+<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span>A camera stops while its player uses one.</span></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><h2 id="s-admins">Admins</h2>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
@@ -168,7 +169,7 @@ export function dashboardPage(o: Signed): Safe {
 <div id="secret"></div>
 <div class="photo" id="photo"><img id="photo-img" alt="Photo used for the player check" hidden><div><p id="photo-text"></p><p class="muted" id="photo-live" hidden>A new photo stops this camera until they pass.</p>
 <div class="row"><button class="btn secondary" id="photo-pick">Add photo</button><button class="btn ghost" id="photo-remove" hidden>Remove photo</button></div></div><input type="file" id="photo-file" accept="image/*" hidden></div>
-<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="vpn" hidden></button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>
@@ -186,17 +187,19 @@ export function playerPage(): Safe {
   return layout('Camera', html`<div class="player-wrap"><main class="player" id="player">
 <div class="p-title"><h1 id="who">Camera</h1><span id="state" class="badge" data-state="idle" data-t="idle">Not live</span></div>
 <div class="stage"><video id="preview" autoplay muted playsinline></video><div class="hint" id="hint"><p id="hint-text" data-t="checking" role="status">Checking your link…</p>
-<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" aria-hidden="true" hidden><span class="way"><i></i><i></i><i></i></span><b class="tick"></b></div><p class="cue" id="cue" role="status" hidden></p></div>
+<button type="button" id="retry" class="btn" data-t="retry" hidden>Try again</button></div><div class="guide" id="guide" aria-hidden="true" hidden><span class="way"><i></i><i></i><i></i></span><b class="tick"></b></div><p class="hint" id="away" data-t="away" hidden></p><p class="cue" id="cue" role="status" hidden></p></div>
 <section class="setup" id="setup" aria-labelledby="su-h" hidden><div class="progress" id="su-bar" role="img"><i></i><i></i><i></i><i></i></div>
 <img class="tally" id="su-img" alt="" width="520" height="520"><h2 id="su-h" tabindex="-1"></h2><div id="su-body" class="setup"></div></section>
 <div class="p-controls">
 <div class="field" id="facing" role="group" aria-labelledby="facing-l" hidden><span id="facing-l" data-t="camera">Camera</span><div class="seg">
 <button type="button" data-facing="front" aria-pressed="true" data-t="front">Front</button><button type="button" data-facing="back" aria-pressed="false" data-t="back">Back</button></div></div>
 <label class="field" id="camera-f" hidden><span data-t="lens">Camera</span><select id="camera" disabled></select></label>
+<label class="field" id="mic-f" hidden><span data-t="mic">Microphone</span><select id="mic"></select></label>
 <label class="field"><span data-t="quality">Quality</span><select id="quality" disabled><option value="low" data-t="q-low">360p</option><option value="ld" data-t="q-ld" selected>480p</option><option value="sd" data-t="q-sd">720p</option></select></label>
 <p id="pre" class="muted" aria-live="polite"></p>
 <p id="msg" class="banner" role="status" aria-live="polite"></p>
 <button id="go" class="btn lg" disabled data-t="go">Go live</button>
+<button id="mute" class="btn lg secondary" type="button" hidden></button><p id="mic-why" class="muted" role="status"></p>
 </div>
 <dl class="stats" id="stats" hidden><div><dt data-t="res">Resolution</dt><dd id="s-res">–</dd></div><div><dt data-t="fps">Frame rate</dt><dd id="s-fps">–</dd></div><div><dt data-t="br">Bitrate</dt><dd id="s-br">–</dd></div><div><dt data-t="codec">Codec</dt><dd id="s-codec">–</dd></div></dl>
 </main></div>`, { styles: ['player'], scripts: ['/static/player.js'], stay: true, me: true });

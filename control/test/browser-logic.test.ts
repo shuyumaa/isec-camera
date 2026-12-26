@@ -44,6 +44,8 @@ describe('latency test', () => {
 
 it('shows on the board who waits for an admin', () => {
   expect(feedStatus(null, 0, 'review')).toMatchObject({ label: 'Needs a check', attention: true });
+  expect(feedStatus(null, 0, 'needed', 'on')).toMatchObject({ label: 'VPN on', attention: true });
+  expect(feedStatus(null, 0, 'needed', 'allowed')).toMatchObject({ label: 'Offline', attention: false });
   expect(feedStatus(null, 0, 'needed')).toMatchObject({ label: 'Offline', attention: false });
 });
 describe('player avatars', () => {

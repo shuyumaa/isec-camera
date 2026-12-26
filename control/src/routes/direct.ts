@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import { DirectError } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
-import { hideAddresses, isVideoSdp } from '../sdp.js';
+import { hideAddresses, isCameraSdp } from '../sdp.js';
 import { hidesIps, iceFor } from '../turn.js';
 import { VPN_ON } from '../vpn.js';
 import { endsIn, hasEnded, stationOf } from '../stations.js';
@@ -83,7 +83,7 @@ export function directRoutes(ctx: Ctx) {
       if (!ctx.limit.answer.hit(p?.id, req.ip)) return limited(reply, p);
       if (!p) return gone(reply);
       const sdp = b.refuse === true ? null : b.sdp;
-      if (!isId(b.id) || (sdp !== null && !isVideoSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
+      if (!isId(b.id) || (sdp !== null && !isCameraSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
       return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp)) ? 204 : 404).send();
     });
 
@@ -104,7 +104,7 @@ export function directRoutes(ctx: Ctx) {
         if (!within('offer', req, stream)) return slow(reply);
         const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
         if (!known || !allowed()) return reply.code(403).send();
-        if (!isVideoSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
+        if (!isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
           const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal);

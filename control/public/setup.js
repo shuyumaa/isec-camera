@@ -1,11 +1,11 @@
-import { post } from './player-core.js';
+import { post, zone } from './player-core.js';
 import { lightAdvice } from './light.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-export function createSetup({ token, device, session, mobile, video, t, openCamera, hasCamera, closeCamera, goLive }) {
+export function createSetup({ token, device, session, mobile, video, t, openCamera, hasCamera, closeCamera, askMic, goLive }) {
   const root = $('player'), panel = $('setup'), controls = document.querySelector('.p-controls'), stage = document.querySelector('.stage');
   // A finished setup is remembered for this seat and match, so a reload goes straight to the camera.
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
@@ -38,9 +38,10 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
         return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} vs ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
       }
       case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
-      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => go('ready')))];
+      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), acts(button('su-place-go', () => { askMic(); go('ready'); }))];
       case 'check': return checkView();
       case 'ready': return ['cheer', t('su-ready'), check?.state === 'passed' ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')), acts(button('su-ready-go', () => { leave(); goLive(); }), button('su-view', leave, 'secondary'))];
+      case 'vpn': return ['oops', t('su-vpn'), p(t('su-vpn-p')), p(t('su-vpn-no'))];
       case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
@@ -61,16 +62,16 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
 
   function render(moved) {
     if (!step) return;
-    const still = step === 'check' && answering();
+    const still = step === 'vpn' || (step === 'check' && answering());
     if (still || step === 'welcome') closeCamera();   // on only while there's something to film
-    const [picture, title, ...body] = view(), all = steps(), solo = ['welcome', 'ready', 'over'].includes(step) || (step === 'check' && !hasCamera());
+    const [picture, title, ...body] = view(), all = steps(), solo = ['welcome', 'ready', 'over', 'vpn'].includes(step) || (step === 'check' && !hasCamera());
     root.dataset.step = step;
     root.classList.toggle('solo', solo);
     root.toggleAttribute('data-still', still);
     panel.hidden = false; stage.hidden = solo; controls.hidden = step !== 'place';
     $('guide').hidden = solo || (step !== 'place' && step !== 'check');
     $('state').hidden = true;
-    $('su-bar').hidden = step === 'over';
+    $('su-bar').hidden = step === 'over' || step === 'vpn';
     // The bar is one part per step; its label says the same in words.
     const at = Math.max(0, all.indexOf(step));   // opening the camera is part of the check when there is one
     $('su-bar').replaceChildren(...all.slice(1).map((_, i) => { const x = document.createElement('i'); x.toggleAttribute('data-on', at > i); return x; }));
@@ -80,7 +81,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     $('su-h').textContent = title;
     $('su-body').replaceChildren(...body.filter(Boolean));
     if (moved) { $('su-h').focus({ preventScroll: true }); scrollTo({ top: 0 }); }
-    if (still) follow();
+    if (still && step === 'check') follow();
   }
   function leave() {
     try { localStorage.setItem(KEY, here); } catch { /* asked again after a reload */ }
@@ -160,6 +161,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     if (r?.ok && r.body.state === 'passed' && step === 'check') { cue(t('su-yes'), 'yes'); await wait(1300); }
     busy = false; cue();
     if (step !== 'check') return;
+    if (r?.body?.vpn) return vpn();
     if (!r?.ok) note = () => t('su-late');
     else {
       const { state, left, retake } = r.body;
@@ -175,21 +177,34 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     const mine = ++watching, { state } = check;
     while (mine === watching && step === 'check' && check.state === state) {
       await wait(state === 'review' ? 4000 : 10_000);
-      const r = await post('/api/player/session', { token, device }).catch(() => null);
+      const r = await post('/api/player/session', { token, device, zone }).catch(() => null);
       if (mine !== watching) return;
       if (r?.status === 404) return location.reload();
+      if (r?.body?.vpn) return vpn();
       if (r?.ok) check = r.body.check;
     }
     if (mine !== watching || step !== 'check') return;
     if (settled()) onward(); else { note = ''; render(true); }
   }
 
+  /** Nothing goes on until it's off. The page starts again then, because the network is another one. */
+  async function vpn() {
+    const mine = ++watching;
+    closeCamera(); go('vpn');
+    while (mine === watching) {
+      await wait(4000);
+      const r = await post('/api/player/session', { token, device, zone }).catch(() => null);
+      if (mine === watching && (r?.status === 404 || (r?.ok && !r.body.vpn))) return location.reload();
+    }
+  }
+
   return {
-    render,
+    render, vpn,
     /** An admin is deciding: the page should be there to see the answer. */
     waiting: () => step === 'check' && check.state === 'review',
     /** True when a step is shown, which then opens the camera itself. */
     begin() {
+      if (session.vpn) { vpn(); return true; }
       if (session.endsIn === 0) { this.over(); return true; }
       if (settled() && remembered()) return false;
       go(settled() ? 'welcome' : 'check');
@@ -199,7 +214,8 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     over() { closeCamera(); go('over'); },
     /** The server wants a check after all: the setting or the match has changed. */
     async recheck() {
-      const r = await post('/api/player/session', { token, device }).catch(() => null);
+      const r = await post('/api/player/session', { token, device, zone }).catch(() => null);
+      if (r?.body?.vpn) return vpn();
       if (r?.ok) check = r.body.check;
       after = 'ready';
       if (!settled()) closeCamera();

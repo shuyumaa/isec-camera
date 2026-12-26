@@ -1,0 +1,47 @@
+# Recording
+
+The grid page records every camera it shows, with sound, straight into a folder on the PD's computer. If that folder belongs to Google Drive, OneDrive, iCloud or Dropbox, their app uploads the files. The camera server isn't involved: it never has the video.
+
+## Record
+
+1. Open the **grid link** in **Chrome or Edge on a computer**. Safari and Firefox can't write to a folder.
+2. Move the mouse and press **Record**.
+3. Choose a folder and allow the page to change files in it.
+4. Press **Stop recording** at the end, and wait for **Saved.** before you close the page.
+
+The files go into a folder for the day:
+
+```
+ISEC 2026-12-26/
+  M1-A1 Aust1N 19-05-09.mp4
+  M1-A1 Aust1N 19-10-09.mp4
+```
+
+- **A new file every five minutes.** A file is complete only once it is closed, so if the browser or the computer crashes you lose at most the last five minutes. Two files overlap by about a second. A camera that reconnects or changes size also starts a new one.
+- **Format.** MP4 where the browser can make one, else WebM.
+- **Space.** About 0.9 GB per camera and hour at 480p, 1.8 GB at 720p. When the disk is full the page says so and stops.
+- **Keep the page open.** It keeps recording behind other windows. Closing it asks first.
+- **Load.** Each camera is encoded again. In a test, ten at 480p took about one extra processor core, so record on another computer if the one with OBS is busy.
+
+## Where to save
+
+| | How | Watch out |
+|---|---|---|
+| **This computer** or an external drive | Choose any folder. The browser refuses a few, such as the whole Downloads or home folder: make one inside | Copy the files elsewhere afterwards |
+| **Google Drive** | Install [Drive for desktop](https://support.google.com/drive/answer/13401938) and choose a folder in **My Drive** | It needs free space on the computer first |
+| Google Drive, if the browser refuses that folder | Record to an ordinary folder, and add it in Drive for desktop under **Folders from your computer** | It syncs both ways: **deleting a file on the computer also deletes it from Drive** |
+| **OneDrive, iCloud Drive, Dropbox** | Choose a folder inside theirs | It needs free space on the computer first |
+
+Writing to a real Google Drive, OneDrive or iCloud folder hasn't been tested. Record for a minute and look for the file in Drive before a match day.
+
+**Mainland China.** Google is generally blocked there, so Drive can't upload. Record to the computer and upload later, or use a service that works there.
+
+**Why there is no "Connect Google Drive" button.** The page would need your own Google Cloud project and a sign-in for each PD, would lose footage whenever the connection drops, and wouldn't work in mainland China. A folder works offline, and with every drive that has an app.
+
+## Record in OBS as well
+
+OBS records what goes on air. Turn on **Replay Buffer** (Settings, Output) and set a hotkey for **Save Replay** to keep the last 30 to 60 seconds.
+
+## Consent
+
+Many players are minors. Their page says that the production team sees and hears them and may record it. Decide who can open the folder and when recordings are deleted, tell players, and get parents' consent where the law asks for it.

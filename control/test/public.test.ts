@@ -10,7 +10,7 @@ describe('public routes', () => {
     expect(r.headers['content-security-policy']).toMatch(/script-src 'self'/);
     expect(r.body).toMatch(/<script type="module" src="\/static\/player\.js/);
     expect(r.body).not.toMatch(/<script>(?!<\/script>)/);
-    expect(r.headers['permissions-policy']).toMatch(/camera=\(self\)/);
+    expect(r.headers['permissions-policy']).toMatch(/camera=\(self\), microphone=\(self\)/);
   });
   it('tells visitors of the home page to use their link, and shows nothing of the board', async () => {
     const { app } = await setup();

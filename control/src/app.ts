@@ -88,7 +88,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-    reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=(), geolocation=(), display-capture=()`);
+    reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, geolocation=(), display-capture=()`);
     reply.header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
     if (!req.url.startsWith('/api/') && !ctx.limit.page.hit(ipKey(req.ip))) return reply.code(429).header('Retry-After', '60').type('text/plain').send('Too many requests. Wait a minute.');
     // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.

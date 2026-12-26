@@ -100,7 +100,11 @@
   .banner { padding: var(--s3) var(--s4); border-radius: var(--r-container); background: var(--neutral); }
   .banner[data-kind=warn] { background: var(--warning-muted); color: var(--on-warning-muted); }
   .banner[data-kind=error] { background: var(--error-muted); color: var(--on-error-muted); }
-  .banner:empty { display: none; }
+  :is(.banner, #mic-why):empty { display: none; }
+  /* protect.js: over everything, even an open dialog's page */
+  #cover { position: fixed; inset: 0; z-index: 99; display: grid; place-items: center; padding: var(--s6); background: var(--body); color: var(--text); font: 600 1rem/1.5 var(--font); text-align: center; }
+  #cover[hidden] { display: none; }
+  [data-away] :is(.stage video, #me .avatar) { visibility: hidden; }
 
   .field { display: grid; gap: var(--s1); font-weight: 500; }
   input, select, textarea { inline-size: 100%; min-block-size: var(--h); padding-inline: var(--s3); border: 1px solid var(--border-control); border-radius: var(--r-element); background-color: var(--surface);
@@ -206,3 +210,6 @@
     .seg [aria-pressed=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   }
 }
+
+/* Nobody but an admin prints a page or saves it as a PDF. */
+@media print { html:not(:has(meta[name=csrf])) { display: none; } }

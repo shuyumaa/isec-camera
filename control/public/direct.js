@@ -1,18 +1,18 @@
 // The player's side of direct views: a long poll that brings offers and says which views are still permitted.
-import { connection, iceGathered, post } from './player-core.js';
+import { connection, iceGathered, limitVoice, post, zone } from './player-core.js';
 
 export const GRACE_MS = 60_000;
 const BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /**
- * `track()` is the current camera and `tune(sender)` applies its encoding limits. `onViews` gets the number of
+ * `track()` is the current camera, `voice()` the current mic or null, and `tune(sender)` applies the camera's encoding limits. `onViews` gets the number of
  * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onEnding`
  * gets the time left once the match is over (null: no end in sight), and `onEnd` why sharing has stopped for good.
  */
-export function createSharer({ token, device, limit, track, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
+export function createSharer({ token, device, limit, track, voice = () => null, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
   const tab = crypto.randomUUID();
-  const views = new Map();   // id → { pc, sender, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
+  const views = new Map();   // id → { pc, sender, voice, up, at }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
   let run = 0, hurry = false, ice = [], poll, grace, online, shown = 0;
 
   function count() {
@@ -48,13 +48,22 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
       count();
     });
     await pc.setRemoteDescription({ type: 'offer', sdp });
-    const transceiver = pc.getTransceivers()[0];
+    const [transceiver, mic] = pc.getTransceivers(), together = globalThis.MediaStream && new MediaStream();
     transceiver.direction = 'sendonly';
     // From here a camera switch reaches this view too, so it must start with the current track.
     view.sender = transceiver.sender;
+    if (together) view.sender.setStreams?.(together);
     await view.sender.replaceTrack(track());
+    // Open even without a mic, so that one can be turned on later. In one stream with the picture, the viewer keeps them in step.
+    if (mic) {
+      mic.direction = 'sendonly';
+      view.voice = mic.sender;
+      if (together) mic.sender.setStreams?.(together);
+      await mic.sender.replaceTrack(voice());
+    }
     await pc.setLocalDescription();
     await tune(view.sender);   // some browsers have no encodings to limit before this point
+    if (view.voice) await view.voice.setParameters(limitVoice(view.voice.getParameters())).catch(() => {});
     await iceGathered(pc);
     return pc.localDescription.sdp;
   }
@@ -65,7 +74,7 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
     let reply = { refuse: true };
     if (!full) {
       try { reply = { sdp: await negotiate(id, view, sdp) }; }
-      catch { view.pc?.close(); view.pc = view.sender = undefined; }
+      catch { view.pc?.close(); view.pc = view.sender = view.voice = undefined; }
     }
     if (views.get(id) !== view) return;
     const r = await post('/api/player/direct/answer', { token, id, ...reply }).catch(() => null);
@@ -76,7 +85,7 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
 
   /** How long to wait before the next poll. */
   function handle(r) {
-    const why = { 403: 'check', 404: 'revoked', 409: 'replaced', 410: 'over' }[r?.status];
+    const why = { 403: r?.body?.vpn ? 'vpn' : 'check', 404: 'revoked', 409: 'replaced', 410: 'over' }[r?.status];
     if (why) { halt(); onEnd(why); return 0; }
     if (r?.status === 429) return 2000;
     if (!r?.ok || !r.body) return;
@@ -97,7 +106,7 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
       const request = poll = new AbortController(), timer = setTimeout(() => request.abort(), POLL_MS);
       // The server answers at once when `have` holds an id it does not know, so the first poll need not be held.
       const have = start ? ['start'] : [...views.keys()];
-      const r = await post('/api/player/direct', { token, device, tab, start, have }, { signal: request.signal }).catch(() => null);
+      const r = await post('/api/player/direct', { token, device, tab, start, have, zone }, { signal: request.signal }).catch(() => null);
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;
@@ -119,5 +128,6 @@ export function createSharer({ token, device, limit, track, tune, onViews, onOnl
     /** The page was asleep: whatever it was waiting for may be long gone. */
     wake() { if (poll) { hurry = true; poll.abort(); } },
     senders: () => [...views.values()].flatMap(v => v.sender ?? []),
+    voices: () => [...views.values()].flatMap(v => v.voice ?? []),
   };
 }

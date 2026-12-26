@@ -101,6 +101,18 @@ export async function acquire(getUserMedia, pick, quality) {
   }
 }
 
+/** The mic, with the room and the game's sound filtered out as well as the browser can. */
+export const acquireMic = (getUserMedia, deviceId) => getUserMedia({ video: false, audio: { ...(deviceId ? { deviceId } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+
+/** Speech needs little, and the picture shouldn't pay for it. */
+export function limitVoice(p) {
+  for (const e of p.encodings ?? []) { e.networkPriority = 'high'; e.maxBitrate = 48_000; }
+  return p;
+}
+
+/** The device's own time zone. With a VPN it seldom fits the address. */
+export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 // ---- WebRTC and signalling ----
 /** Without a STUN server in the list, addresses are to stay hidden: use only the relay. */
 export const connection = ice => new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: ice.some(s => [s.urls].flat().some(u => u.startsWith('stun'))) ? 'all' : 'relay' });
