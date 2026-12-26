@@ -1,4 +1,4 @@
-import { headCentre } from './avatar-core.js';
+import { fillAvatar } from './avatar-core.js';
 import { filterPlayers, stationOf, covers, liveUrl } from './board-core.js';
 import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
@@ -235,7 +235,7 @@ function renderChecks() {
 }
 
 // ---- the photo a player is compared with ----
-const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoAt}`;
+const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoV}`;
 function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
   $('recheck').hidden = p.check !== 'passed';
@@ -295,16 +295,19 @@ function renderPick() {
   }
   if (people.childElementCount) put($('pick-none'), any ? '' : 'Nobody found');
 }
-/** Puts the face of a cut-out in the middle of its circle. */
-function centre(img) {
-  const w = 160, h = Math.round(w * img.naturalHeight / img.naturalWidth), c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(img, 0, 0, w, h);
-  const at = headCentre(g.getImageData(0, 0, w, h).data.filter((_, i) => i % 4 === 3), w, h);
-  if (at !== null) { img.classList.add('cutout'); img.style.setProperty('--head', at.toFixed(3)); }
+const rosterPhoto = p => p.photo && `/api/roster/${encodeURIComponent(p.ref)}/photo?v=${p.photo}`;
+/** Gets everyone's photo into the browser's cache once the board is up, a few at a time, so that the picker opens complete. */
+async function preload() {
+  const { teams } = await api('GET', '/api/roster').catch(() => ({ teams: [] })), todo = teams.flatMap(t => t.players).map(rosterPhoto).filter(Boolean);
+  const next = () => {
+    const src = todo.shift();
+    if (src) { const img = Object.assign(new Image(), { fetchPriority: 'low' }); img.onload = img.onerror = next; img.src = src; }
+  };
+  for (let i = 0; i < 4; i++) next();
 }
 function person(p, has) {
-  const face = h('span', { class: 'avatar' }, [...p.name][0].toUpperCase());
-  if (p.photo) { const img = h('img', { src: `/api/roster/${encodeURIComponent(p.ref)}/photo`, alt: '', loading: 'lazy', width: 72, height: 72 }); img.onerror = () => img.remove(); img.onload = () => { face.firstChild.remove(); centre(img); }; face.append(img); }
+  const face = h('span', { class: 'avatar' });
+  fillAvatar(face, p.name, rosterPhoto(p));
   return h('label', { class: 'person', 'data-find': p.name.toLowerCase() }, h('input', { type: 'checkbox', value: p.ref, disabled: has.has(p.ref), checked: has.has(p.ref) }), face, h('span', {}, p.name));
 }
 function byHand() { $('pick').close(); $('add-photo').hidden = state.face === 'off'; $('create').showModal(); }
@@ -379,3 +382,4 @@ function hideSecrets() { linkDialog.close(); $('manual').close(); conceal(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) hideSecrets(); });
 addEventListener('pagehide', hideSecrets);
 refresh();
+addEventListener('load', () => setTimeout(preload, 1000));

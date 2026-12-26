@@ -95,8 +95,8 @@ describe('adding a player from ISEC by hand', () => {
     m.isec.state.feed.teams.reverse(); m.isec.state.feed.version = 'v2'; await m.ctx.isec.sync();
     const { teams } = (await m.admin('GET', '/api/roster')).json();
     expect(teams.map((t: any) => [t.name, t.school])).toEqual([['alpha High', 'School'], ['beta High', 'School']]);
-    expect(teams[0].players[0]).toEqual({ ref: 'a1', name: 'A1', photo: true });
-    expect(teams[0].players[1].photo).toBe(false);
+    expect(teams[0].players[0]).toEqual({ ref: 'a1', name: 'A1', photo: m.isec.state.feed.teams[1].players[0].photo });
+    expect(teams[0].players[1].photo).toBe(null);
     expect(teams[0].players.map((p: any) => p.ref)).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a7', 'a6']);
     expect((await m.app.inject({ url: '/api/roster' })).statusCode).toBe(401);
   });
@@ -108,6 +108,37 @@ describe('adding a player from ISEC by hand', () => {
     expect(m.isec.state.calls.filter(c => c.url.includes('/photo/'))).toHaveLength(1);
     expect((await m.admin('GET', '/api/roster/a2/photo')).statusCode).toBe(404);
     expect((await m.app.inject({ url })).statusCode).toBe(401);
+  });
+  it('lets the browser keep a photo until it changes, and forget them all on signing out', async () => {
+    const m = await matchday(), name = m.isec.state.feed.teams[0].players[0].photo, keep = 'private, max-age=31536000, immutable';
+    const cache = async (url: string) => (await m.admin('GET', url)).headers['cache-control'];
+    expect(await cache(`/api/roster/a1/photo?v=${name}`)).toBe(keep);
+    for (const url of ['/api/roster/a1/photo', '/api/roster/a1/photo?v=old.png', '/api/roster/a2/photo?v=null']) expect(await cache(url)).toBe('no-store');
+    const p = m.player('M1-A1'), version = async () => (await m.admin('GET', '/api/status')).json().players.find((x: any) => x.id === p.id).photoV;
+    expect(await version()).toBe(name);
+    expect(await cache(`/api/players/${p.id}/photo?v=${name}`)).toBe(keep);
+    await m.upload(p.id);
+    const own = await version();
+    expect(own).not.toBe(name);
+    expect(await cache(`/api/players/${p.id}/photo?v=${own}`)).toBe('private, max-age=43200, immutable');   // an admin's own photo only as long as a sign-in lasts
+    expect(await cache(`/api/players/${p.id}/photo?v=${name}`)).toBe('no-store');
+    expect((await m.app.inject({ url: `/api/roster/a1/photo?v=${name}` })).statusCode).toBe(401);
+    expect((await m.admin('POST', '/logout')).headers['clear-site-data']).toBe('"cache"');
+  });
+  it('gives a player their own ISEC photo, never one an admin added', async () => {
+    const m = await matchday(), token = await m.token('M1-A1'), p = m.player('M1-A1'), name = m.isec.state.feed.teams[0].players[0].photo;
+    const session = async (t: string) => (await m.post('/api/player/session', { token: t })).json().photo;
+    const get = (t: string, v = name) => m.app.inject({ url: `/api/player/photo?v=${v}`, headers: { authorization: `Bearer ${t}` } });
+    expect(await session(token)).toBe(name);
+    expect(await session(await m.token('M1-A2'))).toBe(null);
+    const r = await get(token);
+    expect([r.statusCode, r.headers['content-type'], r.headers['cache-control'], r.headers['vary']]).toEqual([200, 'image/webp', 'private, max-age=31536000, immutable', 'Authorization']);
+    expect((await get(token, 'old.png')).headers['cache-control']).toBe('no-store');
+    expect((await get(await m.token('M1-A2'))).statusCode).toBe(404);
+    expect((await get('x'.repeat(43))).statusCode).toBe(404);
+    await m.upload(p.id);
+    expect(await session(token)).toBe(name);
+    expect(Buffer.from((await get(token)).rawPayload)).toEqual(Buffer.from([1, 2, 3]));
   });
   it('adds several at once, in order, or none', async () => {
     const m = await matchday(), before = m.db.listPlayers().length, many = (refs: unknown) => m.admin('POST', '/api/players/many', { refs });

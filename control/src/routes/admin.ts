@@ -26,7 +26,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
     const players = ctx.db.listPlayers().map(row => {
-      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoAt: ctx.db.photoAt(row.id) ?? 0 };
+      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoV: ctx.faces.photoVersion(row) };
       const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
@@ -40,7 +40,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   // Everyone on ISEC, for adding some of them without a match.
   app.get('/api/roster', { preHandler: api }, async (_req, reply) => reply.headers(noStore).send({
     teams: ctx.isec.feed.teams.filter(t => t.players.length).sort((a, b) => a.name.localeCompare(b.name, 'en')).map(t => ({ name: t.name, school: t.school,
-      players: [...t.players].sort((a, b) => Number(a.benched) - Number(b.benched)).map(p => ({ ref: p.slug, name: p.nickname, photo: !!p.photo })) })) }));
+      players: [...t.players].sort((a, b) => Number(a.benched) - Number(b.benched)).map(p => ({ ref: p.slug, name: p.nickname, photo: p.photo })) })) }));
 
   /** Creates a player with their own camera link. `ref` is their id on ISEC. */
   const create = (name: string, ref: string | null) => {

@@ -15,7 +15,7 @@ export type MatchStatus = 'live' | 'upcoming' | 'completed';
 export interface FeedMatch { id: string; event: string; stage: string; bestOf: number; status: MatchStatus; start: string; teamA: string; teamB: string; seriesA: number; seriesB: number }
 export interface Feed { version: string; teams: FeedTeam[]; events: FeedEvent[]; matches: FeedMatch[] }
 
-const MAX_FEED = 8 * 1024 * 1024, MAX_IMAGES = 32 * 1024 * 1024, STALE_MS = 2 * 60_000;
+const MAX_FEED = 8 * 1024 * 1024, MAX_IMAGE = 4 * 1024 * 1024, MAX_IMAGES = 32 * 1024 * 1024, RETRY_MS = 10 * 60_000, STALE_MS = 2 * 60_000;
 const SLUG = /^[A-Za-z0-9._-]{1,64}$/;
 export const PHOTO = /^[0-9a-f-]{36}(-a)?\.(png|jpg|webp)$/;
 const slug = (v: unknown) => typeof v === 'string' && SLUG.test(v) ? v : '';
@@ -54,6 +54,9 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
   try { if (o.saved) feed = parseFeed(o.saved); } catch { /* fetched again below */ }
   const state: SyncState = { at: null, error: null };
   const images = new Map<string, { at: number; body: Buffer }>(), loading = new Map<string, Promise<Buffer | undefined>>();
+  const failed = new Map<string, number>();
+  const isPhoto = (path: string) => path.startsWith('photo/');
+  const sizeOf = (photos: boolean) => { let n = 0; for (const [k, i] of images) if (isPhoto(k) === photos) n += i.body.length; return n; };
   const gate = createGate(6, 500);   // the player picker asks for every face at once
 
   /** A connection ISEC had already closed fails at once, and works the second time. */
@@ -98,19 +101,32 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
         return false;
       }
     },
-    /** A picture from ISEC, kept in memory for an hour. */
+    /** Fetches the photos that aren't here yet, a few at a time, so that nobody waits for them. Forgets the ones ISEC no longer shows. */
+    async warm(now = Date.now()): Promise<void> {
+      const want = new Set(feed.teams.flatMap(t => t.players).flatMap(p => p.photo ? ['photo/' + p.photo] : []));
+      for (const k of [...images.keys(), ...failed.keys()]) if (isPhoto(k) && !want.has(k)) { images.delete(k); failed.delete(k); }
+      const todo = [...want].filter(k => !images.has(k) && now - (failed.get(k) ?? 0) > RETRY_MS);
+      const next = async (): Promise<void> => {
+        const path = sizeOf(true) < MAX_IMAGES - MAX_IMAGE ? todo.shift() : undefined;   // one more must not push another out
+        if (!path) return;
+        if (!await this.image(path)) failed.set(path, now);
+        return next();
+      };
+      await Promise.all([next(), next()]);
+    },
+    /** A picture from ISEC, kept in memory. A photo's file never changes, a new one gets a new name; the rest are kept for an hour. */
     async image(path: string): Promise<Buffer | undefined> {
       const hit = images.get(path);
-      if (hit && Date.now() - hit.at < 3600_000) return hit.body;
+      if (hit && (isPhoto(path) || Date.now() - hit.at < 3600_000)) return hit.body;
       const busy = loading.get(path);
       if (busy) return busy;
       const load = (async () => {
-        const r = await gate.run(() => read(path, 4 * 1024 * 1024)).catch(() => undefined);
+        const r = await gate.run(() => read(path, MAX_IMAGE)).catch(() => undefined);
         if (r?.status !== 200) return undefined;
         images.delete(path);
         images.set(path, { at: Date.now(), body: r.body });
-        let size = 0; for (const i of images.values()) size += i.body.length;
-        for (const [k, i] of images) { if (size <= MAX_IMAGES) break; images.delete(k); size -= i.body.length; }
+        let size = sizeOf(isPhoto(path));   // large face pictures don't push out photos
+        for (const [k, i] of images) { if (size <= MAX_IMAGES) break; if (isPhoto(k) === isPhoto(path)) { images.delete(k); size -= i.body.length; } }
         return r.body;
       })().finally(() => loading.delete(path));
       loading.set(path, load);
@@ -128,9 +144,10 @@ export type Isec = ReturnType<typeof createIsec>;
 /** Keeps the copy fresh: every 10 s, and every 20 s while ISEC can't be reached. */
 export function startSync(ctx: Ctx) {
   if (!ctx.isec.configured) return () => {};
-  let timer: NodeJS.Timeout, stopped = false;
+  let timer: NodeJS.Timeout, stopped = false, warming = false;
+  const warm = async () => { if (warming) return; warming = true; try { await ctx.isec.warm(); } finally { warming = false; } };
   const run = async () => {
-    try { if (await ctx.isec.sync()) followMatches(ctx); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
+    try { if (await ctx.isec.sync()) followMatches(ctx); if (!ctx.isec.state.error) void warm(); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
     if (!stopped) timer = setTimeout(run, ctx.isec.state.error ? 20_000 : 10_000);
   };
   void run();

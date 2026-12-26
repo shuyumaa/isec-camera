@@ -44,7 +44,7 @@ async function connect(m: Awaited<ReturnType<typeof mk>>) {
 describe('player session', () => {
   it('gives the page a name, and neither a relay login nor anywhere to upload to', async () => {
     const m = await mk();
-    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, match: null, endsIn: null, check: null });
+    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, photo: null, match: null, endsIn: null, check: null });
   });
 });
 

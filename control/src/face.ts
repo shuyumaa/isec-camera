@@ -219,6 +219,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       const x = p.ref ? ctx().isec.player(p.ref) : undefined;
       return !x?.photo ? null : x.photoByTeam ? 'team' : 'isec';
     },
+    /** Changes with the photo, so a browser can keep each one. */
+    photoVersion: (p: Player) => { const own = ctx().db.photoAt(p.id); return own !== undefined ? String(own) : (p.ref && ctx().isec.player(p.ref)?.photo) || null; },
     ownPhoto: (p: Player) => { const rgb = ownPhoto(p.id); return rgb && bmp(rgb); },
     /** Takes an admin's photo of a player if a face can be recognised in it. Returns what's wrong with it otherwise. */
     async setPhoto(p: Player, rgb: Uint8Array): Promise<{ code: number; error: string } | null> {

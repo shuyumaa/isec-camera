@@ -52,6 +52,25 @@ describe('reading ISEC', () => {
     expect(f.matches).toHaveLength(1);
     expect(() => parseFeed('{"teams":1}')).toThrow();
   });
+  it('has every photo ready before anyone asks, and only the photos ISEC still shows', async () => {
+    const { isec, it } = make(), photos = () => isec.state.calls.filter(c => c.url.includes('/photo/')).length;
+    await it.sync(); await it.warm();
+    expect(photos()).toBe(12);   // two teams of seven, one of each without a photo
+    await it.sync(); await it.warm();
+    await it.image('photo/' + isec.state.feed.teams[0].players[0].photo);
+    expect(photos()).toBe(12);
+    const gone = isec.state.feed.teams[0].players[0].photo;
+    isec.state.feed.teams[0].players[0].photo = null; isec.state.feed.version = 'v2';
+    await it.sync(); await it.warm();
+    await it.image('photo/' + gone);
+    expect(photos()).toBe(13);   // no longer kept here
+  });
+  it('doesn’t keep asking for a photo ISEC can’t send', async () => {
+    const { isec, it } = make();
+    await it.sync(); isec.state.status = 500;
+    await it.warm(); await it.warm();
+    expect(isec.state.calls.filter(c => c.url.includes('/photo/'))).toHaveLength(12);
+  });
   it('fetches a picture once', async () => {
     const m = make(); await m.it.image('logo'); await m.it.image('photo/a'); await m.it.image('photo/a');
     expect(m.isec.state.calls.filter(c => c.url.endsWith('/photo/a'))).toHaveLength(1);

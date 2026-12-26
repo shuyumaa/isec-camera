@@ -146,7 +146,9 @@ Choose how in **Settings**:
 
 - A pass is for one browser and one match, for 24 hours. A forwarded link has to pass again on the new device. **Check again**, in the player's Camera link window, takes a pass back.
 - A poor picture (too dark, two people, too far away) doesn't cost a try.
-- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. Ask the player before you add one.
+- Players see their own ISEC photo and name at the top of their page.
+- Photos from ISEC are fetched ahead of time, and an admin's browser keeps them until the photo changes or the admin signs out.
+- A photo you add is stored encrypted, shown to admins only, and deleted when you remove it or the player. An admin's browser keeps it for up to 12 hours. Ask the player before you add one.
 - Pictures from the camera stay in memory only, and are deleted when an admin answers or after two hours. If one is lost before you answer, for example in a restart, the player's page takes a new one. No face data is stored. Nothing goes to another company.
 - One check takes 1 to 2 seconds of one core and runs beside the web server, one at a time. The engine stops after five idle minutes. Video never passes through the server, so a check can't slow a camera.
 - **What it can't do.** It doesn't notice someone who sits down after the player has passed, or a video fed in through a virtual camera. In a small trial with public photos, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. Try it with your own players' photos before you rely on it.

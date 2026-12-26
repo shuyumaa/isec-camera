@@ -167,6 +167,17 @@
   .who .btn { margin-inline-end: calc(var(--s3) * -1); }   /* the word, not its padding, meets the page edge */
   .who span { max-inline-size: 32vw; overflow: hidden; text-overflow: ellipsis; }
 
+  .avatar { position: relative; display: grid; place-items: center; inline-size: 4.5rem; aspect-ratio: 1; overflow: hidden; border-radius: var(--r-full); background: var(--neutral); color: var(--text-2); font-size: var(--t-h1); font-weight: 600; }
+  .avatar img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; object-position: top; }
+  /* Head and shoulders, centred on the face, like "Recent transfers" on ISEC. Its photo standard puts the hair 27% down
+     a 4:5 frame, and --head is where this head sits across. */
+  .avatar .cutout { inset: -24% auto auto calc(50% - 110% * var(--head)); inline-size: 110%; max-inline-size: none; block-size: auto; aspect-ratio: 4 / 5; object-fit: contain; object-position: bottom; }
+  .who .avatar { flex: none; inline-size: 1.75rem; font-size: var(--t-body); }
+  #me { min-inline-size: 0; color: var(--text); font-weight: 500; white-space: nowrap; }
+  #me span:last-child { max-inline-size: 6rem; }   /* a long name is cut early, so the face stays on the right */
+  .bar:has(#me) { flex-wrap: nowrap; }
+  .bar:has(#me) .brand { flex: none; }
+  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .bar nav { display: flex; gap: var(--s1); margin-inline-end: auto; padding-inline-start: var(--s4); }
   .bar nav a { display: grid; align-items: center; min-block-size: var(--h); padding-inline: var(--s3); border-radius: var(--r-element); color: var(--text-2); font-weight: 500; text-decoration: none; }
   .bar nav a:hover { color: var(--text); background: var(--hover); }

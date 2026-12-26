@@ -12,6 +12,17 @@ export function faceRoutes(ctx: Ctx) {
   return async (app: FastifyInstance) => {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
     const api = requireAdmin(ctx, 'api');
+    /** Under its version (?v=) a photo never changes, so the browser may keep it. */
+    const keep = (req: FastifyRequest, reply: FastifyReply, version: string | null, seconds = 31536000) => {
+      if (version && (req.query as Record<string, unknown>).v === version) reply.header('Cache-Control', `private, max-age=${seconds}, immutable`);
+    };
+    /** Their ISEC photo, which is on isec.net.cn as well. */
+    const isecPhoto = async (ref: string | null, req: FastifyRequest, reply: FastifyReply) => {
+      const photo = ref ? ctx.isec.player(ref)?.photo : undefined, body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
+      if (!body) return reply.code(404).send();
+      keep(req, reply, photo!);
+      return reply.type('image/webp').send(body);
+    };
 
     /** Player link and this browser's own key, both in the body. */
     const who = (req: FastifyRequest, reply: FastifyReply): { p: Player; device: string } | undefined => {
@@ -23,6 +34,14 @@ export function faceRoutes(ctx: Ctx) {
       return { p, device: hashToken(b.device) };
     };
     app.post('/api/player/check/begin', async (req, reply) => { const w = who(req, reply); return w ? ctx.faces.begin(w.p, w.device) : reply; });
+
+    // A player's own face, for the top of their page. A photo an admin added is never sent to a camera link.
+    app.get('/api/player/photo', async (req, reply) => {
+      const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
+      reply.header('Vary', 'Authorization');
+      if (!ctx.limit.player.hit(p?.id, req.ip)) return reply.code(429).send({ error: later });
+      return isecPhoto(p?.ref ?? null, req, reply);
+    });
 
     await app.register(async pictures => {
       pictures.removeAllContentTypeParsers();
@@ -83,15 +102,11 @@ export function faceRoutes(ctx: Ctx) {
     });
     app.get<{ Params: { id: string } }>('/api/players/:id/photo', { preHandler: api }, async (req, reply) => {
       const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined, own = p && ctx.faces.ownPhoto(p);
-      if (own) return reply.type('image/bmp').send(own);
-      const photo = p?.ref ? ctx.isec.player(p.ref)?.photo : undefined;
-      const body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
-      return body ? reply.type('image/webp').send(body) : reply.code(404).send();
+      if (!own) return isecPhoto(p?.ref ?? null, req, reply);
+      keep(req, reply, ctx.faces.photoVersion(p), 12 * 3600);   // as long as a sign-in lasts
+      return reply.type('image/bmp').send(own);
     });
-    app.get<{ Params: { ref: string } }>('/api/roster/:ref/photo', { preHandler: api }, async (req, reply) => {
-      const photo = ctx.isec.player(req.params.ref)?.photo, body = photo ? await ctx.isec.image('photo/' + photo) : undefined;
-      return body ? reply.type('image/webp').send(body) : reply.code(404).send();
-    });
+    app.get<{ Params: { ref: string } }>('/api/roster/:ref/photo', { preHandler: api }, async (req, reply) => isecPhoto(req.params.ref, req, reply));
     app.get('/api/isec-logo', { preHandler: api }, async (_req, reply) => {
       const body = await ctx.isec.image('logo');
       return body ? reply.type('image/webp').send(body) : reply.code(404).send();

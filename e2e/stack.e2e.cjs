@@ -317,6 +317,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const kid = await ctx.newPage();
   await kid.goto(seats[0].link);
   const press = async (stepName, n = 0) => { await kid.locator(`[data-step=${stepName}] #setup .acts button`).nth(n).click({ timeout: 15000 }); };
+  assert.equal(await kid.locator('#me span').last().textContent(), await kid.locator('#who').textContent(), 'their name is at the top');
   // ISEC doesn't know this one, so the page asks about age before a face check.
   assert.equal(await kid.locator('[data-step=check] #setup .acts button').first().isDisabled(), true);
   await kid.check('#setup .consent input'); await press('check');
