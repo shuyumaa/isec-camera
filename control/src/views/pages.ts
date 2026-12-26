@@ -78,8 +78,8 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
-<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Sends video through this server. Every camera reconnects.</span></label>
-<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span>A camera stops while its player uses one.</span></label></div></section>
+<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Every camera reconnects, and video goes through this server.</span></label>
+<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span id="own"></span></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><h2 id="s-admins">Admins</h2>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
@@ -169,7 +169,7 @@ export function dashboardPage(o: Signed): Safe {
 <div id="secret"></div>
 <div class="photo" id="photo"><img id="photo-img" alt="Photo used for the player check" hidden><div><p id="photo-text"></p><p class="muted" id="photo-live" hidden>A new photo stops this camera until they pass.</p>
 <div class="row"><button class="btn secondary" id="photo-pick">Add photo</button><button class="btn ghost" id="photo-remove" hidden>Remove photo</button></div></div><input type="file" id="photo-file" accept="image/*" hidden></div>
-<div class="manage"><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="vpn" hidden></button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
+<div class="manage"><p id="vpn-from" class="banner" data-kind="warn" hidden></p><button class="btn secondary" id="allow" hidden>Skip check</button><button class="btn secondary" id="recheck" hidden>Check again</button><button class="btn secondary" id="vpn" hidden></button><button class="btn secondary" id="rotate">Replace link</button><button class="btn destructive" id="remove">Remove player</button></div>
 </dialog>
 <dialog id="pd" aria-labelledby="pd-title">
 <header><h2 id="pd-title">PD access</h2>${closeButton}</header>

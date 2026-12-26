@@ -319,7 +319,7 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   for (const path of [`/live/${b.player.stream}/whip`, '/api/delivery'])
     assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
   const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
-  assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '443/udp', '80/tcp']);
+  assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '80/tcp']);
   const visit = (path, ua) => execFileSync('curl', ['-sk', '-o', '/dev/null', '-w', '%{http_code}', '-A', ua, BASE + path]).toString();
   assert.deepEqual([visit('/', 'Mozilla/5.0 GPTBot/1.2'), visit('/login', 'sqlmap/1.8'), visit('/.env', 'Mozilla/5.0'), visit('/robots.txt', 'GPTBot/1.2'), visit('/', 'Mozilla/5.0 (iPhone) MicroMessenger/8.0')], ['403', '403', '404', '200', '200']);
   ok('named AI crawlers and scanners are turned away, WeChat isn’t');

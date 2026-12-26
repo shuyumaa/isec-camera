@@ -34,33 +34,48 @@ export function limitEncoding(p, { kbps, fps, scale }) {
   return p;
 }
 
-const EASE = [1, 1.5, 2], CALM_S = 8, CALM_MAX_S = 64;
+/** Applies the limits. A browser that doesn't know one of the finer settings refuses them all, so then only what matters most. */
+export async function limitSender(sender, limits) {
+  try { await sender.setParameters(limitEncoding(sender.getParameters(), limits)); }
+  catch {
+    try {
+      const p = sender.getParameters();
+      for (const e of p.encodings ?? []) { e.maxBitrate = limits.kbps * 1000; e.scaleResolutionDownBy = limits.scale; }
+      await sender.setParameters(p);
+    } catch { /* the view is closing */ }
+  }
+}
+
+const EASE = [1, 1.5, 2], CALM_S = 8, CALM_MAX_S = 64, START_S = 4, BAD_S = .8;
 /**
  * Big movement needs more data than a view may use, and its encoder then drops to about 7 frames a second. This shrinks
  * the picture so that it stays smooth. Browsers can do that too, but take many seconds, because they count frames and
- * few are left. Call `step` about once a second; true means that `scale` changed.
+ * few are left. Call `step` a few times a second: each second it waits is a second of stutter; true means that `scale` changed.
+ * A view starts slowly, whatever the picture, because the browser first finds out how fast the connection is. So the size comes back sooner then.
  */
 export function createEaser() {
-  let level = 0, last, settling = false, calm = 0, wait = CALM_S, back = Infinity;   // back: seconds since the size was raised
-  const change = by => { level += by; calm = 0; settling = true; return true; };
+  let level = 0, last, settling = false, calm = 0, bad = 0, age = 0, wait = START_S / 2, back = Infinity;   // back: seconds since the size was raised
+  const change = by => { level += by; calm = bad = 0; settling = true; return true; };
   return {
     get scale() { return EASE[level]; },
-    /** `frames`: encoded so far. `camera`: frames a second it gets from the camera. `at`: ms. */
-    step({ frames, camera, at }) {
-      const before = last;
-      last = { frames, at };
-      if (!before || !camera || at <= before.at) return false;
-      back++;
+    /** `frames`: encoded so far. `taken`: what the camera has given so far, or `camera`: how many a second. Safari doesn't always know both. `at`: ms. */
+    step({ frames, taken, camera, at }) {
+      const before = last, seconds = (at - before?.at) / 1000, due = taken >= before?.taken ? taken - before.taken : camera * seconds;
+      if (before?.frames && seconds > 0 && seconds < 1 && due < 8) return false;   // too few to judge by: look again with the next ones
+      last = { frames, taken, at };
+      if (!before?.frames || !(due > 0) || !(seconds > 0)) return false;
+      back += seconds; age += seconds;
       if (settling) { settling = false; return false; }
-      const kept = (frames - before.frames) * 1000 / (at - before.at) / camera;
-      if (kept < .75) {
+      const kept = (frames - before.frames) / due;
+      bad = kept < .75 ? bad + seconds : 0;
+      if (bad >= BAD_S || (back <= 5 && kept < .5)) {   // right after growing, there's no doubt about the reason
         calm = 0;
         if (level === EASE.length - 1) return false;
-        if (back <= 5) wait = Math.min(wait * 2, CALM_MAX_S); else if (back > 60) wait = CALM_S;
+        if (back <= 5) wait = Math.min(Math.max(wait * 2, CALM_S), CALM_MAX_S); else if (age > START_S && (back > 60 || wait < CALM_S)) wait = CALM_S;
         back = Infinity;
         return change(kept < .5 ? EASE.length - 1 - level : 1);
       }
-      if (!level || kept < .9 || ++calm < wait) return false;
+      if (!level || kept < .9 || (calm += seconds) < wait) return false;
       back = 0;
       return change(-1);
     },
@@ -90,19 +105,23 @@ export function sortCodecs(codecs) {
 
 const DOWNGRADE = new Set(['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotReadableError', 'AbortError']);
 
-/** The camera at the chosen quality if it can, else at whatever it has. */
-export async function acquire(getUserMedia, pick, quality) {
-  const q = qualityFor(quality);
-  const video = height => ({ audio: false, video: { ...source(pick), width: { ideal: q.width }, height, frameRate: { ideal: q.fps, max: q.fps } } });
-  try { return await getUserMedia(video({ min: q.height, ideal: q.height })); }
-  catch (e) {
-    if (!DOWNGRADE.has(e?.name)) throw e;
-    return getUserMedia(video({ ideal: q.height }));
-  }
-}
+/** With the room and the game's sound filtered out as well as the browser can. */
+const voice = deviceId => ({ ...(deviceId ? { deviceId } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+export const acquireMic = (getUserMedia, deviceId) => getUserMedia({ video: false, audio: voice(deviceId) });
 
-/** The mic, with the room and the game's sound filtered out as well as the browser can. */
-export const acquireMic = (getUserMedia, deviceId) => getUserMedia({ video: false, audio: { ...(deviceId ? { deviceId } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+/**
+ * The camera at the chosen quality if it can, else at whatever it has, and the mic with it: one question instead of two, and an iPhone
+ * may mute a camera when the mic is asked for later. Without a mic the camera comes alone, and `noMic` is the reason.
+ */
+export async function acquire(getUserMedia, pick, quality, micId) {
+  const q = qualityFor(quality);
+  let noMic, error;
+  for (const audio of [voice(micId), false]) for (const height of [{ min: q.height, ideal: q.height }, { ideal: q.height }]) {
+    try { return { stream: await getUserMedia({ audio, video: { ...source(pick), width: { ideal: q.width }, height, frameRate: { ideal: q.fps, max: q.fps } } }), noMic: audio ? '' : noMic }; }
+    catch (e) { error = e; if (audio) noMic = e?.name; if (!DOWNGRADE.has(e?.name)) break; }
+  }
+  throw error;
+}
 
 /** Speech needs little, and the picture shouldn't pay for it. */
 export function limitVoice(p) {

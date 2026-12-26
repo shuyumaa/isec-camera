@@ -99,6 +99,7 @@ export function every(ms, run) {
   return refresh;
 }
 
+export const region = code => new Intl.DisplayNames(['en'], { type: 'region' }).of(code);
 export const when = iso => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const versus = m => `${m.a.name} vs ${m.b.name}`;
 export const inTime = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };

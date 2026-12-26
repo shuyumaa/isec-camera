@@ -7,6 +7,7 @@ import { hashToken, isToken, newToken } from '../tokens.js';
 import { qrSvg } from '../qr.js';
 import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
 import { HIDE_IPS, hidesIps } from '../turn.js';
+import { RECONNECT } from '../vpn.js';
 import { ipKey } from '../ratelimit.js';
 
 const NAME = /^[a-zA-Z0-9_.-]{2,32}$/, INVITE_MS = 24 * 3600_000;
@@ -30,10 +31,14 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
   app.get('/latency', { preHandler: page }, async (req, reply) =>
     reply.header('Cache-Control', 'no-store').type('text/html').send(latencyPage({ csrf: (req as any).session.csrf, user: me(req)?.username ?? '' }).v));
 
-  app.get('/api/settings', { preHandler: api }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({
-    me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), vpn: ctx.vpn.blocks(),
-    server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
-  }));
+  app.get<{ Querystring: { zone?: unknown } }>('/api/settings', { preHandler: api }, async (req, reply) => {
+    const own = ctx.vpn.look(req.ip, req.query.zone);   // so that an admin can see what the server makes of a VPN
+    if (own.on) reply.header(RECONNECT, '1');
+    return reply.header('Cache-Control', 'no-store').send({
+      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), vpn: ctx.vpn.blocks(),
+      server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
+    });
+  });
 
   app.post('/api/settings/face', { preHandler: api }, async (req, reply) => {
     const mode = (req.body as any)?.mode;

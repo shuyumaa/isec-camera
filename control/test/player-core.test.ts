@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-ignore browser module (plain JS)
-import { QUALITY, qualityFor, sending, createEaser, source, connectionWarning, sortCodecs, acquire, limitEncoding, sendingAdvice } from '../public/player-core.js';
+import { QUALITY, qualityFor, sending, createEaser, source, connectionWarning, sortCodecs, acquire, limitEncoding, limitSender, sendingAdvice } from '../public/player-core.js';
 
 describe('player-core', () => {
   it('offers 360p, 480p and 720p, and 480p unless the player picks another', () => {
@@ -24,11 +24,18 @@ describe('player-core', () => {
     expect(p).toEqual({ transactionId: 'x', degradationPreference: 'maintain-resolution', encodings: [{ active: true, networkPriority: 'high', maxBitrate: 1_200_000, maxFramerate: 30, scaleResolutionDownBy: 1.5 }] });
     expect(limitEncoding({}, { kbps: 1200, fps: 30, scale: 1 })).toEqual({ degradationPreference: 'maintain-resolution' });   // no encodings yet
   });
+  it('keeps the limits that matter when a browser refuses the finer ones', async () => {
+    const set: any[] = [], sender = { getParameters: () => ({ encodings: [{ active: true }] }), async setParameters(p: any) { if (p.degradationPreference) throw new Error('unknown'); set.push(p); } };
+    await limitSender(sender, { kbps: 1200, fps: 30, scale: 2 });
+    expect(set).toEqual([{ encodings: [{ active: true, maxBitrate: 1_200_000, scaleResolutionDownBy: 2 }] }]);
+    await limitSender({ getParameters: () => ({}), setParameters: async () => { throw new Error('closed'); } }, { kbps: 1, fps: 1, scale: 1 });   // never throws
+  });
   describe('easing a view that loses frames', () => {
+    const s = (n: number, fps: number) => Array(n).fill(fps);
     // One second per entry: how many frames were encoded. Gives the scale after each.
     const run = (easer: any, seconds: number[], camera: number | undefined = 30) => seconds.map(n => { easer.add(n); easer.step({ frames: easer.total, camera, at: easer.at }); return easer.scale; });
-    const make = () => { const e = createEaser(); return Object.assign(Object.create(null, { scale: { get: () => e.scale } }), { step: e.step, total: 0, at: 0, add(n: number) { this.total += n; this.at += 1000; } }); };
-    const s = (n: number, fps: number) => Array(n).fill(fps);
+    // Five smooth seconds first, which is past the start of a view.
+    const make = () => { const e = createEaser(); const m = Object.assign(Object.create(null, { scale: { get: () => e.scale } }), { step: e.step, total: 0, at: 0, add(n: number) { this.total += n; this.at += 1000; } }); run(m, s(6, 30)); return m; };
 
     it('shrinks the picture within two seconds, and further only if that did not help', () => {
       const e = make();
@@ -49,6 +56,38 @@ describe('player-core', () => {
       expect(run(e, [30, 20]).at(-1)).toBe(1.5);
       expect(run(e, s(16, 30)).at(-1)).toBe(1.5);
       expect(run(e, s(1, 30)).at(-1)).toBe(1);
+    });
+    /** Looks every 400 ms, as the page does. The camera gives 12 frames in that time. */
+    const quick = () => { const e = createEaser(); let taken = 0, frames = 0, at = 0;
+      return { step: (kept: number) => { at += 400; taken += 12; frames += kept; e.step({ frames, taken, camera: 30, at }); return e.scale; } }; };
+    it('notices within a second, but lets a single hiccup pass', () => {
+      const q = quick();
+      for (let i = 0; i < 20; i++) q.step(12);
+      expect([q.step(3), q.step(12), q.step(6), q.step(12)]).toEqual([1, 1, 1, 1]);
+      expect([q.step(3), q.step(3)]).toEqual([1, 2]);
+    });
+    it('a hiccup now and then doesn’t keep the picture small', () => {
+      const q = quick();
+      for (let i = 0; i < 20; i++) q.step(12);
+      q.step(3); q.step(3);
+      let scale = 2;
+      for (let i = 0; i < 60; i++) scale = q.step(i % 12 ? 12 : 6);
+      expect(scale).toBe(1);
+    });
+    it('is back at full size soon after a slow start, which says nothing about movement', () => {
+      const q = quick();
+      q.step(1); q.step(0); expect(q.step(0)).toBe(2);
+      let scale = 2;
+      for (let i = 0; i < 14; i++) scale = q.step(12);
+      expect(scale).toBe(1);
+    });
+    it('counts what the camera really gave: a slow one loses nothing', () => {
+      const e = createEaser(); let n = 0;
+      for (let i = 0; i < 20; i++) expect(e.step({ frames: n += 5, taken: n, camera: 30, at: i * 400 })).toBe(false);
+    });
+    it('doesn’t judge the first moments, before anything was encoded', () => {
+      const e = createEaser();
+      for (let i = 0; i < 5; i++) expect(e.step({ frames: 0, taken: i * 12, camera: 30, at: i * 400 })).toBe(false);
     });
     it('leaves a camera alone that is slow itself, or whose rate is unknown', () => {
       expect(run(make(), s(6, 14), 15).at(-1)).toBe(1);
@@ -94,7 +133,18 @@ describe('player-core', () => {
     expect(tried.map(t => t[0])).toEqual([720, 0]);
     expect(tried[0][1]).toEqual({ ideal: 30, max: 30 });
     expect(tried.every(t => t[2]?.ideal === 'environment')).toBe(true);
-    expect(r.kind).toBe('stream');
+    expect(r.stream.kind).toBe('stream');
+  });
+  it('asks for the camera and the mic in one question', async () => {
+    const asked: any[] = [];
+    const r = await acquire(async (c: any) => { asked.push(c); return 'both'; }, {}, 'ld', 'mic-1');
+    expect(r).toEqual({ stream: 'both', noMic: '' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0].audio).toMatchObject({ deviceId: 'mic-1', echoCancellation: true });
+  });
+  it.each(['NotAllowedError', 'NotFoundError'])('takes the camera alone when the mic can’t be had (%s), and says why', async name => {
+    const r = await acquire(async (c: any) => { if (c.audio) throw Object.assign(new Error('no'), { name }); return 'camera'; }, {}, 'ld');
+    expect(r).toEqual({ stream: 'camera', noMic: name });
   });
   it('acquire rethrows permission errors instead of downgrading', async () => {
     const gum = async () => { const e = new Error('no'); e.name = 'NotAllowedError'; throw e; };

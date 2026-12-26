@@ -25,7 +25,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 ## Components
 
-- **Button:** primary, secondary, ghost, destructive. One primary per view. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts.
+- **Button:** primary, secondary, ghost, destructive. One primary per view. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts. In a dialog, buttons share rows of two, and the destructive one has the last row to itself, so its question always fits.
 - **Badge:** Live is solid red. A quality problem is yellow. Offline is grey. The word is always there.
 - **Banner:** grey for information, yellow for a warning, light red for an error.
 - **Segmented control:** board filters, and front or back camera.
@@ -35,7 +35,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 - **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
 - **Player:** their face and name at the right of the top bar, where an admin's name is. Then status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
-- **VPN:** a step of its own with Tally, no button. It goes on by itself.
+- **VPN:** a step of its own with Tally, no button. It names the country they connect from and goes on by itself.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
 - **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
 - **Live view:** black, names only in the grid. A single camera shows no text in OBS. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.

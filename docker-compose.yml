@@ -17,7 +17,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "443:443/udp"
     environment:
       # Keep internal service traffic, including credentials, on the Compose network.
       NO_PROXY: "control,localhost,127.0.0.1,${NO_PROXY:-}"

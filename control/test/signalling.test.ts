@@ -44,7 +44,7 @@ async function connect(m: Awaited<ReturnType<typeof mk>>) {
 describe('player session', () => {
   it('gives the page a name, and neither a relay login nor anywhere to upload to', async () => {
     const m = await mk();
-    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, photo: null, match: null, endsIn: null, check: null, vpn: false });
+    expect((await m.post('/api/player/session', { token: m.t.token })).json()).toEqual({ name: 'a', seat: null, team: null, photo: null, match: null, endsIn: null, check: null, vpn: null });
   });
 });
 
@@ -372,8 +372,11 @@ describe('what viewers and the admin see', () => {
     const stats = (kbps?: unknown) => m.post('/api/player/stats', { token: m.t.token, width: 1920, height: 1080, fps: 30, kbps });
     for (const bad of [-1, 100_001, 1.5, '5']) expect((await stats(bad)).statusCode).toBe(400);
     expect((await stats(4200)).statusCode).toBe(204);
+    const why = (why: unknown) => m.post('/api/player/stats', { token: m.t.token, width: 1920, height: 1080, fps: 30, kbps: 4200, why });
+    for (const bad of ['x', 5, null, ['camera']]) expect((await why(bad)).statusCode).toBe(400);
+    expect((await why('camera')).statusCode).toBe(204);
     await connect(m);
-    expect(await live()).toEqual({ since, views: 1, kbps: 4200, width: 1920, height: 1080, fps: 30 });
+    expect(await live()).toEqual({ since, views: 1, kbps: 4200, width: 1920, height: 1080, fps: 30, why: 'camera' });
     sweep(m.ctx, Date.now() + 11_000);
     expect(m.ctx.reported.size).toBe(0);
   });

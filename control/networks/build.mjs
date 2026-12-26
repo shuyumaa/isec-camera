@@ -1,5 +1,5 @@
 // Makes networks.bin.gz: which addresses belong to VPNs, relays and server hosts, and the country of all others.
-// Usage: node build.mjs <folder with the four npm packages named in README.md, unpacked under their own names> [zone.tab]
+// Usage: node build.mjs <folder with the five npm packages named in README.md, unpacked under their own names> [zone.tab]
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ const VPN = [9009, 212238, 60068, 136787, 147049, 207137, 199218, 209103, 62371,
 const HOME = [1257, 8434, 1680, 11664, 21826, 56300, 10122, 714, 2818, 7162, 12365, 41012, 36081, 104, 12145, 396425];
 const HOST = /\bvpn|hosting|\bvps\b|cloud|server|datacamp|\bcolo(cation)?\b|proxy|data ?cent(er|re)/i;
 const NOT = /telecomunic|telekom|telmex|movil|colombia|colorado|universi|school|college|broadband|cable|fib(er|re)|mobile|forcepoint|zscaler|radware/i;
+const CHINA = new Set(['CN', 'HK', 'MO', 'TW']);   // one place, as in vpn.ts
 const RELAYS = new Set(['cloud', 'hosting', 'cdn', 'tor', 'anonymizer', 'privacy', 'relay', 'privacy-relay', 'vpn']);
 
 const V6 = 1n << 80n;   // an IPv6 address counts by its first 48 bits, which fit in a number
@@ -49,9 +50,15 @@ for (const [v, end] of [[4, 'ipv4-num.csv'], [6, 'ipv6-num.csv']]) {
     const who = name.join(','), asn = Number(n);
     if (asns.has(asn) || (HOST.test(who) && !NOT.test(who) && !HOME.includes(asn))) vpn[v].push([cut(a), cut(b)]);
   }
-  for (const [a, b, c] of rows(read(find('geo-whois-asn-country', end)))) {
-    const last = places[v].at(-1), start = cut(a), stop = cut(b);
-    if (last && last[2] === c && start <= last[1] + 1) last[1] = Math.max(last[1], stop); else if (!last || start > last[1]) places[v].push([start, stop, c.trim()]);
+  // A country counts only where both sources name it. One goes by who registered an address and one by who announces it, and each
+  // alone puts some home providers abroad, whose customers would be told to turn off a VPN they don't have.
+  const [one, two] = ['geo-whois-asn-country', 'iptoasn-country'].map(pkg => rows(read(find(pkg, end))).map(([a, b, c]) => [cut(a), cut(b), c.trim()]));
+  for (let i = 0, j = 0; i < one.length && j < two.length;) {
+    const start = Math.max(one[i][0], two[j][0]), stop = Math.min(one[i][1], two[j][1]), c = one[i][2], last = places[v].at(-1);
+    if (start <= stop && (c === two[j][2] || (CHINA.has(c) && CHINA.has(two[j][2])))) {
+      if (last && last[2] === c && start <= last[1] + 1) last[1] = Math.max(last[1], stop); else if (!last || start > last[1]) places[v].push([start, stop, c]);
+    }
+    if (one[i][1] < two[j][1]) i++; else j++;
   }
 }
 const seen = new Set();

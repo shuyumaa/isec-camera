@@ -35,7 +35,7 @@ export interface Ctx {
   totpUsed: TotpStore;
   limit: ReturnType<typeof makeLimits>;
   login: Gate; loginKnown: Gate;
-  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
+  reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number; why?: string }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
   isec: Isec; faces: Faces; ops: Ops; vpn: ReturnType<typeof createVpn>;
 }

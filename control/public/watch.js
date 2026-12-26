@@ -2,11 +2,30 @@
 import { connection, endSession, iceGathered, openSession, preferCodecs } from './player-core.js';
 
 const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000;
+export const HOLD_MS = 250;
+const LOOK_MS = 4000, GOOD_MS = 60_000;
 
 /** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
 export function parseLink(hash) {
   const m = /^#([\w-]{43})(?:\/([a-z0-9]{12}))?$/.exec(hash);
   return m && { token: m[1], stream: m[2] };
+}
+
+/**
+ * A lost packet is sent again, which takes a round trip or two. Holding the picture back that long hides the gap, but delays it, so
+ * this asks for it only on a network that loses packets. `received` and `missing` so far; gives the ms to hold.
+ */
+export function createHold() {
+  let ms = 0, from, good = 0;
+  return ({ received, missing, at }) => {
+    from ??= { received, missing, at };
+    if (at - from.at < LOOK_MS) return ms;
+    const share = (missing - from.missing) / Math.max(received - from.received, 100);
+    good = share < .01 ? good + at - from.at : 0;
+    from = { received, missing, at };
+    if (share >= .02) ms = HOLD_MS; else if (good >= GOOD_MS) ms = 0;
+    return ms;
+  };
 }
 
 /** For a video that is already playing. A hidden page decodes but presents nothing, so do not wait for long. */
@@ -25,7 +44,8 @@ export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
     if (signal?.aborted) return reject(new Error('aborted'));
     const pc = connection(ice), request = new AbortController();
     onPeer?.(pc);
-    let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now();
+    let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now(), held = 0;
+    const hold = createHold();
 
     function close() {
       if (closed) return;
@@ -51,7 +71,12 @@ export function watch({ url, token, ice, video, signal, onFail, onPeer }) {
       const state = receiver?.transport?.state === 'closed' ? 'closed' : pc.connectionState;
       const now = performance.now();
       let decoded = frames;
-      stats?.forEach(r => { if (r.type === 'inbound-rtp') decoded = r.framesDecoded ?? 0; });
+      stats?.forEach(r => {
+        if (r.type !== 'inbound-rtp') return;
+        decoded = r.framesDecoded ?? 0;
+        const ms = hold({ received: r.packetsReceived ?? 0, missing: r.nackCount ?? 0, at: now });
+        if (ms !== held) { held = ms; receiver.jitterBufferTarget = ms || null; receiver.playoutDelayHint = ms ? ms / 1000 : null; }   // the second is for an older OBS
+      });
       if (decoded !== frames) {
         frames = decoded; moved = now;
         if (!playing) { playing = true; resolve({ close }); }

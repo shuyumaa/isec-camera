@@ -37,6 +37,16 @@ describe('direct view broker', () => {
     expect(await code(d.offer(S, 'v1', 'v=0'))).toBe(404);
   });
 
+  it('still knows the page that was on air after its network dropped for a moment, and no other', async () => {
+    const { d, poll } = mk({ memoryMs: 250 });
+    await poll({ start: true, have: ['start'] });
+    await sleep(130);
+    expect(d.online(S)).toBeUndefined();
+    expect([d.holds(S, 't1'), d.holds(S, 't2')]).toEqual([true, false]);
+    await sleep(200);
+    expect(d.holds(S, 't1')).toBe(false);
+  });
+
   it('wakes a held poll with the offer and resolves it with the answer', async () => {
     const { d, state } = mk({ holdMs: 5000 });
     const held = state({ start: true });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-ignore browser module (plain JS)
-import { firstFrame, parseLink, watch } from '../public/watch.js';
+import { createHold, firstFrame, HOLD_MS, parseLink, watch } from '../public/watch.js';
 // @ts-ignore browser module (plain JS)
 import { createSharer, GRACE_MS } from '../public/direct.js';
 // @ts-ignore browser module (plain JS)
@@ -15,12 +15,12 @@ const deferred = <T>() => { let resolve!: (v: T) => void, reject!: (e: Error) =>
 let pcs: FakePC[] = [];
 class FakePC {
   connectionState = 'new'; iceGatheringState = 'complete'; localDescription = { sdp: 'v=0 local' };
-  remote: unknown; frames = 0; ontrack: ((e: object) => void) | null = null;
+  remote: unknown; frames = 0; packets = 0; missing = 0; ontrack: ((e: object) => void) | null = null;
   listeners: (() => void)[] = [];
   transceivers: any[] = [];
   constructor(public config: unknown) { pcs.push(this); }
   addTransceiver(kind: unknown, init: { direction: string }) {
-    const t = { direction: init.direction, setCodecPreferences: vi.fn(), sender: sender(), receiver: { transport: { state: 'connected' }, getStats: async () => new Map([['v', { type: 'inbound-rtp', kind: 'video', framesDecoded: this.frames }]]) } };
+    const t = { direction: init.direction, setCodecPreferences: vi.fn(), sender: sender(), receiver: { transport: { state: 'connected' }, getStats: async () => new Map([['v', { type: 'inbound-rtp', kind: 'video', framesDecoded: this.frames, packetsReceived: this.packets, nackCount: this.missing }]]) } };
     this.transceivers.push(t);
     return t;
   }
@@ -56,6 +56,20 @@ describe('live view links', () => {
     expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, stream: STREAM });
     for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
   });
+});
+
+describe('holding the picture back a little', () => {
+  /** Two looks a second, 60 packets each, of which so many went missing at first. */
+  const line = () => { const hold = createHold(); let received = 0, missing = 0, at = 0; return (seconds: number, lost: number) => { let ms = 0; for (let i = 0; i < seconds * 2; i++) ms = hold({ received: received += 60, missing: missing += lost, at: at += 500 }); return ms; }; };
+  it('starts within seconds on a network that loses packets, and ends once it was good for a minute', () => {
+    const on = line();
+    expect(on(20, 0)).toBe(0);
+    expect(on(6, 3)).toBe(HOLD_MS);
+    expect(on(50, 0)).toBe(HOLD_MS);
+    expect(on(20, 0)).toBe(0);
+  });
+  it('leaves a good network alone, and one that loses a packet now and then', () => { expect(line()(120, 0)).toBe(0); expect(line()(120, .5)).toBe(0); });
+  it('says nothing until there is something to go by', () => { const hold = createHold(); for (let i = 0; i < 40; i++) expect(hold({ received: 0, missing: 0, at: i * 500 })).toBe(0); });
 });
 
 describe('first frame', () => {
@@ -113,6 +127,18 @@ describe('watch', () => {
     return { p, el, onFail };
   };
 
+  it('holds the picture back only while packets go missing', async () => {
+    serve(answer);
+    const { p } = start();
+    await flush();
+    const pc = pcs[0]!, camera = pc.transceivers[0].receiver;
+    pc.connectionState = 'connected';
+    const pass = async (seconds: number, lost: number) => { for (let i = 0; i < seconds * 2; i++) { pc.frames += 15; pc.packets += 60; pc.missing += lost; await vi.advanceTimersByTimeAsync(500); } };
+    await pass(10, 0); expect(camera.jitterBufferTarget).toBeUndefined();
+    await pass(10, 5); expect(camera.jitterBufferTarget).toBe(HOLD_MS);
+    await pass(80, 0); expect(camera.jitterBufferTarget).toBeNull();
+    (await p).close();
+  });
   it('offers to receive one video and one mic, plays, and ends its session on close', async () => {
     serve(answer);
     const { p, el, onFail } = start();
@@ -300,8 +326,8 @@ describe('sharer', () => {
   });
   it('tells a VPN from a missing check', async () => {
     const s = make();
-    s.start(); await flush(); await last().reply(403, { error: 'x', vpn: true }); expect(ev.onEnd).toHaveBeenLastCalledWith('vpn');
-    s.start(); await flush(); await last().reply(403, { error: 'x' }); expect(ev.onEnd).toHaveBeenLastCalledWith('check');
+    s.start(); await flush(); await last().reply(403, { error: 'x', vpn: { country: 'SG' } }); expect(ev.onEnd).toHaveBeenLastCalledWith('vpn', { country: 'SG' });
+    s.start(); await flush(); await last().reply(403, { error: 'x' }); expect(ev.onEnd).toHaveBeenLastCalledWith('check', undefined);
   });
   it('closes a view that is absent from keep, and one whose connection fails', async () => {
     const s = make();
@@ -445,7 +471,7 @@ describe('sharer', () => {
     await last().reply(200, state(['a']));
     const n = polls.length;
     await last().reply(status, { error: 'x' });
-    expect(ev.onEnd.mock.calls).toEqual([[why]]);
+    expect(ev.onEnd.mock.calls.map((c: any[]) => c[0])).toEqual([why]);
     expect(pcs[0]!.connectionState).toBe('closed');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(polls).toHaveLength(n);

@@ -86,7 +86,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
   /** How long to wait before the next poll. */
   function handle(r) {
     const why = { 403: r?.body?.vpn ? 'vpn' : 'check', 404: 'revoked', 409: 'replaced', 410: 'over' }[r?.status];
-    if (why) { halt(); onEnd(why); return 0; }
+    if (why) { halt(); onEnd(why, r.body?.vpn); return 0; }
     if (r?.status === 429) return 2000;
     if (!r?.ok || !r.body) return;
     clearTimeout(grace);

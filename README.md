@@ -17,9 +17,9 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 ```
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
-- **Microphone.** On while a player is live, with a mute button. Without a mic, or if they refuse it, the camera goes live alone. It adds up to 0.05 Mbps.
+- **Microphone.** The page asks for it together with the camera. It is heard only while a player is live, with a mute button. Without a mic, or if they refuse it, the camera goes live alone. It adds up to 0.05 Mbps.
 - **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer. See [Recording](docs/recording.md).
-- **VPNs are blocked.** A player with one on is told to turn it off, and their camera stops until they do.
+- **VPNs are blocked.** A player with one on is told to turn it off, and their camera stops until they do. The page then goes on by itself.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
 - **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes.
 - **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
@@ -34,7 +34,7 @@ Read this before relying on it for a show.
 - **Each open view costs the player upload.** One view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. Two views use twice that. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
 - **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. It then uses the server's bandwidth, and nothing plays if port 3478 is blocked, so try it before a match day.
-- **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing, and waits a little longer on a network that loses many. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
+- **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing. On a network that loses 2% or more, it also shows the picture a quarter of a second later, which hides most gaps. That ends after a good minute. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
 This has been tested with Chromium on one machine, where the delay from camera to screen was about 0.04 s. Real networks add their own. It has not been tested with Safari, Firefox, OBS, vMix, phones, or across separate networks.
@@ -134,7 +134,9 @@ A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 M
 
 **Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record**. See [Recording](docs/recording.md).
 
-**VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow their VPN**. **Settings, Block VPNs** turns the rule off for everyone.
+**VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow VPN**. **Settings, Block VPNs** also shows what the server makes of your own connection, so you can try a VPN yourself. Clearing it turns the rule off for everyone.
+
+**What the board says about a poor picture.** *Slow camera*: usually a dark room, so add light. *Slow upload* and *Unstable network*: move closer to the router or use a cable. *Slow device*: close other programs or choose a lower quality. The player's page says the same.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
 
@@ -169,9 +171,10 @@ Choose how in **Settings**:
 
 ### VPNs
 
-- **How one is noticed.** The server looks the player's address up in lists of VPN, hosting, Tor and relay networks, and compares its country with the time zone of the player's device. Mainland China, Hong Kong, Macau and Taiwan count as one region. It asks nobody else: the lists are a file in this repository, and addresses are neither stored nor sent anywhere.
+- **How one is noticed.** The server looks the player's address up in lists of VPN, hosting, Tor and relay networks, and compares the time in its country with the clock of the player's device. A country counts only when two sources agree on it. Mainland China, Hong Kong, Macau and Taiwan count as one region. It asks nobody else: the lists are a file in this repository, and addresses are neither stored nor sent anywhere.
+- **Turning one off.** A browser keeps its open connection, which goes on through a VPN even after that is off. So the server closes the connection of anyone it stops, and offers no HTTP/3, whose connections can't be closed that way.
 - **iCloud Private Relay counts as one,** because it hides the address in the same way.
-- **What it misses.** A VPN that uses ordinary home connections in the player's own country, one that covers only the game, and one newer than the lists. **What it gets wrong:** a school or company that goes online through a data centre. Allow those players on the board.
+- **What it misses.** A VPN that uses ordinary home connections in the player's own country, one that covers only the game, one in a country on the same clock whose addresses aren't on the lists, and one newer than the lists. **What it gets wrong:** a school or company that goes online through a data centre. Allow those players on the board.
 - **Refresh the lists** every few months: [how](control/networks/README.md).
 
 ### Copying, screenshots and developer tools

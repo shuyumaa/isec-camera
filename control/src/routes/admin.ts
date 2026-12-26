@@ -31,7 +31,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
-        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps } : {}) } };
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why } : {}) } };
     });
     return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
       stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
