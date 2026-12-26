@@ -2,10 +2,10 @@
 
 Player cameras for ISEC broadcasts, in the browser. A player opens a personal link or scans a QR code, picks a camera and goes live. Nothing is installed.
 
-The picture goes **straight from the player's browser to the PD's browser**, encrypted between the two. When their networks don't allow that, the server passes the encrypted packets on without being able to read them. It signs people in, hands out links and introduces the two browsers to each other.
+Picture and sound go **straight from the player's browser to the PD's browser**, encrypted between the two. When their networks don't allow that, the server passes the encrypted packets on without being able to read them. It signs people in, hands out links and introduces the two browsers to each other.
 
 ```
-player browser ═════════ video, DTLS-SRTP ═════════► PD browser or OBS
+player browser ═════════ video + mic, SRTP ═════════► PD browser or OBS
        │                                                 │
        └── HTTPS: "who wants to watch?" ──┐   ┌── HTTPS: "let me watch" + PD access token
                                           ▼   ▼
@@ -17,6 +17,9 @@ isec.net.cn ◄──signed (HMAC)──► control: teams, matches, photos, lin
 ```
 
 - **Quality.** 480p at 30 fps by default, using about 1.2 Mbps, so the camera doesn't take the upload the game needs. A player can pick 360p (0.7 Mbps) or 720p (2.5 Mbps) instead. During big movement, or on a slow connection, the picture gets softer so that it stays smooth.
+- **Microphone.** On while a player is live, with a mute button. Without a mic, or if they refuse it, the camera goes live alone. It adds up to 0.05 Mbps.
+- **Recording.** The grid page records every camera, with sound, into a folder on the PD's computer. See [Recording](docs/recording.md).
+- **VPNs are blocked.** A player with one on is told to turn it off, and their camera stops until they do.
 - **Camera links.** Each player has their own link. Replace or remove it and the camera is gone within seconds.
 - **Guided setup.** The first time, Tally the red panda walks the player through it: a check that it's really them, what they need, place the camera, ready. About two minutes.
 - **Match end.** One minute after ISEC marks a match finished, its cameras stop on both sides.
@@ -125,7 +128,13 @@ OBS's own bitrate setting doesn't touch what a Browser Source receives. It limit
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 Mbps at 720p, and one view from every player. Use station access for a smaller grid. There is no audio.
+A grid of 36 players takes about 43 Mbps on the PD's connection at 480p, or 90 Mbps at 720p, and one view from every player. Use station access for a smaller grid.
+
+**Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
+
+**Recording.** Open the grid link in Chrome or Edge, move the mouse and press **Record**. See [Recording](docs/recording.md).
+
+**VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow their VPN**. **Settings, Block VPNs** turns the rule off for everyone.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
 
@@ -158,9 +167,23 @@ Choose how in **Settings**:
 - **How well it works.** In small trials, the same person scored 0.67 to 0.76 and different people at most 0.26, with the line at 0.363. All 10 real people in openly licensed clips passed, and none of 6 printed photos did: the turn stopped all six, while the model alone missed one. It hasn't been tried on phone or laptop screens. Hold one up yourself, and try your own players' photos, before you rely on it. The [models](control/models/README.md) are open source.
 - **Rules.** Face recognition needs separate consent, which the page asks for, and must not be the only way, so **Ask an admin instead** is always offered. That takes the same two pictures, which only a person looks at. Players under 14 have to confirm that a parent or guardian agrees. China's [2025 rules](https://www.twobirds.com/en/insights/2025/china/what-you-need-to-know-when-using-facial-recognition-technology-in-china) are strict about this, so get parents' written consent too. This isn't legal advice.
 
-### Clips on Google Drive
+### VPNs
 
-The server can't read any video, so clips are recorded on the PD's computer. See [Clips on Google Drive](docs/clips-google-drive.md).
+- **How one is noticed.** The server looks the player's address up in lists of VPN, hosting, Tor and relay networks, and compares its country with the time zone of the player's device. Mainland China, Hong Kong, Macau and Taiwan count as one region. It asks nobody else: the lists are a file in this repository, and addresses are neither stored nor sent anywhere.
+- **iCloud Private Relay counts as one,** because it hides the address in the same way.
+- **What it misses.** A VPN that uses ordinary home connections in the player's own country, one that covers only the game, and one newer than the lists. **What it gets wrong:** a school or company that goes online through a data centre. Allow those players on the board.
+- **Refresh the lists** every few months: [how](control/networks/README.md).
+
+### Copying, screenshots and developer tools
+
+On a player's page:
+
+- Selecting, copying, dragging, saving, printing and the shortcuts for the page's source and the developer tools do nothing.
+- Open developer tools blank the page and turn the camera off. It starts again once they are closed.
+- The Print Screen key, and the keys that Windows and Mac screenshots start with, blank the page for two seconds.
+- On a computer, the player's own picture is hidden while another window is in front. The camera stays live.
+
+**No website can prevent every screenshot.** A phone's own screenshot, a capture program that is already running and a second phone all still work, and someone skilled can get past the check for developer tools. The server therefore trusts nothing the page says. The live view is never blanked, because it may be on air.
 
 ### Phones
 
@@ -170,7 +193,7 @@ The server can't read any video, so clips are recorded on the PD's computer. See
 
 ## Security
 
-- Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream are refused.
+- Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream and one mic are refused.
 - Only ports 80, 443 and 3478 are published. Docker's published ports bypass UFW, so nothing else is.
 - Camera links and PD tokens are 256-bit random values. The database holds a hash for checking them and a copy sealed with `DATA_KEY` so that an admin can copy them again.
 - Tokens travel in the part of the link after `#`, which browsers don't send to servers, and then in a header or request body. The page removes them from the address bar.
@@ -185,7 +208,7 @@ The server can't read any video, so clips are recorded on the PD's computer. See
 - The player's page judges the light before it takes pictures, but the comparison itself happens on the server: a result from the player's own browser could be faked.
 - Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
 - Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
-- Text and pictures on the pages can't be selected, dragged or saved from a menu. That stops casual copying, not screenshots or a browser's developer tools.
+- Only a player's page may ask for the camera and the mic. Copying and developer tools: [above](#copying-screenshots-and-developer-tools).
 - There are no access logs.
 - Back up the `control_data` volume and `.env`. Without them you have to send lineups and create access again.
 

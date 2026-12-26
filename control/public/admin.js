@@ -240,6 +240,7 @@ const photoOf = p => p.photo && `/api/players/${p.id}/photo?v=${p.photoV}`;
 function renderPhoto(p) {
   $('allow').hidden = !['needed', 'review', 'refused'].includes(p.check);
   $('recheck').hidden = p.check !== 'passed';
+  $('vpn').hidden = !p.vpn; put($('vpn'), p.vpn === 'allowed' ? 'Don’t allow a VPN' : 'Allow their VPN');
   const off = state.face === 'off', src = off ? null : photoOf(p);
   $('photo').hidden = off;
   put($('photo-text'), { own: 'Your photo', isec: 'ISEC photo', team: 'Uploaded by the team. You decide.' }[p.photo] ?? (p.ref ? 'No photo. You decide.' : 'No photo, no check'));
@@ -276,6 +277,10 @@ confirmAction($('remove'), 'Remove and disconnect?', async () => {
 });
 confirmAction($('allow'), 'Let them in unchecked?', async () => { await api('POST', `/api/players/${selectedId}/allow`); await refresh(); toast('Check skipped'); });
 press($('recheck'), async () => { await api('POST', `/api/players/${selectedId}/recheck`); await refresh(); toast('They can check in again, on any device'); });
+press($('vpn'), async () => {
+  const allow = state.players.find(p => p.id === selectedId)?.vpn !== 'allowed';
+  await api('POST', `/api/players/${selectedId}/vpn`, { allow }); await refresh(); toast(allow ? 'They can use a VPN' : 'They can’t use a VPN');
+});
 // ---- choosing players: everyone on ISEC by team, or a name typed by hand ----
 const picker = $('picker'), people = $('people'), addForm = $('add-player');
 let asked = 0;

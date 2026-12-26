@@ -2,8 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import { DirectError } from '../direct.js';
 import { hashToken, isToken, isStreamId } from '../tokens.js';
-import { hideAddresses, isVideoSdp } from '../sdp.js';
+import { hideAddresses, isCameraSdp } from '../sdp.js';
 import { hidesIps, iceFor } from '../turn.js';
+import { VPN_ON } from '../vpn.js';
 import { endsIn, hasEnded, stationOf } from '../stations.js';
 
 const ID = /^[\w-]{1,64}$/;
@@ -63,6 +64,7 @@ export function directRoutes(ctx: Ctx) {
       const unchecked = () => reply.code(403).send({ error: 'Finish the setup first.' });
       if (typeof start !== 'boolean' || !Array.isArray(have) || have.length > 16 || !have.every(isId)) return bad();
       if (over()) return ended();
+      if (ctx.vpn.on(p, req.ip, b.zone)) { ctx.direct.leave(p.stream, tab); return reply.code(403).send(VPN_ON); }
       if (!mayShow()) return unchecked();
       const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, signal: disconnected(reply) });
       // Not a list of permitted views: the page keeps them for its grace period and asks again after a restart.
@@ -81,7 +83,7 @@ export function directRoutes(ctx: Ctx) {
       if (!ctx.limit.answer.hit(p?.id, req.ip)) return limited(reply, p);
       if (!p) return gone(reply);
       const sdp = b.refuse === true ? null : b.sdp;
-      if (!isId(b.id) || (sdp !== null && !isVideoSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
+      if (!isId(b.id) || (sdp !== null && !isCameraSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
       return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp)) ? 204 : 404).send();
     });
 
@@ -102,7 +104,7 @@ export function directRoutes(ctx: Ctx) {
         if (!within('offer', req, stream)) return slow(reply);
         const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
         if (!known || !allowed()) return reply.code(403).send();
-        if (!isVideoSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
+        if (!isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
           const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal);

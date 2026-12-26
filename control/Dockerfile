@@ -24,7 +24,8 @@ COPY --from=build --chown=root:root /app/dist ./dist
 COPY --chown=root:root package.json ./
 COPY --chown=root:root public ./public
 COPY --chown=root:root models ./models
-RUN chmod -R a+rX public models && chmod a+r package.json && mkdir -p /data /turn && chown node:node /data /turn && chmod 700 /data /turn
+COPY --chown=root:root networks/networks.bin.gz ./networks/
+RUN chmod -R a+rX public models networks && chmod a+r package.json && mkdir -p /data /turn && chown node:node /data /turn && chmod 700 /data /turn
 USER node
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini", "--"]

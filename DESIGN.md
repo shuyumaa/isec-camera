@@ -35,9 +35,10 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 - **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
 - **Player:** their face and name at the right of the top bar, where an admin's name is. Then status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
+- **VPN:** a step of its own with Tally, no button. It goes on by itself.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
 - **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
-- **Live view:** black, names only in the grid. A single camera shows no text in OBS.
+- **Live view:** black, names only in the grid. A single camera shows no text in OBS. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
 - **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
 - **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. Each face is centred in its circle, measured like "Recent transfers" on ISEC. Without a photo the circle shows the name's first letter. The whole tile is the checkbox. Players already on the board are dimmed.
 
@@ -58,7 +59,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas and exported as WebP: warm rust fur, cream mask, dark legs, green headset lights. Eight poses, one meaning each: wave (welcome), camera (allow it), place (put it here), check (looking closely), cheer (ready), wait (an admin is looking), oops (try again), sleep (match over). The colour in setup is Tally's; the controls around stay neutral. Shown at 240 px alone and smaller beside the camera picture, so the button stays on screen.
 
-Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. That stops casual copying. A screenshot always works.
+Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. A player's page goes blank for open developer tools and screenshot keys. The live view never does. What this can't stop is in the README.
 
 The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 

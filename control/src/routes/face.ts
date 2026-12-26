@@ -3,6 +3,7 @@ import type { Ctx } from '../app.js';
 import type { Player } from '../db.js';
 import { FRAME_BYTES, PHOTO_BYTES } from '../face-math.js';
 import { hashToken, isToken } from '../tokens.js';
+import { VPN_ON } from '../vpn.js';
 import { requireAdmin } from './auth.js';
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -30,6 +31,7 @@ export function faceRoutes(ctx: Ctx) {
       const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
       if (!ctx.limit.player.hit(p?.id, req.ip)) { reply.code(429).send({ error: later }); return; }
       if (!p) { reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' }); return; }
+      if (ctx.vpn.on(p, req.ip)) { reply.code(403).send(VPN_ON); return; }
       if (!isToken(b.device)) { reply.code(400).send({ error: 'bad request' }); return; }
       return { p, device: hashToken(b.device) };
     };
@@ -53,6 +55,7 @@ export function faceRoutes(ctx: Ctx) {
           const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
           if (!ctx.limit.check.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '30').send({ error: later });
           if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
+          if (ctx.vpn.on(p, req.ip)) return reply.code(403).send(VPN_ON);
           if (!isToken(device)) return reply.code(400).send({ error: 'bad request' });
           (req as any).who = { p, device: hashToken(device) };
         } }, async (req, reply) => {

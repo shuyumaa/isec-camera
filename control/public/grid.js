@@ -1,6 +1,7 @@
 // The PD's live view: every camera in scope, or one of them full frame.
 import { createFeed } from './feed.js';
 import { firstFrame, parseLink, watch } from './watch.js';
+import { createRecording, dayFolder, pickTypes, testFolder } from './record-core.js';
 
 const KEY = 'grid-access', GRACE_MS = 60_000;
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
@@ -14,7 +15,8 @@ try {
 let link = parseLink(hash);
 const single = Boolean(link?.stream);
 document.body.classList.toggle('single', single);
-document.body.classList.toggle('silent', single && Boolean(window.obsstudio));   // status text must never go on air
+const onAir = Boolean(window.obsstudio);
+document.body.classList.toggle('silent', single && onAir);   // status text must never go on air
 
 function fit() {
   let best = 0, columns = 1;
@@ -27,6 +29,53 @@ function fit() {
 }
 addEventListener('resize', fit);
 
+const el = (tag, ...children) => { const e = document.createElement(tag); e.append(...children); return e; };
+const button = (text, run) => Object.assign(el('button', text), { type: 'button', onclick: run });
+
+// ---- recording: every camera shown here, into a folder on this computer ----
+let recording = null, since = 0, clock = 0;
+const bar = el('div'), record = button('Record', () => recording ? stopRecording() : startRecording()), told = el('p');
+bar.id = 'bar'; told.setAttribute('role', 'status');
+bar.append(record, told);
+const PROBLEMS = {
+  full: 'The disk is full. Recording has stopped.', slow: 'That folder is too slow to record to. Recording has stopped.',
+  blocked: 'Can’t write to that folder. Choose another one.', format: 'This browser can’t record these cameras. Use the latest Chrome or Edge.',
+};
+const TITLE = document.title;
+function say(text, wrong = false) { told.textContent = text; bar.toggleAttribute('data-wrong', wrong); }
+async function startRecording() {
+  if (!window.showDirectoryPicker || !pickTypes().length) return say('Open this page in Chrome or Edge on a computer to record.', true);
+  let folder;
+  // Remembered by the browser: it opens at the same place next time.
+  try { folder = await showDirectoryPicker({ id: 'isec-camera', mode: 'readwrite', startIn: 'videos' }); }
+  catch (e) { return e?.name === 'AbortError' ? undefined : say(PROBLEMS.blocked, true); }
+  record.disabled = true;
+  try {
+    const wrong = await testFolder(folder);
+    if (wrong) return say(PROBLEMS[wrong], true);
+    const day = await folder.getDirectoryHandle(dayFolder(new Date()), { create: true });
+    recording = createRecording({ folder: day, types: pickTypes(), onProblem: why => { ended(); say(PROBLEMS[why], true); } });
+    since = Date.now(); clock = setInterval(tick, 1000);
+    record.textContent = 'Stop recording'; document.body.toggleAttribute('data-recording', true); document.title = `Recording – ${TITLE}`;
+    for (const t of tiles.values()) t.taped();
+    tick();
+    function tick() { const s = Math.floor((Date.now() - since) / 1000), n = recording.count(); say(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${n} camera${n === 1 ? '' : 's'}, saved to ${folder.name}`); }
+  } catch { recording = null; say(PROBLEMS.blocked, true); } finally { record.disabled = false; }
+}
+function ended() { clearInterval(clock); recording = null; record.textContent = 'Record'; document.body.toggleAttribute('data-recording', false); document.title = TITLE; }
+async function stopRecording() {
+  const last = recording;
+  ended(); record.disabled = true; say('Saving…');
+  await last.stop();
+  record.disabled = false; if (!bar.hasAttribute('data-wrong')) say('Saved.');
+}
+addEventListener('beforeunload', e => { if (recording) e.preventDefault(); });
+// The controls show while the mouse moves, and never in OBS.
+if (!single && !onAir) document.body.append(bar);
+let still = 0;
+const awake = () => { document.body.toggleAttribute('data-awake', true); clearTimeout(still); still = setTimeout(() => document.body.toggleAttribute('data-awake', false), 3000); };
+if (!onAir) for (const type of ['pointermove', 'pointerdown', 'keydown']) addEventListener(type, awake);
+
 /** Why there is no picture, in words for the PD. */
 const REASONS = {
   404: 'Offline',
@@ -37,27 +86,40 @@ const REASONS = {
 const because = e => REASONS[e.status] ?? (e.status || e instanceof TypeError ? 'Connecting…' : 'Can’t connect to this player’s network. Retrying…');
 
 function tile(stream) {
-  const el = (tag, ...children) => { const e = document.createElement(tag); e.append(...children); return e; };
-  const name = el('span'), message = el('p');
-  const texts = single ? [message] : [el('figcaption', name), message];
+  const name = el('span'), message = el('p'), sound = button('Turn sound on', () => { loud = !(loud && !video.muted); listen(); });
+  const texts = single ? [message] : [el('figcaption', name), message, sound];
   const root = el('figure', ...texts);
-  let ice, over = false;
+  let ice, over = false, video, loud = single;   // one camera on its own is for the broadcast, so its mic is on
+  if (single && !onAir) texts.push(sound);
+  root.append(...texts.filter(x => !x.isConnected));
+  sound.className = 'sound'; sound.hidden = true;
+  /** Browsers start a page silent until somebody clicks in it. OBS doesn't. */
+  function listen() {
+    if (!video) return;
+    video.muted = !loud;
+    video.play().catch(() => { if (video) { video.muted = true; video.play().catch(() => {}); say(); } });
+    say();
+  }
+  function say() { sound.hidden = !video; sound.textContent = video && !video.muted ? 'Turn sound off' : 'Turn sound on'; }
+  /** What there is to record, or nothing. */
+  function taped() { if (recording && feed.playing() && video?.srcObject) recording.add(stream, name.textContent, video.srcObject, video.videoHeight); }
   const feed = createFeed({
     open({ signal, onFail }) {
-      const video = el('video');
+      const mine = video = el('video');
       video.muted = video.playsInline = video.autoplay = true;
+      video.onresize = () => { if (video === mine) recording?.resized(stream, mine.videoHeight); };
       root.insertBefore(video, texts[0]);
-      signal.addEventListener('abort', () => video.remove());
-      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail }).then(() => firstFrame(video));
+      signal.addEventListener('abort', () => { mine.remove(); recording?.remove(stream); if (video === mine) { video = undefined; say(); } });
+      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail }).then(() => firstFrame(mine)).then(listen);
     },
     onState(state, error) {
       message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error) : 'Connecting…';
-      if (state === 'playing') notice.textContent = '';
+      if (state === 'playing') { notice.textContent = ''; taped(); }
     },
   });
   return {
-    root, stop: feed.stop, playing: feed.playing,
-    update(player, servers) { name.textContent = player.name; ice = servers; over = player.endsIn === 0; feed.update(player); if (over && !feed.playing()) message.textContent = 'Match over'; },
+    root, stop: feed.stop, playing: feed.playing, taped,
+    update(player, servers) { name.textContent = player.name; sound.setAttribute('aria-label', `Sound of ${player.name}`); ice = servers; over = player.endsIn === 0; feed.update(player); if (over && !feed.playing()) message.textContent = 'Match over'; },
   };
 }
 
@@ -80,7 +142,7 @@ async function refresh() {
   const current = ++generation;
   clearTimeout(timer);
   if (!link) return clear(blocked);
-  if (document.hidden && !single) return clear('');   // one camera keeps playing, so OBS scene switches are instant
+  if (document.hidden && !single && !recording) return clear('');   // one camera keeps playing, so OBS scene switches are instant
   try {
     const response = await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + link.token },
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) });

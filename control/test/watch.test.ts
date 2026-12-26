@@ -30,6 +30,7 @@ class FakePC {
     if (d.sdp === 'v=0 broken') throw new Error('bad sdp');
     this.remote = d;
     if (d.type === 'offer') this.addTransceiver('video', { direction: 'recvonly' });
+    if (/ mic$/.test(d.sdp)) this.addTransceiver('audio', { direction: 'recvonly' });
   }
   gathering = new Set<() => void>();
   addEventListener(type: string, fn: () => void) { if (type === 'connectionstatechange') this.listeners.push(fn); else this.gathering.add(fn); }
@@ -37,14 +38,14 @@ class FakePC {
   become(state: string) { this.connectionState = state; for (const fn of this.listeners) fn(); }
   close() { this.connectionState = 'closed'; }
 }
-const sender = () => { const s = { track: null as unknown, replaceTrack: async (t: unknown) => { s.track = t; } }; return s; };
+const sender = () => { const s = { track: null as unknown, streams: [] as unknown[], limits: undefined as any, setStreams: (...x: unknown[]) => { s.streams = x; }, getParameters: () => ({ encodings: [{}] }), setParameters: async (p: unknown) => { s.limits = p; }, replaceTrack: async (t: unknown) => { s.track = t; } }; return s; };
 
 beforeEach(() => {
   pcs = [];
   vi.useFakeTimers();
   vi.stubGlobal('RTCPeerConnection', FakePC);
   vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => ({ codecs: [{ mimeType: 'video/VP8' }, { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=640028' }] }) });
-  vi.stubGlobal('MediaStream', class { constructor(public tracks: unknown[] = []) {} });
+  vi.stubGlobal('MediaStream', class { constructor(public tracks: unknown[] = []) {} addTrack(t: unknown) { this.tracks.push(t); } });
   vi.stubGlobal('location', new URL('https://cam.test/grid/'));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -112,18 +113,20 @@ describe('watch', () => {
     return { p, el, onFail };
   };
 
-  it('offers one receive-only video, plays, and ends its session on close', async () => {
+  it('offers to receive one video and one mic, plays, and ends its session on close', async () => {
     serve(answer);
     const { p, el, onFail } = start();
     await flush();
     const pc = pcs[0]!;
     expect(pc.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'all' });
-    expect(pc.transceivers).toHaveLength(1);
-    expect(pc.transceivers[0].direction).toBe('recvonly');
+    expect(pc.transceivers.map(t => t.direction)).toEqual(['recvonly', 'recvonly']);
     expect(pc.transceivers[0].setCodecPreferences.mock.calls[0][0][0].mimeType).toBe('video/H264');
     expect(posts[0]).toMatchObject([url, { headers: { authorization: 'Bearer ' + TOKEN, 'content-type': 'application/sdp' }, body: 'v=0 local' }]);
     pc.ontrack!({ track: 'camera' });
-    expect((el.srcObject as any).tracks).toEqual(['camera']);
+    const playing = el.srcObject;
+    pc.ontrack!({ track: 'mic' });
+    expect(el.srcObject).toBe(playing);   // one stream, so that sound and picture stay together
+    expect((el.srcObject as any).tracks).toEqual(['camera', 'mic']);
     pc.connectionState = 'connected'; pc.frames = 1;
     await vi.advanceTimersByTimeAsync(1000);
     const view = await p;
@@ -278,6 +281,27 @@ describe('sharer', () => {
     expect(s.senders()).toEqual([tr.sender]);
     pcs[0]!.become('connected');
     expect(ev.onViews).toHaveBeenLastCalledWith(1);
+  });
+  it('sends the mic with the picture, and opens the way for one that comes later', async () => {
+    let mic: unknown = null;
+    const s = createSharer({ token: TOKEN, limit: 4, track: () => camera, voice: () => mic, tune: async () => {}, ...ev });
+    s.start(); await flush();
+    await last().reply(200, state(['a mic', 'b']));
+    const [video, audio] = pcs[0]!.transceivers;
+    expect(audio.direction).toBe('sendonly');
+    expect(audio.sender.track).toBeNull();
+    expect(audio.sender.limits.encodings[0].maxBitrate).toBeLessThanOrEqual(48_000);
+    expect(audio.sender.streams[0]).toBe(video.sender.streams[0]);
+    expect(s.voices()).toEqual([audio.sender]);      // not the old viewer, which didn't ask for sound
+    expect(s.senders()).toEqual([video.sender, pcs[1]!.transceivers[0].sender]);
+    mic = 'headset';
+    await last().reply(200, state(['c mic'], ['a mic', 'b', 'c mic']));
+    expect(pcs[2]!.transceivers[1].sender.track).toBe('headset');
+  });
+  it('tells a VPN from a missing check', async () => {
+    const s = make();
+    s.start(); await flush(); await last().reply(403, { error: 'x', vpn: true }); expect(ev.onEnd).toHaveBeenLastCalledWith('vpn');
+    s.start(); await flush(); await last().reply(403, { error: 'x' }); expect(ev.onEnd).toHaveBeenLastCalledWith('check');
   });
   it('closes a view that is absent from keep, and one whose connection fails', async () => {
     const s = make();

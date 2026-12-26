@@ -45,7 +45,7 @@ describe('PD access', () => {
       expect((await app.inject({ url: '/api/grid', headers: { cookie, authorization } })).statusCode).toBe(403);
     }
     expect((await app.inject({ url: '/api/viewers/' + v.id + '/token', headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ url: '/grid/' })).headers['permissions-policy']).toContain('camera=()');
+    expect((await app.inject({ url: '/grid/' })).headers['permissions-policy']).toContain('camera=(), microphone=()');
   });
 
   it('rejects multibyte CSRF input cleanly', async () => {

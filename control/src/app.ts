@@ -14,6 +14,7 @@ import { createIsec, type Isec } from './isec-feed.js';
 import { createFaces, type Engine, type Faces } from './face.js';
 import { createOps, type Ops } from './ops.js';
 import { faceRoutes } from './routes/face.js';
+import { createVpn } from './vpn.js';
 import { registerMatches } from './routes/matches.js';
 import { registerSettings } from './routes/settings.js';
 
@@ -36,7 +37,7 @@ export interface Ctx {
   login: Gate; loginKnown: Gate;
   reported: Map<string, { at: number; width: number; height: number; fps: number; kbps?: number }>; // player-reported send stats
   direct: ReturnType<typeof createDirect>;
-  isec: Isec; faces: Faces; ops: Ops;
+  isec: Isec; faces: Faces; ops: Ops; vpn: ReturnType<typeof createVpn>;
 }
 /** The stream's link or player changed: end its station and every view of it. */
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
@@ -63,7 +64,7 @@ export function makeCtx(db: Db, cfg: Config, engine?: Engine, get?: typeof fetch
     login: createGate(4, 16),   // scrypt is 128 MB / ~0.3 s: never queue more than this
     loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
     isec: createIsec({ origin: cfg.isecOrigin, secret: cfg.isecSecret, saved: db.setting('feed'), save: raw => db.setSetting('feed', raw), ...(get ? { fetch: get } : {}) }),
-    faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir),
+    faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir), vpn: createVpn(() => ctx),
   };
   return ctx;
 }
@@ -87,7 +88,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Cross-Origin-Opener-Policy', 'same-origin');
     reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-    reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=(), geolocation=(), display-capture=()`);
+    reply.header('Permissions-Policy', `camera=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, microphone=${req.routeOptions.url === '/p/' ? '(self)' : '()'}, geolocation=(), display-capture=()`);
     reply.header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai');
     if (!req.url.startsWith('/api/') && !ctx.limit.page.hit(ipKey(req.ip))) return reply.code(429).header('Retry-After', '60').type('text/plain').send('Too many requests. Wait a minute.');
     // The ISEC API is server-to-server, cookie-less and HMAC-signed (routes/isec.ts); Origin does not apply.

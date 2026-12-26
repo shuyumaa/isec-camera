@@ -26,7 +26,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
   app.get('/api/status', { preHandler: api }, async (_req, reply) => {
     const now = Date.now();
     const players = ctx.db.listPlayers().map(row => {
-      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoV: ctx.faces.photoVersion(row) };
+      const p = { ...row, check: ctx.faces.summary(row), photo: ctx.faces.photo(row), photoV: ctx.faces.photoVersion(row), vpn: ctx.vpn.summary(row) };
       const station = ctx.direct.online(p.stream, now), rep = ctx.reported.get(p.stream);
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
@@ -75,9 +75,17 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!p) return reply.code(404).send({ error: 'not found' });
     const { token, hash } = newToken();
     ctx.db.rotatePlayerToken(p.id, hash, ctx.box.seal(token));
+    ctx.vpn.forget(p.id);
     dropStream(ctx, p.stream);   // ends whatever used the old link
     const link = `${ctx.cfg.publicOrigin}/p/#${token}`;
     return reply.headers(noStore).send({ link, qr: qrSvg(link), player: ctx.db.playerById(p.id) });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/players/:id/vpn', { preHandler: api }, async (req, reply) => {
+    const allow = (req.body as { allow?: unknown } | undefined)?.allow;
+    if (typeof allow !== 'boolean') return reply.code(400).send({ error: 'bad request' });
+    if (!UUID.test(req.params.id) || !ctx.db.allowVpn(req.params.id, allow)) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ ok: true });
   });
 
   // The player's current link and QR code (token stored sealed with DATA_KEY, like PD tokens).
@@ -93,6 +101,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     if (!UUID.test(req.params.id)) return reply.code(404).send({ error: 'not found' });
     const p = ctx.db.revokePlayer(req.params.id);
     if (!p) return reply.code(404).send({ error: 'not found' });
+    ctx.vpn.forget(p.id);
     dropStream(ctx, p.stream);
     return reply.send({ ok: true });
   });
