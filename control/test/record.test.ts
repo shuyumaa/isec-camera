@@ -110,7 +110,7 @@ describe('recording', () => {
     rec.add('c', 'Cy', media(), 480); expect(FakeRecorder.all).toHaveLength(2);
   });
   it('says when the folder can’t keep up', async () => {
-    const d = disk(), slow = { ...d.dir, getFileHandle: async () => ({ createWritable: async () => ({ write: () => new Promise(() => {}), close: async () => {}, abort: async () => {} }) }) };
+    const d = disk(), slow = { ...d.dir, getFileHandle: async (name: string, o?: { create?: boolean }) => (o?.create || await d.dir.getFileHandle(name)) && ({ createWritable: async () => ({ write: () => new Promise(() => {}), close: async () => {}, abort: async () => {} }) }) };
     const { rec, problems } = make(slow, { maxWaiting: 150 });
     rec.add('a', 'Ana', media(), 480); await settle();
     FakeRecorder.all[0]!.data(100); expect(problems).toEqual([]); FakeRecorder.all[0]!.data(100); expect(problems).toEqual(['slow']);
