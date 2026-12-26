@@ -19,7 +19,7 @@ function wishOf(q: unknown): Wish {
 }
 
 /** Aborts when the connection closes, so nothing waits for a client that has gone. */
-function disconnected(reply: FastifyReply): AbortSignal {
+export function disconnected(reply: FastifyReply): AbortSignal {
   const gone = new AbortController();
   reply.raw.once('close', () => gone.abort());
   return gone.signal;
@@ -74,15 +74,18 @@ export function directRoutes(ctx: Ctx) {
       const vpn = ctx.vpn.on(p, req.ip, b.zone);
       if (vpn) { ctx.direct.leave(p.stream, tab); return vpnOn(reply, vpn); }
       if (!mayShow()) return unchecked();
-      const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have, renews: b.renews === true, signal: disconnected(reply) });
+      // An id nobody knows makes the server answer at once, here with a change of the mic that the page has missed.
+      const missed = typeof b.muted === 'boolean' && b.muted !== p.muted ? ['mic'] : [];
+      const state = await ctx.direct.poll({ stream: p.stream, player: p.id, tab, start, have: [...have, ...missed], renews: b.renews === true, signal: disconnected(reply) });
       // Not a list of permitted views: the page keeps them for its grace period and asks again after a restart.
       if (state === 'closed') return reply.code(503).send({ error: 'restarting' });
       // The link may have been revoked or replaced while the poll was held.
-      if (player(b.token)?.id !== p.id) return gone(reply);
+      const still = player(b.token);
+      if (still?.id !== p.id) return gone(reply);
       if (over()) return ended();
       if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live somewhere else.' });
-      return reply.send({ ...state, ice: iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
+      return reply.send({ ...state, muted: still.muted, ice: iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
     });
 
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {
@@ -113,12 +116,13 @@ export function directRoutes(ctx: Ctx) {
         if (!within('offer', req, stream)) return slow(reply);
         const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
         if (!known || !allowed()) return reply.code(403).send();
+        if (ctx.db.isHidden(stream)) return reply.code(404).send();
         if (!isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         const signal = disconnected(reply);
         try {
           const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal, wishOf(req.query));
           // Access may have ended, or the viewer left, while the player was answering.
-          const status = !allowed() ? 403 : signal.aborted ? 404 : 201;
+          const status = !allowed() ? 403 : signal.aborted || ctx.db.isHidden(stream) ? 404 : 201;
           if (status !== 201) { ctx.direct.end(id, hash!); return reply.code(status).send(); }
           return reply.code(201).header('Location', `/api/direct/${stream}/${id}`).type('application/sdp').send(sdp);
         } catch (e) {

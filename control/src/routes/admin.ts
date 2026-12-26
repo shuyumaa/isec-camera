@@ -88,6 +88,19 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
     return reply.send({ ok: true });
   });
 
+  // Mics and cameras on air, for one player or a whole team.
+  app.post('/api/players/air', { preHandler: api }, async (req, reply) => {
+    const b = (req.body ?? {}) as Record<string, unknown>, { ids } = b;
+    const what = (['muted', 'hidden'] as const).filter(k => typeof b[k] === 'boolean');
+    if (!Array.isArray(ids) || !ids.length || ids.length > 300 || !ids.every(id => typeof id === 'string' && UUID.test(id)) || what.length !== 1) return reply.code(400).send({ error: 'bad request' });
+    const off = b[what[0]!] as boolean;
+    for (const id of ids as string[]) {
+      const p = ctx.db.setAir(id, what[0]!, off);
+      if (p && what[0] === 'hidden' && off) ctx.direct.cut(p.stream); else if (p) ctx.direct.wake(p.stream);
+    }
+    return reply.send({ ok: true });
+  });
+
   // The player's current link and QR code (token stored sealed with DATA_KEY, like PD tokens).
   app.get<{ Params: { id: string } }>('/api/players/:id/link', { preHandler: api }, async (req, reply) => {
     const enc = UUID.test(req.params.id) ? ctx.db.playerTokenEnc(req.params.id) : undefined;

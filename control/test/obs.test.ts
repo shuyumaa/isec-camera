@@ -31,4 +31,19 @@ describe('the scenes for OBS', () => {
     expect(new Set(names).size).toBe(names.length);
     expect(c.scene_order.map((s: any) => s.name).sort()).toEqual(scenesOf(c).map((s: any) => s.name).sort());
   });
+  it('puts a team in one row along the bottom, out of the same sources', () => {
+    const c = sceneCollection(cameras(10), [{ name: 'Lions', cameras: [0, 1, 2, 3, 4] }, { name: 'Lions', cameras: [5, 6, 7] }]);
+    const [lions, others] = ['Lions', 'Lions (2)'].map(n => scenesOf(c).find((s: any) => s.name === n).settings.items);
+    expect(lions.map((i: any) => i.name)).toEqual([0, 1, 2, 3, 4].map(n => `Camera P${n}`));
+    expect(new Set(lions.map((i: any) => i.pos.y + i.bounds.y))).toEqual(new Set([1080]));
+    expect(lions[0].pos.x).toBeLessThan(4); expect(lions[4].pos.x + lions[4].bounds.x).toBeLessThanOrEqual(1920);
+    expect(others[0].pos.x).toBeGreaterThan(300);
+    expect(sourcesOf(c)).toHaveLength(10);
+  });
+  it('has a scene that follows the observer, when there is a link for it', () => {
+    const c = sceneCollection(cameras(3), [], 'https://cam.example.test/grid/#t/watched'), scene = scenesOf(c).find((s: any) => s.name === 'Observed player');
+    expect(c.scene_order[1]).toEqual({ name: 'Observed player' });
+    expect(sourcesOf(c).find((s: any) => s.name === scene.settings.items[0].name).settings).toMatchObject({ url: 'https://cam.example.test/grid/#t/watched', shutdown: false, restart_when_active: false });
+    expect(scenesOf(sceneCollection(cameras(3))).some((s: any) => s.name === 'Observed player')).toBe(false);
+  });
 });

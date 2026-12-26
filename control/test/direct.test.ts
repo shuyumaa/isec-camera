@@ -214,7 +214,7 @@ describe('direct view broker', () => {
   it('lets one viewer token hold three of a player\'s views', async () => {
     const { d, state } = mk();
     await state({ start: true });
-    expect(MAX_VIEWS_PER_TOKEN).toBe(3);
+    expect(MAX_VIEWS_PER_TOKEN).toBe(4);
     for (let i = 0; i < MAX_VIEWS_PER_TOKEN; i++) d.offer(S, 'greedy', 'v=0').catch(() => {});
     expect(await code(d.offer(S, 'greedy', 'v=0'))).toBe(503);
     d.offer(S, 'other', 'v=0').catch(() => {});
@@ -329,21 +329,21 @@ describe('direct view broker', () => {
     it('may be taken over from past the limits, by one other at a time', async () => {
       const { d, state, answered, id } = await up();
       const have = [id];
-      for (const v of ['v1', 'v1', 'v2']) have.push(await (async () => { const a = d.offer(S, v, 'v=0'); const { offers } = await state({ have, renews: true }); d.answer(S, 'p1', offers[0]!.id, 'v=0 yes'); return (await a).id; })());
+      for (const v of ['v1', 'v1', 'v1', 'v2']) have.push(await (async () => { const a = d.offer(S, v, 'v=0'); const { offers } = await state({ have, renews: true }); d.answer(S, 'p1', offers[0]!.id, 'v=0 yes'); return (await a).id; })());
       const over = (from: string, viewer = 'v1') => d.offer(S, viewer, 'v=0 b', undefined, { route: 'relay', instead: from });
       expect(await code(d.offer(S, 'v1', 'v=0'))).toBe(503);
       expect(await code(over(id, 'v2'))).toBe(404);
       expect(await code(over('nope'))).toBe(404);
       const answer = over(id);
       const { offers, keep } = await state({ have, renews: true });
-      expect(offers).toMatchObject([{ route: 'relay', instead: id }]); expect(keep).toHaveLength(5);
+      expect(offers).toMatchObject([{ route: 'relay', instead: id }]); expect(keep).toHaveLength(6);
       expect(await code(over(id))).toBe(409);
       d.answer(S, 'p1', offers[0]!.id, 'v=0 yes');
       const next = (await answer).id;
       expect(await code(over(next))).toBe(409);                      // while the old one is still there
       expect(await code(d.offer(S, 'v3', 'v=0'))).toBe(503);
       d.end(id, 'v1');
-      expect(d.online(S)!.views).toBe(4); void answered;
+      expect(d.online(S)!.views).toBe(5); void answered;
     });
     it('goes soon after somebody took over, but stays if they gave up', async () => {
       const m = mk({ leaveMs: 40, answerMs: 20 }), { d, state } = m;

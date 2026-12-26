@@ -23,7 +23,7 @@ export const STRINGS = {
   loss: 'Your network is unstable. Move closer to the router or use a cable.',
   dim: 'Your camera is slow. Add some light.',
   slow: 'Your upload is too slow for this quality.',
-  mute: 'Mute mic', unmute: 'Unmute mic', 'mic-on': 'Turn on mic', mic: 'Microphone', 'mic-blocked': 'Your mic is blocked. Allow it in your browser settings.', 'mic-none': 'No mic found, or another app is using it.',
+  mute: 'Mute mic', unmute: 'Unmute mic', 'mic-on': 'Turn on mic', mic: 'Microphone', 'mic-blocked': 'Your mic is blocked. Allow it in your browser settings.', 'mic-silenced': 'An admin muted your mic.', 'mic-none': 'No mic found, or another app is using it.',
   away: 'Picture hidden while you’re in another window. You’re still live.',
   portrait: 'Turn your phone sideways.',
   next: 'Continue', ending: s => `Match over. Your camera stops in ${s} s.`,

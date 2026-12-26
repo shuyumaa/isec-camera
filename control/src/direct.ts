@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-export const MAX_VIEWS = 4, MAX_VIEWS_PER_TOKEN = 3, HOLD_MS = 10_000, LEAVE_MS = 30_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
+export const MAX_VIEWS = 5, MAX_VIEWS_PER_TOKEN = 4, HOLD_MS = 10_000, LEAVE_MS = 30_000, ANSWER_MS = 10_000, STATION_TTL_MS = 15_000;
 // The page keeps its views for 60 s without us, so we must remember them for longer than that.
 export const VIEW_MEMORY_MS = 75_000;
 
@@ -186,6 +186,13 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
     touch(stream: string, player: string) {
       const st = current(stream);
       if (st?.player === player) see(st);
+    },
+    /** Ends every view of a camera at once. It stays live, and may be watched again. */
+    cut(stream: string) {
+      const st = stations.get(stream);
+      if (!st) return;
+      for (const id of [...st.views.keys()]) remove(st, id);
+      st.held?.();
     },
     /** Answers the player's held poll now, because something else in the reply changed. */
     wake(stream: string) { stations.get(stream)?.held?.(); },

@@ -80,10 +80,18 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
       }
       close() { if (!window.tampered) super.close(); }
     };
-    window.connections = () => all.filter(pc => pc.connectionState === 'connected');
+    // `tone`: this page's mic hears a steady tone instead of the fake device's short beeps.
+    const media = navigator.mediaDevices, real = media?.getUserMedia.bind(media);
+    if (media) media.getUserMedia = async c => {
+      const got = await real(c), old = window.tone && got.getAudioTracks()[0];
+      if (old) { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(), out = a.createMediaStreamDestination(); g.gain.value = .3; o.connect(g).connect(out); o.start(); old.stop(); got.removeTrack(old); got.addTrack(out.stream.getAudioTracks()[0]); }
+      return got;
+    };
+    window.connections = () => all.filter(pc => pc.connectionState === 'connected'); window.opened = () => all.length;
   });
   const open = async (url, via) => {
     const p = await ctx.newPage();
+    if (via === 'tone') { await p.addInitScript(() => { window.tone = true; }); via = undefined; }
     if (via) await p.addInitScript(v => { window.via = v; }, via);
     p.on('pageerror', e => console.log('  [page error]', e.message));
     await p.goto(url);
@@ -164,7 +172,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
 
   const single = await view(vAll.token, a.player.stream);
   await until(() => advancing(single), 30000, 'single view plays');
-  assert.equal(await single.locator('figcaption').count(), 0);
+  await until(async () => (await single.locator('main').innerText()) === 'E2E Player', 3000, 'the name');
+  assert.equal(await single.locator('button').count(), 0);
   assert.equal(await connected(cam), 2);
   const other = await view(vB.token, a.player.stream);
   await says(other, '#notice', 'doesn’t cover this camera', 'out of scope');
@@ -174,12 +183,58 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal((await offer('x'.repeat(43), a.player.stream, plain)).status(), 403);
   assert.equal((await offer(vAll.token, a.player.stream, plain + 'a=rid:h recv\r\na=rid:l recv\r\na=simulcast:recv h;l\r\n')).status(), 400);
   await other.close();
-  ok('single view plays without a caption; other access, forged tokens and simulcast are refused');
+  ok('single view shows the picture and the name, and nothing else; other access, forged tokens and simulcast are refused');
 
   execFileSync('docker', [...P, 'restart', '-t', '5', 'control'], { stdio: 'ignore' });
   await until(async () => (await live(a.player.id))?.views >= 1, 60000, 'views known again after a restart');
   await until(async () => (await advancing(grid)) && (await advancing(single)), 30000, 'views play after a restart');
   ok('live views come back by themselves after a server restart');
+
+  // A team in one row: five at most, their names, a border around whoever speaks. What an admin mutes or hides is gone for all.
+  const loud = await api('/api/players', { name: 'Loud Player' }), loudCam = await goLive(loud.link, 'tone');
+  const row = await open(`${BASE}/grid/#${vAll.token}/${a.player.stream},${loud.player.stream}`);
+  await row.setViewportSize({ width: 1920, height: 216 });
+  await until(async () => (await row.locator('figure[data-on]').count()) === 2, 20000, 'both on screen');
+  const second = row.locator('figure').nth(1), lit = () => second.evaluate(f => f.hasAttribute('data-speaking'));
+  await until(lit, 5000, 'a border around the one who speaks');
+  assert.deepEqual(await row.evaluate(() => [...document.querySelectorAll('figure')].map(f => [f.innerText, f.offsetTop, f.offsetHeight > 200])), [['E2E Player', 0, true], ['Loud Player', 0, true]]);
+  assert.equal(await row.locator('button').count(), 0, 'nothing but the cameras');
+  const air = body => api('/api/players/air', { ids: [loud.player.id], ...body }), heard = async f => { const t = Date.now(); await until(f, 8000, 'an admin’s change'); return Date.now() - t; };
+  await air({ muted: true });
+  console.log(`  muted after ${await heard(async () => (await loudCam.locator('#mic-why').textContent()) === 'An admin muted your mic.')} ms`);
+  await until(async () => !(await lit()), 5000, 'the border goes');
+  await air({ muted: false }); await until(lit, 5000, 'and comes back');
+  await air({ hidden: true });
+  console.log(`  hidden after ${await heard(async () => (await second.locator('video').count()) === 0)} ms`);
+  assert.equal(await second.innerText(), 'Loud Player', 'the place and the name stay');
+  await air({ hidden: false }); await until(async () => (await second.locator('video').count()) === 1, 15000, 'shown again');
+  await row.close();
+
+  // The game tells the server whom the observer watches, and one view cuts to that player: every camera is connected already.
+  {
+  const cfg = await (await ctx.request.get(BASE + '/api/observer/file', { headers: { authorization: 'Bearer ' + vAll.token } })).text();
+  const [uri, key] = [/"uri" "([^"]+)"/, /"token" "([^"]+)"/].map(re => re.exec(cfg)[1]);
+  assert.equal(uri, BASE + '/api/observer');
+  const watching = async (n, name) => { const r = await ctx.request.post(uri, { headers: { 'user-agent': 'Valve/Steam HTTP Client 1.0 (730)', 'content-type': 'application/json' }, data: { provider: { steamid: '76561198000000000' }, player: { steamid: '7656119800000000' + n, name }, auth: { token: key } } }); assert.equal(r.status(), 200); };
+  const follow = await open(`${BASE}/grid/#${vAll.token}/watched`);
+  const onShow = () => follow.evaluate(() => [...document.querySelectorAll('figure[data-shown]')].map(f => [f.innerText, f.querySelector('video')?.muted, f.querySelector('video')?.videoHeight]));
+  await until(async () => (await follow.locator('figure[data-on]').count()) >= 2, 20000, 'every camera connected');
+  assert.deepEqual(await onShow(), [], 'nobody is shown before the game says so');
+  const links = () => follow.evaluate(() => window.opened()), before = await links();
+  for (const [n, name, player] of [[1, 'LIONS | e2e player', 'E2E Player'], [2, 'Loud Player', 'Loud Player'], [1, 'LIONS | e2e player', 'E2E Player']]) {
+    const t = Date.now(); await watching(n, name);
+    while ((await onShow())[0]?.[0] !== player) { assert.ok(Date.now() - t < 3000, 'cut to ' + player); await sleep(10); }
+    console.log(`  cut to ${player} after ${Date.now() - t} ms`);
+    assert.equal((await onShow()).length, 1);
+  }
+  await until(async () => (await onShow())[0][2] > 300, 15000, 'the one shown gets the full picture');
+  assert.equal(await links(), before, 'without a new connection');
+  await watching(0, 'Observer'); await until(async () => (await onShow()).length === 0, 3000, 'nobody while the observer flies free');
+  await follow.close();
+  }
+  ok('a view follows the player the observer watches in the game');
+  await loudCam.close(); await api(`/api/players/${loud.player.id}/revoke`, {});
+  ok('a team link shows its cameras in one row with names and a border for the speaker, and an admin mutes and hides at once');
 
   // Neither network allows a direct path or port 3478, and one of them lets nothing but HTTPS out.
   const r = await api('/api/players', { name: 'Mobile Player' });
@@ -225,8 +280,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
     const r = await route.fetch({ postData: nowhere(route.request().postData()) });
     await route.fulfill({ response: r, body: nowhere(await r.text()) });
   });
-  await blocked.goto(`${BASE}/grid/#${vAll.token}/${c.player.stream}`);
-  await says(blocked, 'figure p', 'Can’t connect to this player’s network', 'viewer told why');
+  await blocked.goto(`${BASE}/grid/#${vAll.token}`);
+  await says(blocked, 'figure:has-text("Blocked Player") p', 'Can’t connect to this player’s network', 'viewer told why');
   await says(blockedCam, '#msg', 'can’t reach your network', 'player told what to do');
   await blocked.close();
   const fine = await view(vAll.token, c.player.stream);
@@ -353,7 +408,8 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   const sendPhoto = path => page.request.post(BASE + path, { headers: { origin: BASE, 'x-csrf': csrf, 'content-type': 'application/octet-stream' }, data: Buffer.alloc(640 * 640 * 3, 200) });
   const blank = await sendPhoto(`/api/players/${b.player.id}/photo`);
   assert.equal(blank.status(), 422, await blank.text()); assert.match(await blank.text(), /No face found/);
-  assert.equal((await sendPhoto('/api/players')).status(), 413);
+  // Refused: with a 413, or with a closed connection if it is still sending by then.
+  assert.equal(await sendPhoto('/api/players').then(r => r.status(), e => /hang up|ECONNRESET|EPIPE/.test(e.message) ? 413 : e.message), 413);
   ok('the face engine runs in the container and looks at an admin’s photo, and only the server itself sees /healthz');
 
   // A player from a lineup: the check comes first, then an admin's answer, guided setup, live, and the end of the match on both sides.

@@ -6,10 +6,10 @@ const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000, GAP_MS = 1200, H
 export const HOLD_MS = 250;
 const LOOK_MS = 4000, GOOD_MS = 60_000;
 
-/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them. */
+/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, and `#<token>/watched` whoever the observer watches in the game. */
 export function parseLink(hash) {
-  const m = /^#([\w-]{43})(?:\/([a-z0-9]{12}))?$/.exec(hash);
-  return m && { token: m[1], stream: m[2] };
+  const m = /^#([\w-]{43})(?:\/(watched|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
+  return m && (m[2] === 'watched' ? { token: m[1], streams: [], watched: true } : { token: m[1], streams: m[2]?.split(',') ?? [] });
 }
 
 /**

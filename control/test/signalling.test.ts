@@ -126,7 +126,7 @@ describe('signalling', () => {
     const m = await mk();
     expect((await m.poll({ token: newToken().token })).statusCode).toBe(404);
     const first = await m.poll({ start: true });
-    expect(first.json()).toEqual({ offers: [], keep: [], ice: iceServers(m.cfg, m.p.id), endsIn: null });
+    expect(first.json()).toEqual({ offers: [], keep: [], muted: false, ice: iceServers(m.cfg, m.p.id), endsIn: null });
     expect(first.headers['cache-control']).toBe('no-store');
     expect((await m.poll({ tab: 'tab2', start: true })).statusCode).toBe(200);
     expect((await m.poll()).statusCode).toBe(409);
@@ -199,7 +199,7 @@ describe('signalling', () => {
     m.ctx.direct.leave(m.p.stream, 'tab1');   // nobody live: offers answer at once
 
     const all = m.pd(null), others = [m.p, m.db.createPlayer('b', newToken().hash)];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 40; i++) {
       expect((await m.offer({ token: all.token })).statusCode).not.toBe(429);
       expect((await del(m.p.stream, all.token)).statusCode).toBe(404);
     }
@@ -328,9 +328,32 @@ describe('what viewers and the admin see', () => {
   };
   const grid = async (m: Awaited<ReturnType<typeof mk>>) => (await m.app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + m.viewer.token } })).json();
 
+  it('tells the player’s page at once when an admin mutes them, and when it missed that', async () => {
+    const m = await mk();
+    await m.poll({ start: true, muted: false });
+    const held = m.poll({ muted: false });
+    await sleep(20);
+    m.db.setAir(m.p.id, 'muted', true); m.ctx.direct.wake(m.p.stream);
+    expect((await held).json().muted).toBe(true);
+    expect((await m.poll({ muted: false })).json().muted).toBe(true);   // doesn't wait
+  });
+  it('ends every view of a hidden camera at once and starts none until it is shown again', async () => {
+    const m = await mk(), { res, id } = await connect(m);
+    expect(res.statusCode).toBe(201);
+    const held = m.poll({ have: [id] });
+    await sleep(20);
+    m.db.setAir(m.p.id, 'hidden', true); m.ctx.direct.cut(m.p.stream);
+    expect((await held).json().keep).toEqual([]);
+    expect((await m.offer()).statusCode).toBe(404);
+    expect(m.ctx.direct.online(m.p.stream)?.views).toBe(0);
+    m.db.setAir(m.p.id, 'hidden', false);
+    const waiting = m.offer(), next = (await m.poll({ have: [] })).json().offers;
+    await sleep(20); expect((next.length ? next : (await m.poll()).json().offers)).toHaveLength(1);
+    void waiting;
+  });
   it('tells a live view which cameras are live', async () => {
     const m = await mk(), version = expect.stringMatching(/^[\w-]{16,}$/);
-    const feed = (live: boolean) => ({ ice: iceServers(m.cfg, hashToken(m.viewer.token)), feeds: [{ stream: m.p.stream, name: 'a', live, version, endsIn: null }] });
+    const feed = (live: boolean) => ({ ice: iceServers(m.cfg, hashToken(m.viewer.token)), feeds: [{ stream: m.p.stream, name: 'a', seat: null, team: null, muted: false, hidden: false, live, version, endsIn: null }] });
     expect(await grid(m)).toEqual(feed(false));
     await m.poll({ start: true });
     expect(await grid(m)).toEqual(feed(true));
@@ -354,7 +377,7 @@ describe('what viewers and the admin see', () => {
     const of = async () => (await m.app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + pd.token } })).json().feeds[0];
     const before = await of();
     m.db.updateSeatLabel(one.id, 'M1-A1 renamed', 'T');
-    expect(await of()).toMatchObject({ name: 'M1-A1 renamed', version: before.version });
+    expect(await of()).toMatchObject({ name: 'renamed', seat: 'M1-A1', version: before.version });
     m.db.revokePlayer(one.id);
     seat('two');
     const after = await of();

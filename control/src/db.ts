@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { newStreamId } from './tokens.js';
 
-export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null; /** An admin lets them use a VPN. */ vpnOk: boolean }
+export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null; /** An admin lets them use a VPN. */ vpnOk: boolean; /** An admin turned their mic or camera off for every viewer. */ muted: boolean; hidden: boolean }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
 /** A camera station and the ISEC match on it. `endsAt`: when its cameras stop. `keep`: an admin chose to leave them on. */
 export interface Station { n: number; match: string; status: string; endsAt: number | null; keep: boolean }
@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NO
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS invites (token_hash TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, totp_enc TEXT NOT NULL, invited_by TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS steam (steamid TEXT PRIMARY KEY, who TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS stations (n INTEGER PRIMARY KEY, match_id TEXT NOT NULL, status TEXT NOT NULL, ends_at INTEGER, keep INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, player_id TEXT NOT NULL, device TEXT NOT NULL, match_id TEXT NOT NULL, state TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0, score REAL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, UNIQUE (player_id, device));
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT
 type Row = Record<string, any>;
 // Normalize the seat separator on older installations without rewriting credentials.
 const playerName = (r: Row): string => r.seat ? r.name.replace(/^(M[1-9]-[AB][1-6]) · /, '$1 ') : r.name;
-const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null, vpnOk: !!r.vpn_ok });
+const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null, vpnOk: !!r.vpn_ok, muted: !!r.muted, hidden: !!r.hidden });
 const toStation = (r: Row): Station => ({ n: r.n, match: r.match_id, status: r.status, endsAt: r.ends_at, keep: !!r.keep });
 const toCheck = (r: Row): Check => ({ id: r.id, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at, net: r.net ?? null });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
@@ -47,6 +48,7 @@ export function openDb(path: string) {
   if (!cols('players').has('rotated_at')) db.exec('ALTER TABLE players ADD COLUMN rotated_at INTEGER');
   for (const c of ['seat', 'ref', 'team', 'token_enc']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} TEXT`);
   if (!cols('players').has('vpn_ok')) db.exec('ALTER TABLE players ADD COLUMN vpn_ok INTEGER');
+  for (const c of ['muted', 'hidden']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} INTEGER`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   if (!cols('checks').has('net')) db.exec('ALTER TABLE checks ADD COLUMN net TEXT');
   const q = (sql: string) => db.prepare(sql);
@@ -58,7 +60,7 @@ export function openDb(path: string) {
   const oneStation = q('SELECT * FROM stations WHERE n=?');
   const oneCheck = q('SELECT * FROM checks WHERE player_id=? AND device=?');
   const photoAt = q('SELECT at FROM photos WHERE player_id=?');
-  const lineup = q(`SELECT id,stream,name,seat,rotated_at FROM players WHERE revoked_at IS NULL
+  const lineup = q(`SELECT id,stream,name,seat,team,ref,rotated_at,muted,hidden FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
   return {
     raw: db,
@@ -66,10 +68,10 @@ export function openDb(path: string) {
     createPlayer(name: string, tokenHash: string, tokenEnc: string | null = null, from: { ref: string | null; team: string | null } = { ref: null, team: null }): Player {
       const p = { id: randomUUID(), name, stream: newStreamId(), created_at: Date.now() };
       q('INSERT INTO players (id,name,stream,token_hash,created_at,token_enc,ref,team) VALUES (?,?,?,?,?,?,?,?)').run(p.id, name, p.stream, tokenHash, p.created_at, tokenEnc, from.ref, from.team);
-      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: from.ref, team: from.team, vpnOk: false };
+      return { id: p.id, name, stream: p.stream, createdAt: p.created_at, revokedAt: null, rotatedAt: 0, seat: null, ref: from.ref, team: from.team, vpnOk: false, muted: false, hidden: false };
     },
     listPlayers(): Player[] {
-      return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team,vpn_ok FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at, rowid').all() as Row[]).map(toPlayer);
+      return (q('SELECT id,name,stream,created_at,revoked_at,rotated_at,seat,ref,team,vpn_ok,muted,hidden FROM players WHERE revoked_at IS NULL ORDER BY seat IS NULL, seat, created_at, rowid').all() as Row[]).map(toPlayer);
     },
     playerById(id: string): Player | undefined {
       const r = q('SELECT * FROM players WHERE id=? AND revoked_at IS NULL').get(id) as Row | undefined;
@@ -84,6 +86,11 @@ export function openDb(path: string) {
       return Number(q('UPDATE players SET token_hash=?, token_enc=?, rotated_at=?, vpn_ok=NULL WHERE id=? AND revoked_at IS NULL').run(tokenHash, tokenEnc, Date.now(), id).changes) === 1;
     },
     allowVpn(id: string, ok: boolean): boolean { return Number(q('UPDATE players SET vpn_ok=? WHERE id=? AND revoked_at IS NULL').run(ok ? 1 : null, id).changes) === 1; },
+    /** Turns the mic or the camera off, or on again. Gives the player if that changed anything. */
+    setAir(id: string, what: 'muted' | 'hidden', off: boolean): Player | undefined {
+      return Number(q(`UPDATE players SET ${what}=? WHERE id=? AND revoked_at IS NULL AND COALESCE(${what},0)<>?`).run(+off, id, +off).changes) ? this.playerById(id) : undefined;
+    },
+    isHidden(stream: string): boolean { return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL AND hidden=1').get(stream); },
     revokePlayer(id: string): Player | undefined {
       const p = this.playerById(id);
       // free the stream id so a seat's stable stream can be given to the next player
@@ -110,8 +117,13 @@ export function openDb(path: string) {
     viewerScope(tokenHash: string): string | null | undefined {
       return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
     },
+    viewerOf(tokenHash: string): { id: string; scope: string | null } | undefined {
+      const r = q('SELECT id,stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(tokenHash, Date.now()) as Row | undefined;
+      return r && { id: r.id, scope: r.stream ?? null };
+    },
+    viewerActive(id: string): boolean { return !!q('SELECT 1 FROM viewers WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()); },
     lineup(allowed: string | null) {
-      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), seat: r.seat as string | null, rotatedAt: Number(r.rotated_at ?? 0) }));
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), seat: r.seat as string | null, team: r.team as string | null, ref: (r.ref ?? null) as string | null, rotatedAt: Number(r.rotated_at ?? 0), muted: !!r.muted, hidden: !!r.hidden }));
     },
     viewerAllows(tokenHash: string, stream: string): boolean {
       const allowed = this.viewerScope(tokenHash);
@@ -133,7 +145,7 @@ export function openDb(path: string) {
       const id = randomUUID(), now = Date.now(), stream = this.seatStream(o.seat);
       q('INSERT INTO players (id,name,stream,token_hash,created_at,seat,ref,team,token_enc) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(id, o.name, stream, o.tokenHash, now, o.seat, o.ref, o.team, o.tokenEnc);
-      return { id, name: o.name, stream, createdAt: now, revokedAt: null, rotatedAt: 0, seat: o.seat, ref: o.ref, team: o.team, vpnOk: false };
+      return { id, name: o.name, stream, createdAt: now, revokedAt: null, rotatedAt: 0, seat: o.seat, ref: o.ref, team: o.team, vpnOk: false, muted: false, hidden: false };
     },
     updateSeatLabel(id: string, name: string, team: string) {
       q('UPDATE players SET name=?, team=? WHERE id=? AND revoked_at IS NULL').run(name, team, id);
@@ -154,6 +166,9 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM players WHERE stream=? AND revoked_at IS NULL').get(stream) as Row | undefined;
       return r && toPlayer(r);
     },
+    /** Who a Steam account is: a player's `ref` on ISEC, or their id here. */
+    steamPlayer(steamid: string): string | undefined { return (q('SELECT who FROM steam WHERE steamid=?').get(steamid) as Row | undefined)?.who; },
+    setSteamPlayer(steamid: string, who: string) { q('INSERT INTO steam (steamid,who) VALUES (?,?) ON CONFLICT(steamid) DO UPDATE SET who=excluded.who').run(steamid, who); },
     setting(name: string): string | undefined { return (q('SELECT value FROM settings WHERE name=?').get(name) as Row | undefined)?.value; },
     setSetting(name: string, value: string) { q('INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name, value); },
     // stations

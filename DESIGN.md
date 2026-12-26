@@ -2,7 +2,7 @@
 
 The look is **[Astryx](https://github.com/facebook/astryx)**, Meta's open source design system (MIT, public beta), with its **neutral** theme.
 
-Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a 65 KiB budget each, so we don't load the package. `control/public/style.css`, with `admin.css` and `player.css` for their own pages, takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
+Astryx ships as React components with StyleX. These pages have no React, a strict CSP and a size budget (PRODUCT.md), so we don't load the package. `control/public/style.css`, with `admin.css` and `player.css` for their own pages, takes the neutral theme's token values and rebuilds the few components we need to the same specs, in plain CSS. It is Astryx's design, not its code. To update, compare against `@astryxdesign/theme-neutral` and `@astryxdesign/core`.
 
 ## Tokens
 
@@ -33,12 +33,13 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 ## Pages
 
-- **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. Below 62 rem each row becomes a small block with labels.
+- **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. A team's players stand together under a row with its name, for what acts on all of them. An icon that is pressed means off: no mic, or no picture. Below 62 rem each row becomes a small block with labels.
 - **Player:** their face and name at the right of the top bar, where an admin's name is. Then status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
 - **VPN:** a step of its own with Tally, no button. It names the country they connect from and goes on by itself.
-- **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, nothing else.
+- **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, and on air for speaking.
 - **Checks for an admin:** three squares side by side, the photo on file, now, and turned. The last is captioned with the way they should face, because that is what an admin compares it with.
-- **Live view:** black, names only in the grid. A single camera shows no text in OBS. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
+- **PD page:** numbered steps with one primary button, then what comes up during a match, then the links. No panels.
+- **Live view:** the grid is black, with names and controls. A view or team link goes on air as it is: 16:9, the name on black in the bottom left corner, a green border while they speak, no other text. **Record** and the sound buttons show while the mouse moves, and never in OBS. Only a problem with a recording stays on screen.
 - **Sign-in:** a heading, three fields, a button. No panel. A 6-digit code is six boxes drawn over one real field, so pasting, password managers and screen readers work. The last digit signs in. Codes that create or remove something wait for the button.
 - **Add players:** a large dialog. Teams in alphabetical order, each with its school, then one tile per player: photo, name, and a tick when chosen. Each face is centred in its circle, measured like "Recent transfers" on ISEC. Without a photo the circle shows the name's first letter. The whole tile is the checkbox. Players already on the board are dimmed.
 

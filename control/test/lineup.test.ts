@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hashToken, newToken } from '../src/tokens.js';
 import { ORIGIN, login, setup } from './helpers.js';
-import { feedStatus, filterPlayers, covers, liveUrl } from '../public/board-core.js';
+import { feedStatus, filterPlayers, fiveOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from '../public/board-core.js';
 import { parseLink } from '../public/watch.js';
 import { acquire } from '../public/player-core.js';
 
@@ -23,7 +23,7 @@ describe('PD access', () => {
       const grid = () => app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + token } });
       const response = await grid();
       expect(response.json().feeds).toEqual(allowed.map(p => ({ stream: p.stream,
-        name: p.name.replace(' · ', ' '), live: false, version: expect.any(String), endsIn: null })));
+        name: p.seat ? 'River' : 'Solo', seat: p.seat, team: p.team, muted: false, hidden: false, live: false, version: expect.any(String), endsIn: null })));
       expect(response.body).not.toContain('secret-ref');
       for (const p of [...players,manual]) {
         expect(db.viewerAllows(hashToken(token), p.stream)).toBe(allowed.includes(p));
@@ -33,6 +33,23 @@ describe('PD access', () => {
       expect((await grid()).statusCode).toBe(403);
       expect(db.viewerTokenEnc(viewer.id)).toBeUndefined();
     }
+  });
+
+  it('turns mics and cameras off for everyone, for signed-in admins only', async () => {
+    const { app, db, secret, ctx } = await setup();
+    const { cookie, csrf } = await login(app, secret);
+    const [a, b] = ['A', 'B'].map(n => db.createPlayer(n, newToken().hash)) as [any, any], pd = newToken();
+    db.createViewer('PD', pd.hash, null, null, 'x');
+    const air = (payload: object, headers: Record<string, string> = { cookie, origin: ORIGIN, 'x-csrf': csrf }) => app.inject({ method: 'POST', url: '/api/players/air', headers, payload });
+    const feeds = async () => (await app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + pd.token } })).json().feeds.map((f: any) => [f.muted, f.hidden, f.live]);
+    for (const p of [a, b]) ctx.direct.poll({ stream: p.stream, player: p.id, tab: 't', start: true, have: ['start'] });
+    expect((await air({ ids: [a.id], muted: true }, { authorization: 'Bearer ' + pd.token, origin: ORIGIN })).statusCode).toBe(401);
+    for (const bad of [{}, { ids: [], muted: true }, { ids: ['x'], muted: true }, { ids: [a.id] }, { ids: [a.id], muted: 1 }, { ids: [a.id], muted: true, hidden: true }]) expect((await air(bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    expect((await air({ ids: [a.id, b.id], muted: true })).statusCode).toBe(200);
+    expect(await feeds()).toEqual([[true, false, true], [true, false, true]]);
+    await air({ ids: [a.id], hidden: true }); await air({ ids: [b.id], muted: false });
+    expect(await feeds()).toEqual([[true, true, false], [false, false, true]]);
+    expect(db.isHidden(a.stream)).toBe(true);
   });
 
   it('excludes expired access and rejects invalid grid credentials even for signed-in admins', async () => {
@@ -96,7 +113,7 @@ describe('match day monitoring', () => {
     const { token } = newToken();
     const url = liveUrl(ORIGIN,token,'abcdefghijkl');
     expect(url).toBe(`${ORIGIN}/grid/#${token}/abcdefghijkl`);
-    expect(parseLink(new URL(url).hash)).toEqual({ token, stream: 'abcdefghijkl' });
+    expect(parseLink(new URL(url).hash)).toEqual({ token, streams: ['abcdefghijkl'] });
   });
 
   it('respects an explicit 720p selection through camera fallback', async () => {
@@ -107,5 +124,26 @@ describe('match day monitoring', () => {
       return {};
     }, {}, 'sd');
     expect(widths).toEqual([1280,1280]);
+  });
+});
+
+describe('teams', () => {
+  const p = (name: string, seat: string | null, team: string | null) => ({ name, seat, team, stream: name.padEnd(12, 'x').toLowerCase(), hidden: false });
+  it('groups the sides of a match, and players added by hand by their team', () => {
+    const all = [p('a', 'M1-A1', 'Lions'), p('b', 'M1-A2', 'Lions'), p('c', 'M1-B1', 'Lions'), p('d', 'M2-A1', 'Lions'), p('e', null, 'Bears'), p('f', null, null), p('g', null, 'Bears')];
+    expect(teamsOf(all).map(t => [t.key, t.name, t.players.map(x => x.name).join('')])).toEqual([['M1-A', 'Lions', 'ab'], ['team Bears', 'Bears', 'eg']]);
+  });
+  it('shows five in order. A sixth takes over from someone hidden, whose place stays if nobody can', () => {
+    const six = [...'abcdef'].map((n, i) => p(n, `M1-A${i + 1}`, 'Lions')), names = (l: any[]) => l.map(x => x.name).join('');
+    expect(names(fiveOf(six))).toBe('abcde');
+    six[1]!.hidden = true; expect(names(fiveOf(six))).toBe('acdef');
+    six[2]!.hidden = true; expect(names(fiveOf(six))).toBe('abdef');
+    expect(names(fiveOf(six.slice(0, 5)))).toBe('abcde');
+  });
+  it('makes links that the live view and the PD’s page read', () => {
+    const { token } = newToken(), six = [...'abcdefg'].map(n => p(n, null, 'Lions'));
+    const url = liveUrl(ORIGIN, token, teamStreams(teamsOf(six)[0]!));
+    expect(parseLink(new URL(url).hash)).toEqual({ token, streams: six.slice(0, 6).map(x => x.stream) });
+    expect(new URL(pdUrl(ORIGIN, token)).hash).toBe('#' + token);
   });
 });

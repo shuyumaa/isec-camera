@@ -1,5 +1,6 @@
-/* Live view: Astryx dark tokens on black. In a single view the page is transparent, for OBS. */
+/* Live view: Astryx dark tokens on black. A view link is transparent, for OBS. */
 @font-face { font-family: Figtree; font-weight: 500; src: url(/static/figtree-500.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Figtree; font-weight: 600; src: url(/static/figtree-600.woff2) format("woff2"); font-display: swap; }
 * { margin: 0; }
 body { background: #000; color: #fff; font: 500 1rem/1.4 Figtree, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
 main { display: grid; width: 100%; height: 100vh; height: 100dvh; gap: 2px; place-content: center; grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)); }
@@ -8,10 +9,24 @@ video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: con
 figcaption { box-sizing: border-box; position: absolute; bottom: .5em; left: .5em; max-width: calc(100% - 1em); padding: .125em .6em; border-radius: .375rem; background: rgb(0 0 0 / .8); font-size: clamp(.75rem, 4cqi, 1.125rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 figure p, #notice { position: absolute; inset: 50% 0 auto; transform: translateY(-50%); width: fit-content; max-width: 40ch; margin-inline: auto; padding: .5em 1em; color: #c6c6c6; text-align: center; text-wrap: balance; }
 figure p { font-size: clamp(.75rem, 4cqi, 1rem); }
-#notice, .single figure p { border-radius: .75rem; background: #1b1b1b; }
-figure p:empty, #notice:empty, .silent :is(figure p, #notice) { display: none; }
-.single, .single figure { background: transparent; }
+#notice { border-radius: .75rem; background: #1b1b1b; }
+figure p:empty, #notice:empty, .silent #notice { display: none; }
+/* While they speak. Drawn over the picture, because OBS cuts off whatever is outside it. */
+[data-speaking]::after { content: ""; position: absolute; inset: 0; border: max(3px, 1.2cqi) solid #1fd65f; }
+/* For the broadcast. */
+.clean { background: transparent; }
+.clean video { object-fit: cover; }
+.clean figcaption { bottom: 0; left: 0; max-width: 100%; padding: .2em .6em; border-radius: 0; background: #000; font-weight: 600; font-size: 5.5cqi; line-height: 1.2; }
 .single main { gap: 0; }
+.single figure { background: transparent; }
+.single figure:not([data-on]) figcaption { display: none; }
+.single figcaption { font-size: 4.5cqi; }
+/* Whoever the observer watches. The others wait underneath. */
+.watched figure { grid-area: 1 / 1; }
+.watched figure:not([data-shown]) { opacity: 0; }
+/* Five in a row along the bottom, each 16:9. One without a picture keeps its place. */
+.team main { gap: 4px; place-content: end center; grid-template-rows: auto; grid-template-columns: repeat(var(--columns, 5), min((100vw - 4px * (var(--columns, 5) - 1)) / var(--columns, 5), 100vh * 16 / 9)); }
+.team figure { aspect-ratio: 16 / 9; }
 /* Controls: only for the person at this page, and only while they move the mouse. */
 #bar { position: fixed; inset: .75rem .75rem auto; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; width: fit-content; margin-inline: auto; padding: .375rem; border-radius: .75rem; background: #1b1b1b; box-shadow: 0 0 0 1px #ffffff1f; }
 #bar p { padding-inline: .25rem .5rem; font-size: .875rem; font-variant-numeric: tabular-nums; }

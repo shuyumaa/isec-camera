@@ -9,13 +9,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /**
  * `track()` is the current camera, `voice()` the current mic or null, and `tune(sender, small)` applies the
  * camera's encoding limits, or those for a small tile. `onViews` gets the number of
- * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onEnding`
+ * connected views, `onOnline` whether the server is reached. `onBlocked` runs when a viewer could not connect. `onMuted` says whether an admin has muted the mic. `onEnding`
  * gets the time left once the match is over (null: no end in sight), and `onEnd` why sharing has stopped for good.
  */
-export function createSharer({ token, device, limit, track, voice = () => null, tune, onViews, onOnline, onBlocked, onEnding, onEnd }) {
+export function createSharer({ token, device, limit, track, voice = () => null, tune, onViews, onOnline, onBlocked, onEnding, onEnd, onMuted }) {
   const tab = crypto.randomUUID();
   const views = new Map();   // id → { pc, sender, voice, up, at, small, rev }. `at`: answered, and never connected since. No pc: refused, listed until the server knows.
-  let run = 0, hurry = false, ice = [], poll, grace, online, shown = 0;
+  let run = 0, hurry = false, ice = [], poll, grace, online, shown = 0, muted = false;
 
   function count() {
     const n = [...views.values()].filter(v => v.up).length;
@@ -125,6 +125,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       const view = views.get(offer.id);
       if (!view) { if (!offer.rev) answer(offer); } else if (offer.rev && offer.rev !== view.rev && view.pc) renew(offer);
     }
+    if (muted !== !!r.body.muted) onMuted?.(muted = !muted);
     onEnding?.(r.body.endsIn ?? null);
     setOnline(true);
     return 0;
@@ -136,7 +137,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       const request = poll = new AbortController(), timer = setTimeout(() => request.abort(), POLL_MS);
       // The server answers at once when `have` holds an id it does not know, so the first poll need not be held.
       const have = start ? ['start'] : [...views].map(([id, v]) => v.rev ? `${id}:${v.rev}` : id);
-      const r = await post('/api/player/direct', { token, device, tab, start, have, renews: true, zone }, { signal: request.signal }).catch(() => null);
+      const r = await post('/api/player/direct', { token, device, tab, start, have, renews: true, muted, zone }, { signal: request.signal }).catch(() => null);
       clearTimeout(timer);
       if (current !== run) return;
       if (r?.ok) start = false;

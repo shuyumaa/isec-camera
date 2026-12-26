@@ -73,7 +73,7 @@ async function init() {
   document.title = `${session.name} – ISEC Camera`;
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return fatal('noWebrtc');
   setup = createSetup({ token, device, session, mobile, video: ui.video, t: (...a) => t(...a), openCamera, hasCamera: () => !!stream, closeCamera: () => { releaseCamera(); keepAwake(); }, micProblem: () => micWhy, goLive: start });
-  sharer = createSharer({ token, device, limit: mobile ? 2 : 4, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => live ? mic : null, tune: (to, small) => { asked.set(to, small); return applyEncoding(to); }, onEnd: ended, onEnding: ending,
+  sharer = createSharer({ token, device, limit: mobile ? 3 : 5, track: () => stream?.getVideoTracks()[0] ?? null, voice: () => live ? mic : null, tune: (to, small) => { asked.set(to, small); return applyEncoding(to); }, onEnd: ended, onEnding: ending, onMuted: off => { silenced = off; hear(); showMic(); },
     onViews: n => { views = n; showLive(); }, onOnline: up => { online = up; showLive(); }, onBlocked: () => { if (live && !views && !endAt) say('unreachable', 'warn'); } });
   if (mobile) { ui.facing.hidden = false; pick = { facing: 'front' }; }
   if (!setup.begin()) await openCamera();
@@ -124,16 +124,18 @@ function releaseCamera() {
 
 // ---- the mic: opens with the camera, and is heard only while live ----
 const MIC = 'isec-cam-mic';
-let mic = null, micWhy = '', muted = false, micPick = '', micTry = 0;
+let mic = null, micWhy = '', muted = false, silenced = false, micPick = '', micTry = 0;
 try { micPick = localStorage.getItem(MIC) ?? ''; } catch { /* the default one */ }
 
+/** `silenced`: by an admin. */
+const hear = () => { if (mic) mic.enabled = live && !muted && !silenced; };
 function releaseMic() { micTry++; mic?.stop(); holdMic(null); }
 /** `why`: the browser's reason for not having one. */
 function holdMic(track, why = '') {
   mic = track ?? null;
   micWhy = why && (why === 'NotAllowedError' ? 'mic-blocked' : 'mic-none');
   if (mic) {
-    mic.contentHint = 'speech'; mic.enabled = live && !muted;
+    mic.contentHint = 'speech'; hear();
     mic.addEventListener('ended', () => { if (mic === track) releaseMic(); });
   }
   for (const s of sharer?.voices() ?? []) s.replaceTrack(live ? mic : null).catch(() => {});
@@ -152,9 +154,10 @@ async function openMic() {
 function showMic() {
   $('mute').hidden = !live && !micWhy;
   $('mute').textContent = t(!mic ? 'mic-on' : muted ? 'unmute' : 'mute');
-  $('mic-why').textContent = micWhy && t(micWhy);
+  $('mute').disabled = silenced && !!mic;
+  $('mic-why').textContent = micWhy ? t(micWhy) : silenced && live ? t('mic-silenced') : '';
 }
-$('mute').onclick = () => { if (!mic) { muted = false; openMic(); return; } muted = !muted; mic.enabled = !muted; showMic(); };
+$('mute').onclick = () => { if (!mic) { muted = false; openMic(); return; } muted = !muted; hear(); showMic(); };
 $('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem(MIC, micPick); } catch { /* until a reload */ } openMic(); };
 
 // Another window is in front, such as the game or a capture program: the camera goes on, but its picture isn't on show.
@@ -305,7 +308,7 @@ async function comeBack() {
 
 function start() {
   if (!stream || opening || revoked || closed) return;
-  live = true; if (mic) mic.enabled = !muted; showMic(); look();
+  live = true; hear(); showMic(); look();
   ui.go.dataset.t = 'stop'; ui.go.textContent = t('stop'); ui.go.classList.add('secondary'); ui.quality.disabled = true;
   statTimer = setInterval(stats, 2000); easeTimer = setInterval(ease, 400);
   online = false; views = 0;
@@ -314,7 +317,7 @@ function start() {
 }
 
 function stop() {
-  live = false; if (mic) mic.enabled = false; showMic(); look(); endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
+  live = false; hear(); showMic(); look(); endAt = 0; clearInterval(statTimer); clearInterval(easeTimer); sharer?.stop();
   measured = null; lastReport = 0; dim = lossy = 0; $('stats').hidden = true;
   ui.go.dataset.t = 'go'; ui.go.textContent = t('go'); ui.go.classList.remove('secondary');
   ui.go.disabled = opening || !stream;

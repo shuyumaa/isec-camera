@@ -33,8 +33,8 @@ Read this before relying on it for a show.
 - **Some pairs need the relay.** Many mobile carriers, campuses and companies don't allow a direct connection. Those pictures go through the server on port 3478, over UDP, or over TCP where UDP is blocked. Browsers choose the direct path whenever there is one. A relayed picture is a little later, and each one uses its bitrate twice on the server, once in and once out: ten relayed 480p views need about 12 Mbps each way. **Rehearse with every player on the network they will use.**
 - **The PD's browser picks the way for each camera.** It starts direct. If more than 3% of the packets go missing there, it tries the relay on this server, then the relay over TCP, and keeps the best. The new picture comes up before the old one goes, so there is no gap. If a connection breaks outright, it takes whichever way works within about four seconds. It remembers the choice for 12 hours.
 - **The relay also works on port 443,** for networks that block 3478. nginx (`front`) shares that port between the website and the relay.
-- **Each open view costs the player upload.** One full view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. A small tile in a grid gets a small picture instead, up to 0.35 Mbps, and a full one when it grows. OBS and recordings always get full ones. Every OBS source, grid and browser tab counts.
-- **Limits.** A player can feed 4 views at once, or 2 from a phone. One PD access can open 3 of those per player, so it can take both places of a phone. If someone does that on purpose, revoke their access.
+- **Each open view costs the player upload.** One full view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. A small tile in a grid gets a small picture instead, up to 0.35 Mbps, and a full one when it grows. Recordings always get full ones, and so does anything in OBS taller than 270 lines. Every OBS source, grid and browser tab counts.
+- **Limits.** A player can feed 5 views at once, or 3 from a phone. One PD access can open 4 of those per player, so it can take every place of a phone. The OBS scenes use two: the camera itself and **Observed player**. If someone takes them all on purpose, revoke their access.
 - **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. It then uses the server's bandwidth, and nothing plays if port 3478 is blocked, so try it before a match day.
 - **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing. On a network that loses 2% or more, it also shows the picture a quarter of a second later, which hides most gaps. That ends after a good minute. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
@@ -111,15 +111,23 @@ Coming from a version with HLS:
 
 | Button | Gives |
 |---|---|
-| **Copy view link**, on a player's row | One camera, full frame, with no caption |
+| **Copy PD link** | Everything the PD needs: OBS setup, step by step, and every link below |
+| **Copy team link**, above a team | Five cameras in one row, 1920 × 216. A sixth player takes the place of one whose camera is hidden |
+| **Copy view link**, on a player's row | One camera, full frame |
 | **Copy view links**, with a count | A link for each player shown on the board, as names and links separated by tabs |
 | **Copy grid link** | Every camera in that access on one page, following the lineup |
 
-Anyone who has a view link can watch, so treat it like a password.
+Anyone who has one of these links can watch, so treat it like a password.
 
-**OBS.** Choose the PD access on the board and press **Save OBS scenes**. In OBS: **Scene Collection, Import**, choose the file, then switch to **ISEC Camera**. It has a scene for each player and one with all of them, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
+Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air.
 
-To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. With no picture the source is transparent and shows no text.
+**Muting and hiding.** On the board, the microphone and camera on a player's row turn their mic or picture off for every viewer, and on again. **Mute team** does it for a whole team. A mute stops the sound at the player's own browser and tells them. A hidden camera disappears from every view within a second, and the player stays live. Only admins can do this.
+
+**OBS.** Send the PD their **PD link**. It opens the setup guide, where **Save OBS scenes** gives a file with a scene for all cameras, the observed player, each team and each player, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
+
+**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player's name and Steam ID to this server, and nothing else. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
+
+To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. With no picture a player's source is transparent and shows no text.
 
 If a camera stutters in OBS, open its view link in Chrome on the same computer. If it is smooth there, the cause is OBS:
 
@@ -132,7 +140,7 @@ OBS's own bitrate setting doesn't touch what a Browser Source receives. It limit
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p. A grid of 36 small tiles takes up to 13 Mbps, and one view from every player. Use station access for a smaller grid.
+Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and following the observer up to 5 more. A grid of 36 small tiles takes up to 13 Mbps, and one view from every player. Use station access for a smaller grid.
 
 **Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
 
@@ -225,7 +233,7 @@ On a player's page:
 
 **Pressure.** `e2e/run.sh load 72 30` starts a throwaway copy of the stack on your own machine and drives it with 72 players and 3 PDs for 30 seconds, then prints response times and memory. Never point it at the real server. It doesn't test video. What limits video is each player's upload and the PD's download, so test that with real devices.
 
-Last result, on a 4-core test machine with 72 players and 3 PDs watching everyone: no failed requests, 95% of view requests connected in 0.51 s, PD refreshes in 5 ms, and the control server never used more than 34% of one core.
+Last result, on a 4-core test machine with 72 players and 3 PDs watching everyone: no failed requests, 95% of view requests connected in 0.48 s, PD refreshes in 5 ms, and the control server never used more than 65% of one core.
 
 ## Development
 

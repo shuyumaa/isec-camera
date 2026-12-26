@@ -57,9 +57,10 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('live view links', () => {
   it('reads a token, with or without one camera, and nothing else', () => {
-    expect(parseLink('#' + TOKEN)).toEqual({ token: TOKEN, stream: undefined });
-    expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, stream: STREAM });
-    for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
+    expect(parseLink('#' + TOKEN)).toEqual({ token: TOKEN, streams: [] });
+    expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, streams: [STREAM] });
+    expect(parseLink(`#${TOKEN}/watched`)).toEqual({ token: TOKEN, streams: [], watched: true });
+    for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, `#${TOKEN}/${STREAM},`, `#${TOKEN}/${Array(7).fill(STREAM)}`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
   });
 });
 

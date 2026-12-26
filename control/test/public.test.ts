@@ -35,7 +35,7 @@ describe('public routes', () => {
   });
   it('blocks copying on every page', async () => {
     const { app } = await setup();
-    for (const url of ['/', '/login', '/p/', '/join/', '/grid/']) expect((await app.inject({ url })).body, url).toContain('/static/protect.js');
+    for (const url of ['/', '/login', '/p/', '/join/', '/pd/', '/grid/']) expect((await app.inject({ url })).body, url).toContain('/static/protect.js');
   });
   it('tells every crawler to stay away', async () => {
     const { app } = await setup();
