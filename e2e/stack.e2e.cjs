@@ -133,10 +133,10 @@ const advancing = page => page.evaluate(() => new Promise(resolve => {
   assert.equal(Math.min(seen.width, seen.height), 480, 'default quality is 480p even on a 4K-capable camera');
   // Their mic arrives with the picture, silent until the PD asks for it.
   const voice = p => p.evaluate(async () => { let heard = 0; (await window.connections()[0].getStats()).forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'audio') heard = r.totalAudioEnergy; }); return heard; });
-  await until(async () => (await voice(grid)) > 0, 15000, 'the mic is heard');
   assert.equal(await grid.locator('video').evaluate(v => v.muted), true, 'the grid starts silent');
   await grid.mouse.move(200, 200); await grid.click('.sound');
   await until(() => grid.locator('video').evaluate(v => !v.muted && !v.paused), 5000, 'sound on');
+  await until(async () => (await voice(grid)) > 0, 15000, 'the mic is heard');   // Chromium counts only what it plays
   await cam.click('#mute');
   const quiet = await until(async () => { const before = await voice(grid); await sleep(1500); return (await voice(grid)) === before; }, 15000, 'muted');
   assert.ok(quiet); await cam.click('#mute');
