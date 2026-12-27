@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../app.js';
 import { requireAdmin } from './auth.js';
-import { clearStation, followMatches, lineupOf, matchInfo, seatLineup, setEnding } from '../stations.js';
+import { clearStation, followMatches, followPlayers, lineupOf, matchInfo, seatLineup, setEnding } from '../stations.js';
 import { matchesPage } from '../views/pages.js';
 
 const RECENT_MS = 7 * 24 * 3600_000;
@@ -36,7 +36,7 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.post('/api/matches/sync', { preHandler: api }, async () => {
-    if (await ctx.isec.sync()) followMatches(ctx);
+    if (await ctx.isec.sync()) { followMatches(ctx); followPlayers(ctx); }
     return { configured: ctx.isec.configured, ...ctx.isec.state };
   });
 

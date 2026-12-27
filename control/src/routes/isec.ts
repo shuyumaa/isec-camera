@@ -4,6 +4,7 @@ import { qrSvg } from '../qr.js';
 import type { Ctx } from '../app.js';
 import type { Player } from '../db.js';
 import { cleanName } from './admin.js';
+import { ISEC_ID } from '../isec-feed.js';
 import { seatLineup, seatName, type Seat } from '../stations.js';
 
 /*
@@ -16,7 +17,6 @@ import { seatLineup, seatName, type Seat } from '../stations.js';
  */
 const SKEW_S = 300;
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
-const REF = /^[A-Za-z0-9._-]{1,64}$/;
 
 function verify(ctx: Ctx, req: FastifyRequest, raw: string): boolean {
   const secret = ctx.cfg.isecSecret!;
@@ -37,13 +37,13 @@ function parseLineup(station: number, raw: string): { match: string; seats: Seat
   const out: Seat[] = [], seen = new Set<string>();
   for (const p of b.players) {
     const side = p?.side, order = p?.order, name = cleanName(p?.name);
-    if ((side !== 'A' && side !== 'B') || !Number.isInteger(order) || order < 1 || order > 6 || !name || typeof p.ref !== 'string' || !REF.test(p.ref)) return null;
+    if ((side !== 'A' && side !== 'B') || !Number.isInteger(order) || order < 1 || order > 6 || !name || typeof p.ref !== 'string' || !ISEC_ID.test(p.ref)) return null;
     const seat = seatName(station, side, order);
     if (seen.has(seat)) return null;
     seen.add(seat);
     out.push({ seat, ref: p.ref, name, team: teamName(side) });
   }
-  return { match: typeof b.match === 'string' && REF.test(b.match) ? b.match : '', seats: out };
+  return { match: typeof b.match === 'string' && ISEC_ID.test(b.match) ? b.match : '', seats: out };
 }
 
 export function isecRoutes(ctx: Ctx) {
