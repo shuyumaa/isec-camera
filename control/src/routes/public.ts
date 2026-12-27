@@ -4,7 +4,8 @@ import { hashToken, isToken } from '../tokens.js';
 import { registerStatic } from '../static.js';
 import { cameraName } from '../rehearsal.js';
 import { RECONNECT } from '../vpn.js';
-import { playerPage } from '../views/pages.js';
+import { closedPage, playerPage } from '../views/pages.js';
+import { session } from './auth.js';
 import { endsIn, matchInfo, stationOf } from '../stations.js';
 
 const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null;
@@ -13,7 +14,8 @@ const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Num
 const WHY = ['camera', 'upload', 'network', 'device'];
 
 export function registerPublic(app: FastifyInstance, ctx: Ctx) {
-  registerStatic(app);
+  registerStatic(app, req => !!session(ctx, req));
+  app.get('/closed', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(closedPage().v));
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('User-agent: *\nDisallow: /\n'));
   app.get('/p/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(playerPage().v));
   app.get('/p', async (_req, reply) => reply.code(301).header('Location', '/p/').send());
@@ -25,11 +27,13 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
     const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
     if (!ctx.limit.stats.hit(p?.id, req.ip)) return reply.code(429).send();
     const width = int(b.width, 1, 8192), height = int(b.height, 1, 8192), fps = int(b.fps, 0, 240);
-    const kbps = b.kbps, why = b.why, camera = cameraName(b.camera);
+    const { kbps, why, tools, relay } = b, camera = cameraName(b.camera);
     if (width === null || height === null || fps === null || (kbps !== undefined && !(Number.isInteger(kbps) && kbps >= 0 && kbps <= 100_000))) return reply.code(400).send();
-    if (camera === null || (why !== undefined && !WHY.includes(why))) return reply.code(400).send();
+    if (camera === null || (why !== undefined && !WHY.includes(why)) || [tools, relay].some(x => x !== undefined && typeof x !== 'boolean')) return reply.code(400).send();
     if (!p) return reply.code(404).send();
-    ctx.reported.set(p.stream, { at: Date.now(), width, height, fps, ...(kbps === undefined ? {} : { kbps }), ...(why === undefined ? {} : { why }), ...(camera ? { camera } : {}) });
+    ctx.reported.set(p.stream, { at: Date.now(), width, height, fps, ...(kbps === undefined ? {} : { kbps }), ...(why === undefined ? {} : { why }), ...(camera ? { camera } : {}), ...(tools ? { tools } : {}) });
+    ctx.reports.sent(p, { width, height, fps, kbps, why, relay });
+    if (tools) ctx.history.once(p.name, 'Opened developer tools while live');
     return reply.code(204).send();
   });
 

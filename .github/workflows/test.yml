@@ -20,7 +20,7 @@ jobs:
           cache-dependency-path: control/package-lock.json
       - run: npm ci
         working-directory: control
-      - run: npm run build && npm test
+      - run: npm run build && npm run check && npm test
         working-directory: control
       - run: deploy/backup.test.sh   # needs the build above
       - run: deploy/updater.test.sh

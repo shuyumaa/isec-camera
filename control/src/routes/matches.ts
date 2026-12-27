@@ -13,14 +13,14 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
 
   app.get('/api/matches', { preHandler: api }, async (_req, reply) => {
     const now = Date.now(), { feed, state, configured } = ctx.isec;
-    const on = new Map(ctx.db.stations().map(s => [s.match, s.n]));
+    const on = new Map(ctx.db.stations().map(s => [s.match, s.n])), reported = ctx.reports.has();
     const matches = feed.matches.filter(m => m.status !== 'completed' || now - Date.parse(m.start) < RECENT_MS || on.has(m.id))
       .map(m => {
         const a = ctx.isec.team(m.teamA), b = ctx.isec.team(m.teamB);
         const active = [a, b].map(t => t?.players.filter(p => !p.benched).slice(0, 6) ?? []);
         return { ...matchInfo(ctx, m)!, station: on.get(m.id) ?? null, players: active.map(x => x.length), noPhoto: active.flat().filter(p => !p.photo).map(p => p.nickname),
           unconfirmed: active.flat().filter(p => p.photo && p.photoByTeam).map(p => p.nickname),
-          ready: m.teamA !== m.teamB && active.every(x => x.length > 0) };
+          report: reported.has(m.id), ready: m.teamA !== m.teamB && active.every(x => x.length > 0) };
       });
     const order = { live: 0, upcoming: 1, completed: 2 };
     matches.sort((x, y) => order[x.status] - order[y.status] || (x.status === 'completed' ? y.start.localeCompare(x.start) : x.start.localeCompare(y.start)));
@@ -28,6 +28,11 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
       sync: { configured, at: state.at, error: ctx.isec.problem(now) }, matches: matches.slice(0, 300), now,
       stations: ctx.db.stations().map(s => ({ n: s.n, match: s.match })),
     });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/matches/:id/report', { preHandler: api }, async (req, reply) => {
+    const players = ctx.reports.of(req.params.id);
+    return players.length ? reply.header('Cache-Control', 'no-store').send({ players }) : reply.code(404).send({ error: 'No camera was live in this match.' });
   });
 
   app.post('/api/matches/sync', { preHandler: api }, async () => {

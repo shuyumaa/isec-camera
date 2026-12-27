@@ -81,6 +81,26 @@ describe('public routes', () => {
     expect(await get('isec-logo.svg', 'document', 'none')).toBe(404);
     expect(await get('tally-icon.png', 'image', 'none')).toBe(200);   // the browser fetches the tab's icon itself
   });
+  it('gives the admin pages’ scripts and styles to signed-in admins only', async () => {
+    const { app, secret } = await setup(), { cookie } = await login(app, secret);
+    const get = async (f: string, headers = {}) => (await app.inject({ url: '/static/' + f, headers })).statusCode;
+    for (const f of ['admin.js', 'settings.js', 'matches.js', 'practice.js', 'practice-core.js', 'latency.js', 'card.js', 'admin.css']) { expect(await get(f), f).toBe(404); expect(await get(f, { cookie }), f).toBe(200); }
+    for (const url of ['/', '/login', '/join/', '/p/', '/pd/', '/grid/', '/closed']) for (const [, f] of (await app.inject({ url })).body.matchAll(/"\/static\/([a-z0-9-]+\.(?:js|css))"/g)) expect(await get(f!), `${url} ${f}`).toBe(200);
+    for (const later of ['rehearse.js', 'watchdog.js']) expect(await get(later), later).toBe(200);
+  });
+  it('gives scripts and styles to its pages, not to a tab of their own or another site', async () => {
+    const { app } = await setup();
+    const get = async (f: string, dest: string, site: string) => (await app.inject({ url: '/static/' + f, headers: { 'sec-fetch-dest': dest, 'sec-fetch-site': site } })).statusCode;
+    for (const [f, dest] of [['player.js', 'script'], ['watchdog.js', 'worker'], ['style.css', 'style']] as const) {
+      expect(await get(f, dest, 'same-origin'), f).toBe(200); expect(await get(f, 'document', 'none'), f).toBe(404); expect(await get(f, dest, 'cross-site'), f).toBe(404);
+    }
+  });
+  it('strips comments and names from what browsers get, and keeps what each file offers', async () => {
+    // @ts-expect-error plain JS
+    const { small } = await import('../tools/minify.mjs');
+    const js = await small('a.js', "// why\nimport { b } from './b.js';\n/** secret plan */\nconst longName = 1;\nexport const kept = () => longName + b;\n"), css = await small('a.css', '/* why */ .a { color: red; }');
+    expect(js).not.toMatch(/why|secret|longName/); expect(js).toMatch(/\.\/b\.js/); expect(js).toMatch(/kept/); expect(css).not.toMatch(/why/);
+  });
   it('shows Tally in the tab of every page', async () => {
     const { app } = await setup();
     for (const url of ['/', '/login', '/p/', '/grid/']) {

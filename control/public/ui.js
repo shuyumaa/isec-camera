@@ -1,4 +1,5 @@
 // Shared by the admin pages. All data is rendered with textContent (never innerHTML).
+/** @type {(id: string) => any} */
 export const $ = id => document.getElementById(id);
 const csrf = document.querySelector('meta[name=csrf]')?.content ?? '';
 export const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
@@ -21,7 +22,7 @@ export function toast(text) { (document.querySelector('dialog[open]') ?? documen
 
 export async function api(method, path, body) {
   const bytes = body instanceof Uint8Array;
-  const r = await fetch(path, { method, signal: AbortSignal.timeout(20000), redirect: 'error', credentials: 'same-origin', headers: { 'x-csrf': csrf, ...(body ? { 'content-type': bytes ? 'application/octet-stream' : 'application/json' } : {}) }, body: bytes ? body : body && JSON.stringify(body) });
+  const r = await fetch(path, { method, signal: AbortSignal.timeout(20000), redirect: 'error', credentials: 'same-origin', headers: { 'x-csrf': csrf, ...(body ? { 'content-type': bytes ? 'application/octet-stream' : 'application/json' } : {}) }, body: bytes ? /** @type {Uint8Array<ArrayBuffer>} */ (body) : body && JSON.stringify(body) });
   if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
   const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   if (!r.ok) throw new Error(data?.error ?? `Request failed (${r.status})`);
@@ -60,6 +61,32 @@ export function confirmAction(btn, prompt, run) {
 
 /** Runs once per press, and says why it failed. */
 export const press = (btn, run) => { btn.onclick = async () => { btn.disabled = true; try { await run(); } catch (e) { toast(e.message); } finally { btn.disabled = false; } }; return btn; };
+
+let menus = 0;
+/** A button with three dots, for what is needed less often. An item that asks first keeps it open. */
+export function menu(label, ...items) {
+  const box = h('div', { class: 'menu', id: `menu-${++menus}`, popover: 'auto', role: 'menu', 'aria-label': label }, ...items);
+  const btn = h('button', { class: 'btn ghost more', type: 'button', 'aria-label': label, title: label, 'aria-haspopup': 'menu', 'aria-expanded': 'false', popovertarget: box.id }, icon('more'));
+  const close = () => box.hidePopover(), list = () => [...box.querySelectorAll('button:not([hidden])')];
+  for (const b of items) if (b) b.setAttribute('role', 'menuitem');
+  box.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    const at = btn.getBoundingClientRect(), up = at.bottom + 44 * items.length + 24 > innerHeight;
+    box.style.right = `${innerWidth - at.right}px`; box.style.top = up ? 'auto' : `${at.bottom + 4}px`; box.style.bottom = up ? `${innerHeight - at.top + 4}px` : 'auto';
+  });
+  box.addEventListener('toggle', e => {
+    const open = e.newState === 'open';
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) { list()[0]?.focus(); addEventListener('scroll', close, { once: true, passive: true }); } else removeEventListener('scroll', close);
+  });
+  box.addEventListener('click', e => { if (e.target.closest('button') && !box.querySelector('[data-armed]')) close(); });
+  box.addEventListener('keydown', e => {
+    const all = list(), i = all.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); all.at(to % all.length)?.focus();
+  });
+  return h('div', { class: 'has-menu' }, btn, box);
+}
 
 export function submit(form, run) {
   form.onsubmit = async e => {

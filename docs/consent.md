@@ -6,7 +6,7 @@ Before the check takes a picture, the player's page asks for consent. The server
 |---|---|
 | `who` | `self`: the player, whom ISEC doesn't mark as under 14. `parent`: a player ISEC knows is under 14, who ticked that a parent or guardian agrees. `age`: ISEC doesn't know their age, and they ticked that they are 14 or older or that a parent agrees |
 | `to` | `face`: face recognition, and an admin where it can't tell. `admin`: only a person looks |
-| `wording` | The number of a section below |
+| `wording` | The number of a section below. |
 
 To see them all, as a table for a spreadsheet:
 
@@ -14,7 +14,7 @@ To see them all, as a table for a spreadsheet:
 docker compose exec -T control node dist/cli.js consents > consents.csv
 ```
 
-It holds players' names, so keep it as safe as the rest. One line is one device, match and choice, with the time of the first yes. It stays after the player is removed, and nothing deletes it yet: decide how long you have to keep it.
+It holds players' names, so keep it as safe as the rest. One line is one device, match and choice, with the time of the first yes. It stays after the player is removed, until the time an admin sets under **Settings**, **Privacy**. That is **Never** at first: decide how long you have to keep it.
 
 **It records what was ticked, not that a parent really agreed.** Get parents' written consent too. This isn't legal advice.
 

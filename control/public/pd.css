@@ -1,20 +1,18 @@
 /* The PD's page. */
 @layer layout {
-  .guide { max-inline-size: 48rem; margin-inline: auto; padding: var(--s6) var(--s4) var(--s12); }
-  .board-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-block-end: var(--s6); }
-  .guide p, .guide dd { max-inline-size: 60ch; color: var(--text-2); }
-  .guide :is(p, dd, dt) strong { color: var(--text); font-weight: 600; }
+  .guide { max-inline-size: 48rem; margin-inline: auto; padding: var(--s8) var(--s4) var(--s12); }
+  .board-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-block-end: var(--s8); }
+  .guide p { max-inline-size: 60ch; color: var(--text-2); }
+  .guide p strong { color: var(--text); font-weight: 600; }
   .guide #game { color: var(--text); font-weight: 500; margin-block-start: var(--s2); }
   .guide section { margin-block-start: var(--s12); }
-  .steps { display: grid; gap: var(--s6); padding: 0; list-style: none; counter-reset: step; }
+  .steps { display: grid; gap: var(--s8); padding: 0; list-style: none; counter-reset: step; }
   .steps > li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: center; gap: var(--s4); counter-increment: step; }
   .steps > li::before { content: counter(step); align-self: start; display: grid; place-items: center; block-size: 2rem; border-radius: var(--r-full); background: var(--neutral); font-weight: 600; }
-  .tips { margin-block-start: var(--s2); }
-  .tips > div { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--s1) var(--s4); padding-block: var(--s3); border-block-end: 1px solid var(--border); }
-  .tips dt { font-weight: 500; }
-  .tips dd { margin: 0; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
   .views { margin-block-start: var(--s2); padding: 0; list-style: none; }
-  .views li { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding-block: var(--s2); border-block-end: 1px solid var(--border); }
+  .views .btn { margin-inline-end: calc(var(--s3) * -1); }
+  .views li { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding-block: var(--s3); border-block-end: 1px solid var(--border); }
   .views li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s3); overflow-wrap: anywhere; }
   .steps .views li:last-child { border: 0; }
   .views .field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); inline-size: 100%; }
@@ -26,6 +24,5 @@
     .guide { padding-block-start: var(--s4); }
     .steps > li { grid-template-columns: 2rem minmax(0, 1fr); }
     .steps > li > .btn { grid-column: 2; }
-    .tips > div { grid-template-columns: minmax(0, 1fr); }
   }
 }

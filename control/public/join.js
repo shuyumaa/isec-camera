@@ -1,4 +1,5 @@
 // An admin invite. The token is in the fragment, which browsers don't send to servers.
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
@@ -11,6 +12,7 @@ const post = async (path, body) => {
 const form = $('join');
 try {
   const i = await post('/api/join/open');
+  if (i.again) { $('title').textContent = 'Reset your sign-in'; form.querySelector('.btn').textContent = 'Reset sign-in'; }
   form.username.value = i.username;
   $('name').textContent = i.username[0].toUpperCase() + i.username.slice(1);
   $('qr').src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(i.qr);

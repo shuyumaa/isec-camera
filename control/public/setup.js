@@ -2,6 +2,7 @@ import { post, virtualCamera, zone } from './player-core.js';
 import { lightAdvice } from './light.js';
 import { CONSENT } from './player-i18n.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -12,7 +13,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
   // `then`: what opening the camera is for. `after`: where a pass leads, which is straight back for someone who was set up already.
   let from = null;   // where a VPN seems to be
-  let step = null, check = session.check, note = '', busy = false, watching = 0, then = null, after = 'welcome';
+  let step = null, check = session.check, note = null, busy = false, watching = 0, then = null, after = 'welcome';
   const checked = () => check && check.state !== 'off';
   const steps = () => checked() ? ['check', 'welcome', 'place', 'ready'] : ['welcome', 'camera', 'place', 'ready'];
   const settled = () => !check || check.state === 'off' || check.state === 'passed';
@@ -22,15 +23,17 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const list = items => el('ul', {}, ...items.map(x => el('li', { textContent: x })));
   const button = (k, run, cls = '') => el('button', { type: 'button', className: 'btn ' + cls, textContent: t(k), onclick: run });
   const p = text => el('p', { textContent: text });
+  const fine = text => el('p', { className: 'muted', textContent: text }), warn = text => { const b = el('p', { className: 'banner', textContent: text }); b.dataset.kind = 'warn'; return b; };
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
-  function go(next) { step = next; note = ''; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
+  function go(next) { step = next; note = null; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
   function open(next) { then = next; go('camera'); openCamera(); }
   /** After a pass. Some of what follows needs the camera, which is closed while an admin decides. */
   function onward() { if (after === 'welcome' || hasCamera()) go(after); else open(() => go(after)); }
   /** What to do, over the picture. `phase` is what the ring around the face shows meanwhile. */
   function cue(text, phase = '') { $('cue').hidden = !text; $('cue').textContent = text ?? ''; $('guide').dataset.phase = phase; }
 
+  const live = () => { leave(); goLive(); };
   /** Which picture of Tally, what the step says, and what can be done. */
   function view() {
     switch (step) {
@@ -39,13 +42,13 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
         const time = m && new Date(m.start).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} vs ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
       }
-      case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
-      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? p(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
+      case 'camera': return ['camera', t('su-cam')];
+      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? warn(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return [tried?.pose ?? 'cheer', tried?.title ?? t('su-ready'), tried?.advice?.length > 1 ? list(tried.advice) : tried?.advice ? p(tried.advice[0]) : '', check?.state === 'passed' && !tried ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')),
-        acts(...[button('su-ready-go', () => { leave(); goLive(); }), tried?.advice && button('test-again', tryOut, 'secondary'), button('su-view', leave, 'secondary')].filter(Boolean))];
+      case 'ready': return [tried?.pose ?? 'cheer', tried?.title ?? t('su-ready'), tried?.advice?.length > 1 ? list(tried.advice) : tried?.advice ? p(tried.advice[0]) : '', fine(t('su-ready-p')),
+        acts(...(tried?.advice ? [button('test-again', tryOut), button('su-ready-go', live, 'secondary')] : [button('su-ready-go', live)]), button('su-view', leave, 'secondary'))];
       case 'vpn': return ['oops', t('su-vpn'), from ? p(t('su-vpn-at', new Intl.DisplayNames(['en'], { type: 'region' }).of(from))) : '', /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? p(t('su-vpn-p')) : '', p(t('su-vpn-no'))];
-      case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
+      case 'over': return ['sleep', t('su-over'), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
   function checkView() {
@@ -54,13 +57,13 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     if (check.state === 'refused') return ['oops', t('su-refused'), p(t('su-refused-p'))];
     if (busy) return ['check', t('su-check'), hasCamera() ? '' : p(t('su-working'))]   /* or else the picture says it */;
     // Without face recognition a person looks at the same two pictures. Where that's all there is, one button does.
-    const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary'), hi = t('su-first', session.name);
+    const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary');
     if (note) return ['oops', t('su-oops'), p(note()), acts(...[button('su-again', () => shoot()), ask].filter(Boolean))];
     const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', () => shoot()), both = [agree, ask].filter(Boolean);
     const ask14 = check.under14 !== false;
     const allow = yes => { for (const b of both) b.disabled = !yes; };
     if (ask14) { allow(false); parent.onchange = () => allow(parent.checked); }
-    return ['check', hi, el('p', {}, el('strong', { textContent: t('su-device') })), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
+    return ['check', t('su-first', session.name), el('p', {}, el('strong', { textContent: t('su-device') })), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
   }
 
   function render(moved) {
@@ -81,7 +84,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     $('su-bar').setAttribute('aria-label', t('step', at + 1, all.length));
     const src = `/static/tally-${picture}.webp`;
     if (!$('su-img').src.endsWith(src)) $('su-img').src = src;
-    $('su-h').textContent = title; $('su-h').ariaLive = step === 'ready' ? 'polite' : 'off';   // the test changes it
+    $('su-h').textContent = title;  $('su-h').ariaLive = step === 'ready' ? 'polite' : 'off';   // the test changes it
     $('su-body').replaceChildren(...body.filter(Boolean));
     if (moved) { $('su-h').focus({ preventScroll: true }); scrollTo({ top: 0 }); }
     if (still && step === 'check') follow();
@@ -180,7 +183,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     else {
       const { state, left, retake } = r.body;
       check = { ...check, state, left };
-      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake, left) : state === 'needed' ? () => t('su-left-n', left) : '';
+      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake, left) : state === 'needed' ? () => t('su-left-n', left) : null;
     }
     if (settled()) onward(); else render(true);
   }
@@ -198,7 +201,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       if (r?.ok) check = r.body.check;
     }
     if (mine !== watching || step !== 'check') return;
-    if (settled()) onward(); else { note = ''; render(true); }
+    if (settled()) onward(); else { note = null; render(true); }
   }
 
   /** Nothing goes on until it's off. The page starts again then, because the network is another one. */

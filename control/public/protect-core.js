@@ -14,10 +14,10 @@ const EVERY_MS = 2000, STOPPED_MS = 1000, QUICK_MS = 200, LOST_MS = 10_000;
 /**
  * Notices open developer tools. `ask()` makes a worker say 'before', run a `debugger` line and say 'after'; both go to `hear`. Only open
  * tools stop it in between. `renew()` replaces a stopped worker, and the new one has to stop too, so that a computer that is slow for a
- * moment isn't taken for someone snooping.
+ * moment isn't taken for someone snooping. `open`: they were when the page loaded.
  */
-export function createWatchdog({ ask, renew, onChange, later = setTimeout }) {
-  let open = false, run = 0, stops = 0, answers = 0, quick = false;
+export function createWatchdog({ ask, renew, onChange, open = false, later = setTimeout }) {
+  let run = 0, stops = 0, answers = 0, quick = false;
   function round(ms) {
     const mine = ++run;
     later(() => {

@@ -4,6 +4,8 @@ import type { FeedMatch, FeedTeam } from './isec-feed.js';
 import { newToken } from './tokens.js';
 
 export const END_MS = 60_000;   // both sides stop this long after ISEC marks the match finished
+/** Stands for the match on a station with made-up players. */
+export const PRACTICE = 'practice';
 export type Seat = { seat: string; ref: string; name: string; team: string };
 export const seatName = (station: number, side: 'A' | 'B', order: number) => `M${station}-${side}${order}`;
 

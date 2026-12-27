@@ -32,7 +32,7 @@ class FakePC {
     if (d.sdp === 'v=0 broken') throw new Error('bad sdp');
     this.remote = d;
     if (d.type === 'offer') this.addTransceiver('video', { direction: 'recvonly' });
-    if (/ mic$/.test(d.sdp)) this.addTransceiver('audio', { direction: 'recvonly' });
+    if (d.sdp.endsWith(' mic')) this.addTransceiver('audio', { direction: 'recvonly' });
   }
   gathering = new Set<() => void>();
   addEventListener(type: string, fn: () => void) { if (type === 'connectionstatechange') this.listeners.push(fn); else this.gathering.add(fn); }
@@ -60,6 +60,7 @@ describe('live view links', () => {
     expect(parseLink('#' + TOKEN)).toEqual({ token: TOKEN, streams: [] });
     expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, streams: [STREAM] });
     expect(parseLink(`#${TOKEN}/watched`)).toEqual({ token: TOKEN, streams: [], watched: true });
+    expect(parseLink(`#${TOKEN}/auto`)).toEqual({ token: TOKEN, streams: [], watched: true, auto: true });
     for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, `#${TOKEN}/${STREAM},`, `#${TOKEN}/${Array(7).fill(STREAM)}`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
   });
 });

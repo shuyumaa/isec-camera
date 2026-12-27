@@ -34,6 +34,7 @@
 		Referrer-Policy same-origin
 		X-Frame-Options DENY
 		-Server
+		-Via
 		Alt-Svc clear
 	}
 	# AI crawlers and vulnerability scanners that say who they are, and the paths scanners try on every site. None of it

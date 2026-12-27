@@ -35,6 +35,33 @@ describe('hiding IP addresses', () => {
   });
 });
 
+describe('names of removed players', () => {
+  const DAY = 24 * 3600_000;
+  it('stay unless an admin sets a time, and then go with everything that names them', async () => {
+    const m = await mk(), url = '/api/settings/forget', now = Date.now();
+    const kept = m.db.createPlayer('Kept', 'h1'), gone = m.db.createPlayer('Gone', 'h2', null, { ref: 'gone', team: null }), late = m.db.createPlayer('Late', 'h3');
+    for (const p of [kept, gone, late]) m.db.saveConsent({ player: p.id, name: p.name, ref: p.ref, match: '', who: 'self', to: 'face', wording: '1', at: now - 200 * DAY }, 'd');
+    for (const [id, who] of [['s1', kept.id], ['s2', 'gone'], ['s3', late.id]] as const) m.db.setSteamPlayer(id, who);
+    const old = m.db.createViewer('Old PD', 'v1', null, now - 100 * DAY), current = m.db.createViewer('PD', 'v2', null, null);
+    m.db.revokePlayer(gone.id); m.db.revokePlayer(late.id);
+    m.db.raw.prepare('UPDATE players SET revoked_at=? WHERE id=?').run(now - 100 * DAY, gone.id);
+    const names = () => [(m.db.raw.prepare('SELECT name FROM players ORDER BY name').all() as any[]).map(r => r.name), m.db.consents().map(c => c.name).sort(), ['s1', 's2', 's3'].filter(s => m.db.steamPlayer(s)),
+      (m.db.raw.prepare('SELECT id FROM viewers').all() as any[]).map(r => r.id)];
+    const all = names();
+    m.ctx.history.sweep(now + 2 * 3600_000);
+    expect(names()).toEqual(all);
+    expect((await m.admin('GET', '/api/settings')).json().forget).toBe(0);
+    expect((await m.post(url, { days: 90 })).statusCode).toBe(401);
+    for (const days of [-1, 1, '90', null]) expect((await m.admin('POST', url, { days })).statusCode, String(days)).toBe(400);
+    expect((await m.admin('POST', url, { days: 90 })).statusCode).toBe(200);
+    expect((await m.admin('GET', '/api/settings')).json().forget).toBe(90);
+    m.ctx.history.sweep(now + 4 * 3600_000);
+    expect(names()).toEqual([['Kept', 'Late'], ['Kept', 'Late'], ['s1', 's3'], [current.id]]);
+    expect(old.id).not.toBe(current.id);
+    expect((await m.admin('GET', '/api/history')).json().entries[0].text).toBe('Set removed players to be deleted after 90 days');
+  });
+});
+
 describe('admin accounts', () => {
   it('an invite lets someone choose their own password, once', async () => {
     const m = await mk();
@@ -83,6 +110,47 @@ describe('admin accounts', () => {
     m.db.createInvite({ tokenHash: 'b', username: 'pd-two', totpEnc: 'x', invitedBy: 'sean', expiresAt: soon });
     m.db.deleteAdmin(other.id);
     expect(m.db.listInvites().map(i => i.username)).toEqual(['pd-two']);
+  });
+  const signIn = (m: Awaited<ReturnType<typeof mk>>, username: string, password: string, totp: string) => m.app.inject({ method: 'POST', url: '/login', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ username, password, totp }).toString() });
+  it('an admin changes their own password, which signs them out everywhere else', async () => {
+    const m = await mk(), url = '/api/me/password', me = m.db.adminByUsername('sean')!, next = 'a much newer password';
+    m.db.createSession('elsewhere', me.id, 'c', Date.now() + 1e6);
+    const change = (over: object = {}) => m.admin('POST', url, { password: 'correct horse battery', next, code: m.code(), ...over });
+    expect((await m.post(url, {})).statusCode).toBe(401);
+    expect((await change({ next: 'short' })).statusCode).toBe(400);
+    expect((await change({ password: 'wrong horse battery' })).json().error).toMatch(/current password/i);
+    expect((await change({ code: '000000' })).json().error).toMatch(/code/i);
+    expect(m.db.sessionByIdHash('elsewhere')).toBeDefined();
+    expect((await change()).statusCode).toBe(200);   // a wrong password didn’t use up the code
+    expect(m.db.sessionByIdHash('elsewhere')).toBeUndefined();
+    expect((await m.admin('GET', '/api/settings')).statusCode).toBe(200);
+    expect((await signIn(m, 'sean', 'correct horse battery', m.code(2))).statusCode).toBe(401);
+    expect((await m.admin('GET', '/api/history')).json().entries[0]).toMatchObject({ who: 'sean', text: 'Changed their password' });
+  });
+  it('a lost authenticator is replaced with a link that sets both up again', async () => {
+    const m = await mk(), secret = m.secret, other = m.db.createAdmin('pd-one', m.db.adminByUsername('sean')!.pwHash, secret), url = `/api/admins/${other.id}/reset`;
+    m.db.createSession('old', other.id, 'c', Date.now() + 1e6);
+    expect((await m.admin('POST', url, {})).statusCode).toBe(403);
+    expect((await m.admin('POST', '/api/admins/nobody/reset', { code: m.code() })).statusCode).toBe(404);
+    const token = (await m.admin('POST', url, { code: m.code() })).json().link.split('/join/#')[1];
+    expect((await m.admin('GET', '/api/settings')).json()).toMatchObject({ admins: [{ username: 'pd-one' }, { username: 'sean' }], invites: [{ username: 'pd-one', again: true }] });
+    expect(m.db.sessionByIdHash('old')).toBeDefined();   // nothing changes until it is used
+    const open = (await m.post('/api/join/open', { token })).json();
+    expect(open).toMatchObject({ username: 'pd-one', again: true });
+    const at = Date.now();
+    expect((await m.post('/api/join', { token, password: 'another long one', code: totpAt(open.secret, at) })).statusCode).toBe(200);
+    expect(m.db.sessionByIdHash('old')).toBeUndefined();
+    expect(m.db.listAdmins()).toHaveLength(2);
+    expect(m.db.adminByUsername('pd-one')!.id).toBe(other.id);
+    expect((await m.post('/api/join/open', { token })).statusCode).toBe(404);
+    expect((await signIn(m, 'pd-one', 'correct horse battery', totpAt(secret, at + 30_000))).statusCode).toBe(401);
+    expect((await signIn(m, 'pd-one', 'another long one', totpAt(open.secret, at + 30_000))).statusCode).toBe(303);
+  });
+  it('a removed admin can’t come back through such a link', async () => {
+    const m = await mk(), other = m.db.createAdmin('pd-one', 'x', 'y');
+    m.db.createInvite({ tokenHash: 'a', username: 'pd-one', totpEnc: 'x', invitedBy: 'sean', expiresAt: Date.now() + 1e6, admin: other.id });
+    m.db.deleteAdmin(other.id);
+    expect(m.db.listInvites()).toEqual([]);
   });
   it('stops guessing at codes', async () => {
     const m = await mk();

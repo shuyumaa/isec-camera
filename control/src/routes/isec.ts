@@ -57,7 +57,7 @@ export function isecRoutes(ctx: Ctx) {
       const qr = link ? qrSvg(link) : null;
       return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d /, ''), team: p.team, link, qr, stream: p.stream };
     };
-    const current = (station: number) => ({ station, viewBase: `${ctx.cfg.publicOrigin}/grid/#<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).map(view) });
+    const current = (station: number) => ({ station, viewBase: `${ctx.cfg.publicOrigin}/grid/#<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).filter(p => p.ref !== null).map(view) });
 
     const guard = async (req: FastifyRequest<{ Params: { n: string } }>, raw: string): Promise<number | 404 | 401 | 400> => {
       if (!ctx.cfg.isecSecret) return 404;

@@ -1,5 +1,6 @@
 // Clips of a moment: every camera from before it until just after. Kept in memory until there is one. No DOM: unit-tested in Node.
 import { createRecording, problemOf, safe, time } from './record-core.js';
+import { timeline as timelineOf, writeText } from './timeline-core.js';
 
 const SEGMENT_MS = 30_000, BEFORE_MS = 15_000, AFTER_MS = 8000, KEEP_MS = 30_000;
 
@@ -11,7 +12,7 @@ function memory(now) {
   const files = new Map();   // name → { parts, to }, `to` once it is complete
   return {
     files,
-    async getFileHandle(name, { create } = {}) {
+    async getFileHandle(name, { create = false } = {}) {
       if (!files.has(name)) { if (!create) throw Object.assign(new Error('none'), { name: 'NotFoundError' }); files.set(name, { parts: [] }); }
       const file = files.get(name);
       return { async createWritable() { return {
@@ -26,19 +27,20 @@ function memory(now) {
  * Records all the time, in files of half a minute, and keeps the last ones. `save` writes those around this moment into a folder of
  * their own, once the reaction to it is over. One that is about to end waits for that, so no file ends at the moment itself.
  */
-export function createClips({ folder, types, onProblem, onSaved, Recorder, now = () => new Date() }) {
+export function createClips({ folder, types, onProblem, onSaved, Recorder = undefined, now = () => new Date(), timeline = timelineOf }) {
   const kept = memory(() => +now());
   let due, over = false;
   const fail = why => { if (over) return; over = true; clearTimeout(due?.timer); recording.stop(); onProblem(why); };
   const recording = createRecording({ folder: kept, types, Recorder, now, segmentMs: SEGMENT_MS, onProblem: fail });
 
   async function write() {
-    const { at, titles } = due; due = undefined;
+    const { at, titles, marks } = due; due = undefined;
     const files = [...kept.files].filter(([, f]) => f.to > at - BEFORE_MS), name = safe(`${time(at)} ${[...titles].join(', ')}`);
     if (!files.length) return;
     try {
       const dir = await folder.getDirectoryHandle(name, { create: true });
       await Promise.all(files.map(async ([n, f]) => { const out = await (await dir.getFileHandle(n, { create: true })).createWritable(); await out.write(new Blob(f.parts)); await out.close(); }));
+      await writeText(dir, 'Timeline.xml', timeline({ name, clips: recording.clips().filter(c => files.some(([n]) => n === c.file)), marks }));
       onSaved(name);
     } catch (e) { fail(problemOf(e)); }
   }
@@ -49,9 +51,9 @@ export function createClips({ folder, types, onProblem, onSaved, Recorder, now =
     /** Another one before this is written joins it. */
     save(title) {
       if (over) return;
-      if (due) return void due.titles.add(title);
+      if (due) { due.titles.add(title); due.marks.push({ at: +now(), name: title }); return; }
       recording.hold(true);
-      due = { at: now(), titles: new Set([title]), timer: setTimeout(finish, AFTER_MS) };
+      due = { at: now(), titles: new Set([title]), marks: [{ at: +now(), name: title }], timer: setTimeout(finish, AFTER_MS) };
     },
     /** Resolves once the clip that is due, if any, is written. */
     async stop() { if (over) return; clearTimeout(due?.timer); await recording.stop(); if (due) await write(); over = true; },

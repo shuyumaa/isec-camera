@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import { DirectError, type Wish } from '../direct.js';
-import { hashToken, isToken, isStreamId } from '../tokens.js';
+import { bearer, hashToken, isToken, isStreamId } from '../tokens.js';
 import { hideAddresses, isCameraSdp } from '../sdp.js';
 import { hidesIps, iceFor } from '../turn.js';
 import { vpnOn } from '../vpn.js';
@@ -24,7 +24,6 @@ export function disconnected(reply: FastifyReply): AbortSignal {
   reply.raw.once('close', () => gone.abort());
   return gone.signal;
 }
-const bearer = (req: FastifyRequest) => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
 
 /** Signalling for direct views: viewers make a WHEP-shaped request, the player page answers it through a long poll. */
 export function directRoutes(ctx: Ctx) {
@@ -35,7 +34,7 @@ export function directRoutes(ctx: Ctx) {
     const player = (token: unknown) => isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
     const gone = (reply: FastifyReply) => reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
     const viewer = (req: FastifyRequest) => {
-      const token = bearer(req), hash = isToken(token) ? hashToken(token) : undefined;
+      const hash = bearer(req);
       return { hash, known: hash !== undefined && ctx.db.viewerScope(hash) !== undefined };
     };
     /** Per PD token and stream first, so a token looping on one stream does not use up its allowance for the others. */
@@ -139,7 +138,9 @@ export function directRoutes(ctx: Ctx) {
         if (!known || !allowed()) return reply.code(403).send();
         if (!isId(id) || !isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         try {
-          const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wishOf(req.query), disconnected(reply));
+          const wish = wishOf(req.query), before = ctx.direct.small(stream, id);
+          const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wish, disconnected(reply));
+          if (before === !!wish.small) ctx.reports.repaired(stream);   // not just another size
           return allowed() ? reply.type('application/sdp').send(sdp) : reply.code(403).send();
         } catch (e) {
           if (e instanceof DirectError) return reply.code(e.code).send();

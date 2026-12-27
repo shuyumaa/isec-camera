@@ -3,15 +3,12 @@ import type { Ctx } from '../app.js';
 import { STEAM_ID } from '../observer.js';
 import { nickname } from './lineup.js';
 import { disconnected } from './direct.js';
-import { hashToken, isStreamId, isToken } from '../tokens.js';
+import { bearer, isStreamId } from '../tokens.js';
 
 export function observerRoutes(ctx: Ctx) {
   /** Who a player is for good: on ISEC, or here. A seat gets a new player for every match. */
   const who = (p: { id: string; ref: string | null }) => p.ref ?? p.id;
-  const viewer = (req: FastifyRequest) => {
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    return isToken(token) ? ctx.db.viewerOf(hashToken(token)) : undefined;
-  };
+  const viewer = (req: FastifyRequest) => { const hash = bearer(req); return hash && ctx.db.viewerOf(hash) || undefined; };
   const players = (scope: string | null) => ctx.db.lineup(scope).map(p => ({ stream: p.stream, name: nickname(p), who: who(p), live: ctx.direct.online(p.stream)?.player === p.id }));
 
   return async (app: FastifyInstance) => {
@@ -29,22 +26,23 @@ export function observerRoutes(ctx: Ctx) {
       return reply.code(200).send();
     });
 
-    /** Who is watched now. With `was`, once that is somebody else. */
+    /** Who is watched now. With `was`, once that is somebody else, and with `round` too, once a round starts or ends. */
     app.get('/api/observer', async (req, reply) => {
-      const v = viewer(req), was = (req.query as Record<string, unknown>).was;
+      const v = viewer(req), { was, round } = req.query as Record<string, unknown>;
       if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
       if (!v) return reply.code(403).send();
       const look = () => ctx.observer.look(v.id, players(v.scope));
-      if (typeof was === 'string' && was === (look().stream ?? '') && !await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).send();
+      const now = look();
+      if (typeof was === 'string' && was === (now.stream ?? '') && (round === undefined || round === String(now.round ?? false)) && !await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).send();
       return look();
     });
 
     /** Aces and clutches, for the view that saves clips of them. With `after`, once there is a new one. */
     app.get('/api/observer/moments', async (req, reply) => {
-      const v = viewer(req), sent = (req.query as Record<string, unknown>).after, after = sent && Number.isSafeInteger(Number(sent)) ? Number(sent) : undefined;
+      const v = viewer(req), { after: sent, rounds } = req.query as Record<string, unknown>, after = sent && Number.isSafeInteger(Number(sent)) ? Number(sent) : undefined;
       if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
       if (!v) return reply.code(403).send();
-      const look = () => ctx.observer.moments(v.id, players(v.scope), after);
+      const look = () => ctx.observer.moments(v.id, players(v.scope), after, rounds === '1');
       if (after !== undefined && !look().moments.length && !await ctx.observer.wait(v.id, disconnected(reply), 'clips')) return reply.code(503).send();
       return look();
     });

@@ -98,6 +98,7 @@ describe('match day monitoring', () => {
     expect(['camera', 'upload', 'device'].map(why => feedStatus({ ...live, fps: 12, why },now).label)).toEqual(['Slow camera', 'Slow upload', 'Slow device']);
     expect(feedStatus({ ...live, why: 'upload' },now).label).toBe('Live');
     expect(feedStatus({ ...live, why: 'network' },now)).toMatchObject({ label: 'Unstable network', attention: true });   // the encoder can’t tell
+    expect(feedStatus({ ...live, tools: true },now)).toEqual({ label: 'Developer tools open', kind: 'issue', attention: true });
     const { width, height, fps, ...silent } = live;
     expect(feedStatus(silent,1000).label).toBe('Live');
     expect(feedStatus(silent,now).label).toBe('No picture data');

@@ -1,0 +1,41 @@
+name: VPN lists
+# Makes control/networks/networks.bin.gz again from the newest public lists, and asks for a merge.
+on:
+  schedule:
+    - cron: '23 18 1 * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: networks
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false   # nothing but the last step can push
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: control/package-lock.json
+      - run: control/networks/refresh.sh | tee "$RUNNER_TEMP/said"
+        shell: bash   # stops when the script fails, not only when tee does
+      # GitHub starts no tests for a pull request that a workflow opens, so they run here.
+      - run: npm ci && npm run build && npm test
+        working-directory: control
+      - name: Ask for a merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet -- control/networks/networks.bin.gz && { echo "Nothing changed."; exit 0; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam 'Refresh the VPN lists'
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/vpn-lists   # only this workflow uses that branch
+          { echo 'The newest public lists of VPN, hosting and relay addresses. The unit tests passed on them.'; echo; echo '```'; cat "$RUNNER_TEMP/said"; echo '```'; } > "$RUNNER_TEMP/body"
+          [ -n "$(gh pr list --head vpn-lists --state open --json number --jq '.[].number')" ] ||
+            gh pr create --head vpn-lists --base main --title 'Refresh the VPN lists' --body-file "$RUNNER_TEMP/body" ||
+            { echo '::error::The branch vpn-lists is ready, but this workflow may not open pull requests. Allow it under Settings, Actions, General, or open it yourself.'; exit 1; }

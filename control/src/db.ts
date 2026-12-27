@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS consents (player_id TEXT NOT NULL, device TEXT NOT NU
 CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_at ON history (at);
 CREATE TABLE IF NOT EXISTS tests (player_id TEXT PRIMARY KEY, at INTEGER NOT NULL, report TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reports (match_id TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, report TEXT NOT NULL, PRIMARY KEY (match_id, who));
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -58,6 +59,7 @@ export function openDb(path: string) {
   if (!cols('players').has('vpn_ok')) db.exec('ALTER TABLE players ADD COLUMN vpn_ok INTEGER');
   for (const c of ['muted', 'hidden']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} INTEGER`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
+  if (!cols('invites').has('admin_id')) db.exec('ALTER TABLE invites ADD COLUMN admin_id TEXT');
   if (!cols('checks').has('net')) db.exec('ALTER TABLE checks ADD COLUMN net TEXT');
   const q = (sql: string) => db.prepare(sql);
   let inside = false;
@@ -165,7 +167,7 @@ export function openDb(path: string) {
       q('INSERT INTO seats (name, stream) VALUES (?,?)').run(seat, stream);
       return stream;
     },
-    createSeatPlayer(o: { seat: string; name: string; ref: string; team: string; tokenHash: string; tokenEnc: string }): Player {
+    createSeatPlayer(o: { seat: string; name: string; ref: string | null; team: string; tokenHash: string; tokenEnc: string }): Player {
       const id = randomUUID(), now = Date.now(), stream = this.seatStream(o.seat);
       q('INSERT INTO players (id,name,stream,token_hash,created_at,seat,ref,team,token_enc) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(id, o.name, stream, o.tokenHash, now, o.seat, o.ref, o.team, o.tokenEnc);
@@ -241,6 +243,22 @@ export function openDb(path: string) {
     didLately(who: string, text: string, since: number): boolean { return !!q('SELECT 1 FROM history WHERE at>? AND who=? AND text=? LIMIT 1').get(since, who, text); },
     history(before: number, limit: number): { id: number; at: number; who: string; text: string }[] { return (q('SELECT id,at,who,text FROM history WHERE id<? ORDER BY id DESC LIMIT ?').all(before, limit) as Row[]).map(r => ({ id: r.id, at: r.at, who: r.who, text: r.text })); },
     forgetHistory(until: number) { q('DELETE FROM history WHERE at<?').run(until); },
+    // how cameras did in a match: see report.ts. `who`: the player's id on ISEC, or here
+    saveReport(match: string, who: string, at: number, report: string) { q('INSERT INTO reports (match_id,who,at,report) VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET at=excluded.at, report=excluded.report').run(match, who, at, report); },
+    reports: (match: string) => q('SELECT who, at, report FROM reports WHERE match_id=?').all(match) as { who: string; at: number; report: string }[],
+    /** Their earlier matches, the last ones first. */
+    reportsOf: (who: string, before: number, most: number) => q('SELECT report FROM reports WHERE who=? AND at<? ORDER BY at DESC LIMIT ?').all(who, before, most) as { report: string }[],
+    reportedMatches: () => new Set((q('SELECT DISTINCT match_id FROM reports').all() as Row[]).map(r => r.match_id as string)),
+    forgetReports(until: number) { q('DELETE FROM reports WHERE at<?').run(until); },
+    /** Players removed before this, and all that names them: what they agreed to, and their Steam account. PDs whose access ended by then too. */
+    forgetRemoved(until: number) {
+      tx(() => {
+        q('DELETE FROM players WHERE revoked_at<?').run(until);
+        q('DELETE FROM consents WHERE at<? AND player_id NOT IN (SELECT id FROM players)').run(until);
+        q('DELETE FROM steam WHERE who NOT IN (SELECT id FROM players UNION SELECT ref FROM players WHERE ref IS NOT NULL)').run();
+        q('DELETE FROM viewers WHERE revoked_at<? OR expires_at<?').run(until, until);
+      });
+    },
     // admins & sessions
     listAdmins(): { id: string; username: string }[] { return (q('SELECT id,username FROM admins ORDER BY username').all() as Row[]).map(r => ({ id: r.id, username: r.username })); },
     /** Signs the person out everywhere and cancels the invites they made. The last admin stays. */
@@ -248,21 +266,22 @@ export function openDb(path: string) {
       return tx(() => {
         const name = this.adminById(id)?.username;
         if (!name || Number(q('DELETE FROM admins WHERE id=? AND (SELECT COUNT(*) FROM admins)>1').run(id).changes) !== 1) return false;
-        q('DELETE FROM invites WHERE invited_by=?').run(name);   // or they could let themselves back in
+        q('DELETE FROM invites WHERE invited_by=? OR admin_id=?').run(name, id);   // or they could let themselves back in
         q('DELETE FROM sessions WHERE admin_id=?').run(id);
         return true;
       });
     },
-    createInvite(i: { tokenHash: string; username: string; totpEnc: string; invitedBy: string; expiresAt: number }) {
+    /** `admin`: the account it sets up again. Without one it makes a new account. */
+    createInvite(i: { tokenHash: string; username: string; totpEnc: string; invitedBy: string; expiresAt: number; admin?: string }) {
       q('DELETE FROM invites WHERE expires_at<=? OR username=? COLLATE NOCASE').run(Date.now(), i.username);
-      q('INSERT INTO invites (token_hash,username,totp_enc,invited_by,expires_at) VALUES (?,?,?,?,?)').run(i.tokenHash, i.username, i.totpEnc, i.invitedBy, i.expiresAt);
+      q('INSERT INTO invites (token_hash,username,totp_enc,invited_by,expires_at,admin_id) VALUES (?,?,?,?,?,?)').run(i.tokenHash, i.username, i.totpEnc, i.invitedBy, i.expiresAt, i.admin ?? null);
     },
-    invite(tokenHash: string): { username: string; totpEnc: string; invitedBy: string } | undefined {
+    invite(tokenHash: string): { username: string; totpEnc: string; invitedBy: string; admin: string | null } | undefined {
       const r = q('SELECT * FROM invites WHERE token_hash=? AND expires_at>?').get(tokenHash, Date.now()) as Row | undefined;
-      return r && { username: r.username, totpEnc: r.totp_enc, invitedBy: r.invited_by };
+      return r && { username: r.username, totpEnc: r.totp_enc, invitedBy: r.invited_by, admin: r.admin_id ?? null };
     },
-    listInvites(): { username: string; expiresAt: number }[] {
-      return (q('SELECT username,expires_at FROM invites WHERE expires_at>? ORDER BY username').all(Date.now()) as Row[]).map(r => ({ username: r.username, expiresAt: r.expires_at }));
+    listInvites(): { username: string; expiresAt: number; again: boolean }[] {
+      return (q('SELECT username,expires_at,admin_id FROM invites WHERE expires_at>? ORDER BY username').all(Date.now()) as Row[]).map(r => ({ username: r.username, expiresAt: r.expires_at, again: !!r.admin_id }));
     },
     /** True once: whoever takes the invite gets the account. */
     takeInvite(tokenHash: string): boolean { return Number(q('DELETE FROM invites WHERE token_hash=? AND expires_at>?').run(tokenHash, Date.now()).changes) === 1; },
@@ -276,6 +295,14 @@ export function openDb(path: string) {
       const id = randomUUID();
       q('INSERT INTO admins (id,username,pw_hash,totp_secret) VALUES (?,?,?,?)').run(id, username, pwHash, totpSecret);
       return { id, username, pwHash, totpSecret };
+    },
+    /** Signs them out everywhere, except in the session `but`. */
+    setPassword(id: string, pwHash: string, but = '') {
+      tx(() => { q('UPDATE admins SET pw_hash=? WHERE id=?').run(pwHash, id); q('DELETE FROM sessions WHERE admin_id=? AND id_hash<>?').run(id, but); });
+    },
+    /** A new password and authenticator. `step`: of the code that proved it, which can't be used again. */
+    setSignIn(id: string, pwHash: string, totpSecret: string, step: number): boolean {
+      return tx(() => { this.setPassword(id, pwHash); return Number(q('UPDATE admins SET totp_secret=?,totp_step=? WHERE id=?').run(totpSecret, step, id).changes) === 1; });
     },
     adminSecrets(): Pick<Admin, 'id' | 'totpSecret'>[] { return (q('SELECT id,totp_secret FROM admins').all() as Row[]).map(r => ({ id: r.id, totpSecret: r.totp_secret })); },
     /** Overwrites the old ones, in the files too. */

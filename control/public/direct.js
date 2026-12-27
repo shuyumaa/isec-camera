@@ -81,6 +81,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
   async function renew({ id, sdp, rev, route, small = false }) {
     const view = views.get(id), pc = view.pc;
     view.rev = rev;
+    /** @type {{ refuse?: boolean, sdp?: string }} */
     let reply = { refuse: true };
     try {
       try { pc.setConfiguration(ways(ice, route)); } catch { /* It keeps the ways it has. The viewer's side decides. */ }
@@ -98,6 +99,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     // One that takes over from another only plays beside it for a moment.
     const view = { small }, full = !views.get(instead)?.pc && [...views.values()].filter(v => v.pc).length >= limit;
     views.set(id, view);   // before anything is awaited: the next poll must list it, or the offer comes again
+    /** @type {{ refuse?: boolean, sdp?: string }} */
     let reply = { refuse: true };
     if (!full) {
       try { reply = { sdp: await negotiate(id, view, sdp, route) }; }
@@ -156,7 +158,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       halt();
       post('/api/player/direct', { token, tab, stop: true }, { keepalive: true }).catch(() => {});
     },
-    wake,
+    wake, /** Gone without a word, like a device that lost its network. */ vanish: halt,
     senders: () => [...views.values()].flatMap(v => v.sender ?? []),
     voices: () => [...views.values()].flatMap(v => v.voice ?? []),
   };

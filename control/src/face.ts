@@ -3,7 +3,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { dropStream, type Ctx } from './app.js';
 import type { Check, Player } from './db.js';
 import type { Result } from './face-worker.js';
-import { FRAME_BYTES, LIVE, MIN_FACE, PHOTO_BYTES, retake, STRAIGHT, type Look, type Retake, type Side } from './face-math.js';
+import { FRAME_BYTES, LIVE, MIN_FACE, PHOTO_BYTES, retake, SAME, SAME_TURNED, STRAIGHT, type Look, type Retake, type Side } from './face-math.js';
 import { netKey } from './ratelimit.js';
 import { stationOf } from './stations.js';
 import { agreed, consentOf, needed, type To } from './consent.js';
@@ -20,8 +20,6 @@ import { agreed, consentOf, needed, type To } from './consent.js';
  */
 export type Mode = 'auto' | 'manual' | 'off';
 export const TRIES = 3;
-const SAME = 0.363;              // OpenCV's published cosine threshold for this SFace model
-const SAME_TURNED = 0.3;         // front against side view of one person, who has just turned
 const VALID_MS = 24 * 3600_000, PICTURE_MS = 2 * 3600_000, SIDE_MS = 3 * 60_000, IDLE_MS = 5 * 60_000, JOB_MS = 30_000;
 const WAITING = 6;               // about ten seconds of work on one core; beyond that an admin is faster
 const MAX_PENDING = 3;           // devices waiting per player
@@ -165,12 +163,12 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
      * player needs: see consent.ts. `camera`: its name, if it is a program that acts as one.
      */
     begin(p: Player, device: string, consent: unknown, camera?: string) {
-      const under14 = this.under14(p), to = agreed(consent, under14);
-      if (!to) return null;
-      ctx().db.saveConsent(consentOf(p, match(p), needed(under14), to), device);
+      const under14 = this.under14(p), yes = agreed(consent, under14);
+      if (!yes) return null;
+      ctx().db.saveConsent(consentOf(p, match(p), needed(under14), yes), device);
       const now = Date.now(), key = p.id + device;
       for (const [k, s] of sides) if (now - s.at > SIDE_MS) sides.delete(k);
-      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to, camera };
+      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to: yes.to, camera };
       sides.set(key, s);
       return { side: s.side, id: s.id };
     },

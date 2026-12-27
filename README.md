@@ -64,7 +64,7 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
 5. **Start.** Run `docker compose up -d --build`.
-6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**.
+6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**, where admins also change their own password and make a link for one who lost their authenticator. If nobody can sign in, run the same command with `reset-admin`.
 7. **Updates.** Run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
 8. Sign in at `https://cam.isec.net.cn/login`. The home page only tells players to use their link, and doesn't show where admins sign in. Send a match from the ISEC admin, or add players by hand.
 
@@ -123,31 +123,34 @@ GitHub runs it late when it is busy, and it takes about 960 of a private reposit
 
 ## Match day
 
-**Seat the match.** Under **Matches**, choose a station and put the match on it. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, use **Update players**. The [connection guide](integration/isec/README.md) covers the ISEC side.
+When something goes wrong: [one page to print](docs/match-day.md).
+
+**Seat the match.** Under **Matches**, press **Put on station** and choose one. Or do it from the ISEC admin: open the match, choose **Cameras** and send the lineup. After a substitution, **Update players** is behind the three dots. The [connection guide](integration/isec/README.md) covers the ISEC side.
 
 **Add someone without a match.** **Add players** on the board shows everyone on ISEC, team by team. Tick as many as you like. **Not on ISEC** adds a name of your own.
 
-**Send the invites.** **Save all cards** gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
+**Send the invites.** **Save all cards**, behind the three dots of a match on the board, gives a ZIP with one picture per player: their name, match, QR code and link. **Camera link** on a player's row shows a single card to copy, share or save, and is where you replace the link or remove the player. The link on a card is personal, so send it only to that player.
 
 **The day before.** Ask players to open their link on the network they will use and follow the setup. It ends with a test of camera, light, mic, upload and relay, for about ten seconds. The board then says **Tested**, or what to fix, and **Matches** counts who is ready. A test counts for two days.
 
 **Answer checks.** Players waiting for you are at the top of the board, their picture beside the photo you have of them. See [Player check](#player-check).
 
-**When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep on** cancels it, **End now** skips it, and **Turn cameras back on** undoes it.
+**When the match ends.** ISEC marks it finished, and players see a one-minute countdown. **Keep cameras on** cancels it, **Stop cameras** skips it, and **Turn cameras back on** undoes it.
 
 **Camera admin.** **Needs attention** lists players waiting for a check or refused, below 240p, below 20 fps, or live for 15 seconds without reporting a picture.
 
 **Player.** Open the link, follow the setup and press **Go live**. 480p is chosen already. Pick 360p on a weak connection, and 720p only if the camera will be shown large and the upload is fast.
 
-**PD.** On the board, open **PD access** and create one for a seat, a station or everyone. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. Then choose it under **View links for** and copy:
+**PD.** On the board, open **PD access**, create one for a seat, a station or everyone, and send the PD its **PD link**. It lasts 12 hours unless you choose otherwise. Station and all-player access also cover players who join later. The link opens a page with the OBS setup, step by step, and every other link:
 
-| Button | Gives |
+| Link | Gives |
 |---|---|
-| **Copy PD link** | Everything the PD needs: OBS setup, step by step, and every link below |
-| **Copy team link**, above a team | Five cameras in one row, 1920 × 216. A sixth player takes the place of one whose camera is hidden |
-| **Copy view link**, on a player's row | One camera, full frame |
-| **Copy view links**, with a count | A link for each player shown on the board, as names and links separated by tabs |
-| **Copy grid link** | Every camera in that access on one page, following the lineup |
+| **All cameras** | Every camera in that access on one page, following the lineup |
+| **Observed player** | Whoever the observer watches in CS2 |
+| A team | Five cameras in one row, 1920 × 216. A sixth player takes the place of one whose camera is hidden |
+| A player | One camera, full frame |
+
+**Copy all** gives the players' links as names and links separated by tabs.
 
 Anyone who has one of these links can watch, so treat it like a password.
 
@@ -155,9 +158,9 @@ Team and view links show the picture and the player's name, and a green border w
 
 **Muting and hiding.** On the board, the microphone and camera on a player's row turn their mic or picture off for every viewer, and on again. **Mute team** does it for a whole team. A mute stops the sound at the player's own browser and tells them. A hidden camera disappears from every view within a second, and the player stays live. Only admins can do this.
 
-**OBS.** Send the PD their **PD link**. It opens the setup guide, where **Save OBS scenes** gives a file with a scene for all cameras, the observed player, each team and each player, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
+**OBS.** Send the PD their **PD link**. **Save OBS scenes** on that page gives a file with a scene for all cameras, the observed player, each team and each player, at 1920 × 1080. Switching scenes never reconnects a camera. The file holds the view links, so treat it like them, and save a new one when the players change.
 
-**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player, the round, and all ten players' names, Steam IDs, health and kills to this server. The server uses the rounds only for [clips of aces and clutches](docs/recording.md#clips) and doesn't store them. A file from before December 2026 lacks the rounds: save it again. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
+**Following the observer.** The scene **Observed player** shows whoever the observer watches in CS2, and nobody while they fly free. Tick **Between rounds, show who’s talking** before saving the scenes, and it cuts by itself while no round is on: first to whoever just had an ace or a clutch, then to whoever talks, and through all the cameras when it is quiet. No shot is shorter than three seconds. In OBS's **Studio Mode** you can watch it as a suggestion before you take it. What players say between rounds then goes on air, so tell them, or keep its fader down. The PD link gives a file for CS2 on the PC that spectates: put it in `Counter-Strike Global Offensive\game\csgo\cfg` and restart the game. CS2 then reports the watched player, the round, and all ten players' names, Steam IDs, health and kills to this server. The server uses the rounds only for [clips of aces and clutches](docs/recording.md#clips) and doesn't store them. A file from before December 2026 lacks the rounds: save it again. A player is found by the name they use in the game, also with a clan tag around it. The PD page asks about names it can't place, and remembers the answer for later matches. If the broadcast runs on a delay, delay this source in OBS by the same time. It has been tested with messages in Valve's format, not yet with the game itself.
 
 To build scenes yourself, add a **Browser Source** with the view link, 1280 × 720, and leave both **Shutdown source when not visible** and **Refresh browser when scene becomes active** off: either makes the camera reconnect at each switch. In another scene, choose **Add Existing** instead of a new source, because every new source is another view that the player has to send. **Observed player** is transparent while nobody is watched.
 
@@ -172,7 +175,7 @@ OBS's own bitrate setting doesn't touch what a Browser Source receives. It limit
 
 **vMix.** Add a **Web Browser** input with the view link at 1920 × 1080.
 
-Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and following the observer up to 5 more. A grid of 36 small tiles takes up to 13 Mbps, and one view from every player. Use station access for a smaller grid.
+Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and as much of the server's for each PD who can't connect directly, and following the observer up to 5 more. A grid of 36 small tiles takes up to 13 Mbps, and one view from every player. Use station access for a smaller grid.
 
 **Sound.** A **view link** plays the player's mic. In OBS, tick **Control audio via OBS** in the source's properties, so that it gets its own fader in the mixer. The **grid link** starts silent, with **Turn sound on** for each camera when you move the mouse. In OBS a grid stays silent, so use view links there. A browser tab may stay silent until you click in it. Rehearse with headsets: from a loudspeaker the players' voices would come back through their own mics.
 
@@ -180,13 +183,19 @@ Ten cameras in OBS take about 12 Mbps on the PD's connection at 480p, and follow
 
 **One upload per player.** Each source and page is another upload for the player, and a phone sends three at most. [The hub](hub/README.md), a prototype for the PD's computer, receives each camera once and shares it.
 
-**VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow VPN**. **Settings, Block VPNs** also shows what the server makes of your own connection, so you can try a VPN yourself. Clearing it turns the rule off for everyone.
+**VPN on** on the board means that a player's camera is off because of one. If they don't use a VPN, open **Camera link** on their row and press **Allow VPN**. **Settings, Players** has **Block VPNs** and shows what the server makes of your own connection, so you can try a VPN yourself. Clearing it turns the rule off for everyone.
 
 **What the board says about a poor picture.** *Slow camera*: usually a dark room, so add light. *Slow upload* and *Unstable network*: move closer to the router or use a cable. *Slow device*: close other programs or choose a lower quality. The player's page says the same.
 
 **Who did what.** **Settings, History** lists what admins did in the last 90 days, such as opening a camera link, approving a player or revoking access.
 
 **If the server restarts** during a match, pictures that are already playing carry on for up to a minute without it. When it is back they blink once while the views are set up again. Nobody has to reload.
+
+### Practice
+
+**Matches, Practice** puts ten made-up players on a free station, so that PDs can rehearse with their own links and scenes, without a single player. Each has a name, a moving picture with the time on it, and a hum that counts as speech. Take one off the network, slow one down, or tick **Random trouble** and let it surprise the PD.
+
+They are sent from the browser window where you started it, so keep that window in view: a hidden one slows down. Use a computer that isn't the PD's. Practice ends when you press **End practice** or close the page, when a match is put on that station, or after four hours. It needs PD access for that station or for everyone.
 
 ### Player check
 
@@ -195,12 +204,12 @@ Before a player goes live, the system makes sure that it's them, by comparing th
 - **Players from ISEC**, in a lineup or added by hand, are compared with their ISEC photo. ISEC must have one, and if the team uploaded it, an ISEC admin has to confirm it on the player's page there. **Matches** lists who is missing.
 - **Anyone else** isn't checked until you add a photo, when you add them or under **Camera link**. It must show one person, close up and looking straight ahead. A photo you add is also used instead of the ISEC one. A new photo ends an earlier pass, so the player has to be checked again.
 
-Choose how in **Settings**:
+Choose how in **Settings, Players**:
 
 | | What happens |
 |---|---|
-| **Automatic, then an admin** (default) | The server compares a front and a turned picture with the photo. After three misses an admin decides. An admin also decides if it may be a photo or a screen, there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
-| **An admin decides** | You compare both pictures with the photo. No face recognition runs |
+| **Automatic** (default) | The server compares a front and a turned picture with the photo. After three misses an admin decides. An admin also decides if it may be a photo or a screen, there is no photo, the team uploaded the photo itself and no ISEC admin has checked it, the server is busy, or the player asks |
+| **By hand** | You compare both pictures with the photo. No face recognition runs |
 | **Off** | Anyone with the camera link can go live |
 
 - **A real person.** The player is told to turn left or right, picked at random each time. A flat photo can't do that, and turning the wrong way costs a try, so a recording can't simply be repeated. A small model also looks for prints and screens in both pictures. What it doubts goes straight to an admin, who sees both pictures and which way the player should face.
@@ -223,24 +232,29 @@ Choose how in **Settings**:
 - **Turning one off.** A browser keeps its open connection, which goes on through a VPN even after that is off. So the server closes the connection of anyone it stops, and offers no HTTP/3, whose connections can't be closed that way.
 - **iCloud Private Relay counts as one,** because it hides the address in the same way.
 - **What it misses.** A VPN that uses ordinary home connections in the player's own country, one that covers only the game, one in a country on the same clock whose addresses aren't on the lists, and one newer than the lists. **What it gets wrong:** a school or company that goes online through a data centre. Allow those players on the board.
-- **Refresh the lists** every few months: [how](control/networks/README.md).
+- **The lists are made again every month,** as a pull request: [how](control/networks/README.md). Merge it when its numbers look right.
 
 ### Copying, screenshots and developer tools
 
-On a player's page:
+On every page except the live view, which may be on air:
 
-- Selecting, copying, dragging, saving, printing and the shortcuts for the page's source and the developer tools do nothing.
-- Open developer tools blank the page and turn the camera off. It starts again once they are closed.
-- The Print Screen key, and the keys that Windows and Mac screenshots start with, blank the page for two seconds.
-- On a computer, the player's own picture is hidden while another window is in front. The camera stays live.
+- Copying, dragging, saving, printing and the shortcuts for the page's source and the developer tools do nothing. Text can be selected only in fields and where an admin needs it.
+- Open developer tools replace the page until they are closed. A camera that is live stays on under a cover: the board says **Developer tools open**, and it stays in the history.
+- The keys that take screenshots on Windows and Mac blank the page.
+- While another window is in front, a player's own picture is hidden, and so are faces and links on the admin pages. Cameras stay live.
+- The files of the admin pages are sent only to a signed-in admin, and all files without comments or readable names.
 
-**No website can prevent every screenshot.** A phone's own screenshot, a capture program that is already running and a second phone all still work, and someone skilled can get past the check for developer tools. The server therefore trusts nothing the page says. The live view is never blanked, because it may be on air.
+**No website can prevent every screenshot or recording.** A phone's own screenshot, a program that is already recording and a second phone all still work. A browser must receive a page's files to show it, so someone skilled can read those of the pages they can open. The server therefore trusts nothing that a page says, and no secret is in those files.
 
 ### Phones
 
 - **iPhone and iPad:** iOS 16.4 or newer, in Safari. The camera pauses if Safari goes to the background or the screen locks. Low Power Mode can lower the frame rate. Switching cameras freezes the picture for about half a second.
 - **Android:** Chrome.
 - Turn the phone sideways, put it on a tripod and plug it in.
+
+### The report on a match
+
+**Matches**, **Report** shows how each camera did: how long it was on air, how often and how long it was off, its frame rate and speed, and whether the picture came directly or through the server. Whoever had trouble is at the top, with what their page said was wrong and in how many earlier matches it was the same. It covers players on a station, and is deleted after 90 days.
 
 ## Security
 
@@ -261,7 +275,7 @@ On a player's page:
 - Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
 - Only a player's page may ask for the camera and the mic. Copying and developer tools: [above](#copying-screenshots-and-developer-tools).
 - There are no access logs.
-- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: make a new admin as in [Deploy](#deploy), step 6, under another name.
+- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: run `reset-admin` as in [Deploy](#deploy), step 6.
 - [Back up](#backups) the database and `.env`. Without them you have to send lineups and create access again.
 
 ## Latency and pressure tests

@@ -1,15 +1,39 @@
 // Plays one camera over WebRTC, straight from the player's browser.
-import { connection, endSession, iceGathered, openSession, preferCodecs, renewSession, ways } from './player-core.js';
+import { connection, iceGathered, preferCodecs, ways } from './player-core.js';
 
 // GAP_MS without a single packet means that the way is broken. A camera sends some thirty a second or more.
 const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000, GAP_MS = 1200, HEAL_MS = 9000, RENEW_MS = 7000;
 export const HOLD_MS = 250;
 const LOOK_MS = 4000, GOOD_MS = 60_000;
 
-/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, and `#<token>/watched` whoever the observer watches in the game. */
+/** Posts a viewer's offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
+async function openSession(url, token, offer, signal = AbortSignal.timeout(12000), query = '') {
+  const r = await fetch(url + (query && `?${query}`), { method: 'POST', signal, redirect: 'error', credentials: 'omit',
+    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
+  if (r.status !== 201) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
+  const at = new URL(r.headers.get('location') ?? '', location.href);
+  if (at.origin !== location.origin || !at.pathname.startsWith(url + '/')) throw new Error('Invalid session location');
+  try { return { session: at.href, sdp: await r.text() }; }
+  catch (e) { endSession(at.href, token); throw e; }
+}
+
+/** The same view by another way, or in another size. Gives the answer, or throws and leaves the view as it was. */
+async function renewSession(session, token, offer, signal, query = '') {
+  const r = await fetch(session + (query && `?${query}`), { method: 'PATCH', signal, redirect: 'error', credentials: 'omit',
+    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
+  if (r.status !== 200) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
+  return r.text();
+}
+
+function endSession(session, token) {
+  fetch(session, { method: 'DELETE', redirect: 'error', headers: { authorization: `Bearer ${token}` }, credentials: 'omit', keepalive: true }).catch(() => {});
+}
+
+/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, `#<token>/watched` whoever the observer watches in the game, and `#<token>/auto` whoever talks between rounds as well. * @returns {{ token: string, streams: string[], watched?: boolean, auto?: boolean } | null}
+ */
 export function parseLink(hash) {
-  const m = /^#([\w-]{43})(?:\/(watched|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
-  return m && (m[2] === 'watched' ? { token: m[1], streams: [], watched: true } : { token: m[1], streams: m[2]?.split(',') ?? [] });
+  const m = /^#([\w-]{43})(?:\/(watched|auto|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
+  return m && (m[2] === 'watched' || m[2] === 'auto' ? { token: m[1], streams: [], watched: true, ...(m[2] === 'auto' ? { auto: true } : {}) } : { token: m[1], streams: m[2]?.split(',') ?? [] });
 }
 
 /**
@@ -30,11 +54,11 @@ export function createHold() {
 }
 
 /** For a video that is already playing. A hidden page decodes but presents nothing, so do not wait for long. */
-export const firstFrame = video => new Promise(resolve => {
+export const firstFrame = video => /** @type {Promise<void>} */ (new Promise(resolve => {
   if (!video.requestVideoFrameCallback) return resolve();
   video.requestVideoFrameCallback(() => resolve());
   setTimeout(resolve, 1000);
-});
+}));
 
 /**
  * Resolves with { close } once frames arrive and rejects if they do not. After that, onFail is called once if the
@@ -43,7 +67,7 @@ export const firstFrame = video => new Promise(resolve => {
  * `route` is the way to take, `router` judges it, and `onRoute` gets the way it wants instead. A browser doesn't leave a way that still
  * works a little, so that takes a new connection, which names the `id` of the old one as `instead`.
  */
-export function watch({ url, token, ice, video, signal, onFail, onPeer, small = () => false, route = '', router, onRoute, instead }) {
+export function watch({ url, token, ice, video, signal, onFail = undefined, onPeer = undefined, small = () => false, route = '', router = undefined, onRoute = undefined, instead = undefined }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('aborted'));
     const pc = connection(ice, route), request = new AbortController();

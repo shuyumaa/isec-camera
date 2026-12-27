@@ -5,7 +5,7 @@ import { newToken, isStreamId } from '../tokens.js';
 import type { Player } from '../db.js';
 import { dashboardPage, homePage } from '../views/pages.js';
 import { qrSvg } from '../qr.js';
-import { endsIn, matchInfo } from '../stations.js';
+import { endsIn, matchInfo, PRACTICE } from '../stations.js';
 import { names } from '../history.js';
 import { lastTest } from '../rehearsal.js';
 
@@ -34,10 +34,10 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
-        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why, camera: sent.camera } : {}) } };
+        ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why, camera: sent.camera, tools: sent.tools } : {}) } };
     });
     return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
-      stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)) })), origin: ctx.cfg.publicOrigin, now });
+      stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)), practice: s.match === PRACTICE })), origin: ctx.cfg.publicOrigin, now });
   });
 
   app.get<{ Querystring: { before?: string } }>('/api/history', { preHandler: api }, async (req, reply) => {

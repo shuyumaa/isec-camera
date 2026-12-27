@@ -147,7 +147,7 @@ const overTcp = u => /^turns:|transport=tcp$/.test(u);
 export function ways(ice, route = '') {
   const list = s => [s.urls].flat(), direct = ice.some(s => list(s).some(u => u.startsWith('stun')));
   const iceServers = route === 'tcp' ? ice.map(s => ({ ...s, urls: list(s).filter(overTcp) })).filter(s => s.urls.length) : ice;
-  return { iceServers, iceTransportPolicy: direct && !route ? 'all' : 'relay' };
+  return { iceServers, iceTransportPolicy: /** @type {RTCIceTransportPolicy} */ (direct && !route ? 'all' : 'relay') };
 }
 export const connection = (ice, route) => new RTCPeerConnection(ways(ice, route));
 
@@ -162,7 +162,7 @@ export function preferCodecs(transceiver, side) {
  */
 export function iceGathered(pc, restarted = false) {
   const relayed = () => / typ relay/.test(pc.localDescription?.sdp);
-  return new Promise(res => {
+  return /** @type {Promise<void>} */ (new Promise(res => {
     let soon;
     const done = () => { clearTimeout(late); clearTimeout(soon); pc.removeEventListener('icegatheringstatechange', look); pc.removeEventListener('icecandidate', look); res(); };
     // Just after a restart the state may still be the old one, but the description is empty again.
@@ -171,30 +171,7 @@ export function iceGathered(pc, restarted = false) {
     pc.addEventListener('icegatheringstatechange', look);
     pc.addEventListener('icecandidate', look);
     look();
-  });
-}
-
-/** Posts a viewer's offer. The caller must end the returned session with endSession(). Errors carry the HTTP status. */
-export async function openSession(url, token, offer, signal = AbortSignal.timeout(12000), query = '') {
-  const r = await fetch(url + (query && `?${query}`), { method: 'POST', signal, redirect: 'error', credentials: 'omit',
-    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
-  if (r.status !== 201) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
-  const at = new URL(r.headers.get('location') ?? '', location.href);
-  if (at.origin !== location.origin || !at.pathname.startsWith(url + '/')) throw new Error('Invalid session location');
-  try { return { session: at.href, sdp: await r.text() }; }
-  catch (e) { endSession(at.href, token); throw e; }
-}
-
-/** The same view by another way, or in another size. Gives the answer, or throws and leaves the view as it was. */
-export async function renewSession(session, token, offer, signal, query = '') {
-  const r = await fetch(session + (query && `?${query}`), { method: 'PATCH', signal, redirect: 'error', credentials: 'omit',
-    headers: { 'content-type': 'application/sdp', authorization: `Bearer ${token}` }, body: offer });
-  if (r.status !== 200) throw Object.assign(new Error(`server said ${r.status}`), { status: r.status });
-  return r.text();
-}
-
-export function endSession(session, token) {
-  fetch(session, { method: 'DELETE', redirect: 'error', headers: { authorization: `Bearer ${token}` }, credentials: 'omit', keepalive: true }).catch(() => {});
+  }));
 }
 
 export async function post(path, body, options) {

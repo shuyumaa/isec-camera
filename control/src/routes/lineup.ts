@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
 import type { Ctx } from '../app.js';
-import { hashToken, isStreamId, isToken } from '../tokens.js';
+import { bearer, isStreamId } from '../tokens.js';
 import { iceFor } from '../turn.js';
 import { html } from '../html.js';
 import { ICONS, pdPage, scripts } from '../views/pages.js';
@@ -19,8 +19,7 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
   // Never expose camera links, player ids or other PD credentials to a viewer.
   app.get('/api/grid', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    const hash = isToken(token) ? hashToken(token) : undefined, scope = hash && ctx.db.viewerScope(hash);
+    const hash = bearer(req), scope = hash && ctx.db.viewerScope(hash);
     if (!hash || scope === undefined) return reply.code(403).send();
     return reply.send({ ice: iceFor(ctx, hash), feeds: ctx.db.lineup(scope).map(p => (
       { stream: p.stream, name: nickname(p), seat: p.seat, team: p.team, muted: p.muted, hidden: p.hidden, live: !p.hidden && ctx.direct.online(p.stream)?.player === p.id, version: version(p), endsIn: endsIn(stationOf(ctx, p)), photo: photo(p) })) });
@@ -28,7 +27,7 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
 
   app.get<{ Params: { stream: string } }>('/api/grid/:stream/photo', async (req, reply) => {
     reply.header('Cache-Control', 'private, no-store').header('Vary', 'Authorization');
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], hash = isToken(token) ? hashToken(token) : undefined, { stream } = req.params;
+    const hash = bearer(req), { stream } = req.params;
     const allowed = hash !== undefined && ctx.db.viewerScope(hash) !== undefined && isStreamId(stream) && ctx.db.viewerAllows(hash, stream);
     if (!ctx.limit.photo.hit(allowed ? hash : undefined, req.ip)) return reply.code(429).header('Retry-After', '10').send();
     if (!allowed) return reply.code(403).send();

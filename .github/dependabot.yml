@@ -1,0 +1,25 @@
+# One pull request a month for each group. Each runs all the tests, and nothing is merged by itself.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /control
+    schedule: { interval: monthly }
+    groups: { npm: { patterns: ['*'] } }
+  - package-ecosystem: docker
+    directory: /control
+    schedule: { interval: monthly }
+    groups: { images: { patterns: ['*'] } }
+    ignore:
+      - { dependency-name: node, update-types: ['version-update:semver-major'] }   # moves together with the tests and package.json
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: monthly }
+    groups: { images: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ['*'] } }
+  - package-ecosystem: gomod
+    directory: /hub
+    schedule: { interval: monthly }
+    groups: { go: { patterns: ['*'] } }

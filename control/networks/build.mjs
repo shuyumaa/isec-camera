@@ -1,10 +1,10 @@
 // Makes networks.bin.gz: which addresses belong to VPNs, relays and server hosts, and the country of all others.
-// Usage: node build.mjs <folder with the five npm packages named in README.md, unpacked under their own names> [zone.tab]
+// Usage: node build.mjs <folder with the five npm packages named in README.md, unpacked under their own names> [--anyway]
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 
-const from = process.argv[2], tab = process.argv[3] ?? '/usr/share/zoneinfo/zone.tab';
+const from = process.argv[2], tab = '/usr/share/zoneinfo/zone.tab';
 if (!from) throw new Error('usage: node build.mjs <folder>');
 const read = (...path) => readFileSync(join(from, ...path), 'utf8');
 
@@ -80,6 +80,13 @@ for (const v of [4, 6]) parts.push(Buffer.from(places[v].map(r => r[2]).join('')
 const zones = {};
 for (const l of readFileSync(tab, 'utf8').split('\n')) if (l && l[0] !== '#') { const [c, , zone] = l.split('\t'); (zones[c] ??= []).push(zone); }
 parts.push(Buffer.from(JSON.stringify(zones), 'latin1'));
-const bin = gzipSync(Buffer.concat(parts), { level: 9 });
-writeFileSync(new URL('networks.bin.gz', import.meta.url), bin);
+const file = new URL('networks.bin.gz', import.meta.url), bin = gzipSync(Buffer.concat(parts), { level: 9 });
+// A source that is broken or half empty shows as a table that is suddenly much smaller or larger. Then somebody has to look.
+const before = gunzipSync(readFileSync(file)), now = Buffer.concat(parts);
+for (let i = 0, a = 0, b = 0; i < 4; i++) {
+  const [was, is] = [before.readDoubleLE(a), now.readDoubleLE(b)];
+  if (Math.abs(is / was - 1) > 0.25 && !process.argv.includes('--anyway')) { console.error(`Table ${i + 1} went from ${was} to ${is} ranges. Look why, then add --anyway.`); process.exit(1); }
+  a += 8 + was * 16; b += 8 + is * 16;
+}
+writeFileSync(file, bin);
 console.log('networks.bin.gz', bin.length, 'bytes');

@@ -15,6 +15,7 @@ The files go into a folder for the day:
 ISEC 2026-12-26/
   M1-A1 Aust1N 19-05-09.mp4
   M1-A1 Aust1N 19-10-09.mp4
+  Timeline 19-05-09.xml
 ```
 
 - **A new file every five minutes.** A file is complete only once it is closed, so if the browser or the computer crashes you lose at most the last five minutes. Two files overlap by about a second. A camera that reconnects or changes size also starts a new one.
@@ -36,12 +37,23 @@ ISEC 2026-12-26/
   19-05-25 Kestrel ace/
     M1-A1 Kestrel 19-05-00.mp4
     M1-B1 Moss 19-05-00.mp4
+    Timeline.xml
 ```
 
 - Moments that follow each other closely share one folder. A camera that reconnected or changed size has two files.
 - The last minute of each camera waits in the browser's memory, about 15 MB each at 480p. It is written only when there is a clip.
 - It can run together with **Record**. Each encodes every camera, so the load doubles.
 - It has been tested with messages in Valve's format, not yet with the game itself. Keep **Clip now** at hand the first time.
+
+## Edit
+
+Each recording and each clip comes with a timeline, in the XML format of Final Cut Pro 7. It has every camera on a track of its own, placed at the moment its picture arrived at this computer, so all of them run together. A recording's timeline starts at the time of day and has a marker for each round, ace and clutch, if CS2 reports them.
+
+- **DaVinci Resolve:** put the videos into the media pool, then **File, Import, Timeline**, and untick **Automatically import source clips into media pool**.
+- **Premiere Pro:** **File, Import** the timeline. When it asks where the first video is, show it: it finds the others beside it.
+- **Final Cut Pro** can't read this format without a converter.
+- Keep the timeline in the folder with the videos. It is saved every minute, so after a crash only the end is missing.
+- Another program has read these files correctly, but Resolve and Premiere themselves haven't been tried. Try one before a match day.
 
 ## Where to save
 

@@ -1,32 +1,53 @@
-import { $, api, dialogs, every, h, press, put, toast, versus, when } from './ui.js';
+import { missingIn, reportLine, stepOf } from './board-core.js';
+import { $, api, confirmAction, dialogs, every, h, menu, press, put, toast, versus, when } from './ui.js';
 // ISEC's matches, and which one is on which station.
 let data = null, filter = 'open', previous = '';
-const LABEL = { live: 'Live', upcoming: 'Upcoming', completed: 'Finished' };
 dialogs();
 
 function row(m) {
-  const used = new Map(data.stations.map(s => [s.n, s.match]));
-  const pick = h('select', { 'aria-label': `Station for ${versus(m)}` }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => new Option(used.has(n) ? `Station ${n} (in use)` : `Station ${n}`, n)));
-  pick.value = m.station ?? [1, 2, 3, 4, 5, 6, 7, 8, 9].find(n => !used.has(n)) ?? 1;
-  const post = body => api('POST', `/api/stations/${m.station ?? pick.value}`, body);
-  const seat = press(h('button', { class: 'btn secondary', disabled: !m.ready }, m.station ? 'Update players' : 'Put on station'), async () => {
-    const n = m.station ?? Number(pick.value);
-    if (!m.station && used.has(n) && !seat.dataset.sure) { seat.dataset.sure = '1'; seat.textContent = `Replace station ${n}?`; setTimeout(() => { delete seat.dataset.sure; seat.textContent = 'Put on station'; }, 5000); return; }
-    await post({ action: 'seat', match: m.id });
-    await refresh(); toast(m.station ? 'Players updated' : `On station ${n}`);
-  });
-  const clear = h('button', { class: 'btn ghost' }, 'Clear');
-  clear.onclick = async () => {
-    if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = 'Links stop working. Clear?'; setTimeout(() => { delete clear.dataset.armed; clear.textContent = 'Clear'; }, 5000); return; }
-    try { await post({ action: 'clear' }); await refresh(); toast('Station cleared'); } catch (e) { toast(e.message); }
-  };
-  const missing = m.status === 'completed' ? [] : [['without a photo', m.noPhoto], ['with a photo to confirm on ISEC', m.unconfirmed]].filter(([, who]) => who.length).map(([what, who]) => h('small', { title: who.join(', ') }, `${who.length} ${what}`));
-  const tbd = m.ready ? '' : 'Needs players on ISEC';
+  const missing = [...missingIn(m).map(([what, who]) => [what, who.join(', ')]), !m.ready && !m.station && m.status !== 'completed' && ['Needs players on ISEC']].filter(Boolean).map(([what, who]) => h('span', { class: 'badge', 'data-state': 'warn', title: who }, what));
   return h('tr', {},
-    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), ...missing),
-    h('td', { 'data-title': 'Start' }, when(m.start)),
-    h('td', { class: 'status' }, h('span', { class: 'badge', 'data-state': m.status === 'live' ? 'live' : null }, LABEL[m.status])),
-    h('td', { class: 'actions' }, m.status === 'completed' && !m.station ? `${m.score[0]} to ${m.score[1]}` : m.station ? [h('span', {}, `Station ${m.station} `), seat, clear] : tbd ? h('span', { class: 'muted' }, tbd) : [pick, ' ', seat]));
+    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ').replaceAll(' · ', ', ')), missing.length ? h('div', { class: 'badges' }, ...missing) : null),
+    h('td', { class: 'start' }, when(m.start)),
+    h('td', { class: 'where' }, m.status === 'live' ? h('span', { class: 'badge', 'data-state': 'live' }, 'Live') : null, m.station ? h('span', {}, `Station ${m.station}`) : null, m.status === 'upcoming' ? null : h('strong', {}, m.score.join(' to '))),
+    h('td', { class: 'actions' }, step(m)));
+}
+function step(m) {
+  const report = m.report && press(h('button', {}, 'Report'), () => showReport(m));
+  switch (stepOf(m)) {
+    case 'seat': return h('button', { class: 'btn secondary', onclick: () => choose(m) }, 'Put on station');
+    case 'report': report.className = 'btn secondary'; return report;
+    case 'menu': {
+      const update = press(h('button', { disabled: !m.ready }, 'Update players'), async () => { await seat(m, m.station); toast('Players updated'); }), clear = h('button', { class: 'destructive' }, 'Clear station');
+      confirmAction(clear, 'Links stop working. Clear?', async () => { await api('POST', `/api/stations/${m.station}`, { action: 'clear' }); await refresh(); toast('Station cleared'); });
+      return menu(`More for ${versus(m)}`, ...[report, update, clear].filter(Boolean));
+    }
+  }
+  return null;
+}
+const seat = async (m, n) => { await api('POST', `/api/stations/${n}`, { action: 'seat', match: m.id }); await refresh(); };
+/** The stations, and what is on them. One that is in use asks first. */
+function choose(m) {
+  const on = new Map(data.stations.map(s => [s.n, s.match === 'practice' ? 'Practice' : versus(data.matches.find(x => x.id === s.match) ?? { a: { name: 'A match' }, b: { name: 'another team' } })]));
+  put($('seat-title'), versus(m));
+  $('seats').replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => {
+    const button = h('button', { class: 'btn secondary', title: on.get(n) }, on.has(n) ? `Station ${n}\nIn use` : `Station ${n}`), put = async () => { await seat(m, n); $('seat').close(); toast(`On station ${n}`); };
+    if (on.has(n)) confirmAction(button, `Replace station ${n}?`, put); else press(button, put);
+    return button;
+  }));
+  $('seat').showModal();
+}
+
+/** How the cameras did. Whoever had trouble comes first. */
+async function showReport(m) {
+  const { players } = await api('GET', `/api/matches/${encodeURIComponent(m.id)}/report`);
+  put($('report-title'), versus(m));
+  $('report-rows').replaceChildren(...players.sort((a, b) => Number(!!b.trouble.length) - Number(!!a.trouble.length)).map(p => {
+    const r = reportLine(p), cell = (title, text) => h('td', { 'data-title': title }, text);
+    return h('tr', {}, h('th', { scope: 'row' }, h('strong', {}, p.name), h('small', {}, p.team ?? p.seat), r.found.length ? h('div', { class: 'badges' }, ...r.found.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))) : null, r.again ? h('small', {}, r.again) : null),
+      cell('On air', r.live), cell('Off air', r.off), cell('Picture', r.picture), cell('Speed', r.speed), cell('Connection', r.path));
+  }));
+  $('report').showModal();
 }
 
 function render() {
@@ -35,7 +56,7 @@ function render() {
   $('stale').hidden = !problem; put($('stale'), problem ?? '');
   const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.a.name, m.b.name, m.a.tag, m.b.tag, m.event].some(x => x.toLowerCase().includes(q)));
   const key = JSON.stringify([shown, data.stations]);
-  if (key !== previous && !$('rows').contains(document.activeElement?.closest('select'))) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
+  if (key !== previous && !$('rows').querySelector('[aria-expanded=true]')) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
   $('matches').hidden = !shown.length; $('empty').hidden = !!shown.length;
   put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No matches finished this week');
 }

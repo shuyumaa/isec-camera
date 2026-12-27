@@ -1,8 +1,16 @@
 import { zone } from './player-core.js';
-import { $, api, capital, confirmAction, copy, dialogs, every, h, press, put, region, submit, toast } from './ui.js';
+import { $, api, capital, confirmAction, copy, dialogs, every, h, menu, press, put, region, submit, toast } from './ui.js';
 const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-let data = null, removing = null, link = '', asked = 0, previous = '';
-dialogs(d => { if (d.id === 'invited') link = ''; if (d.id === 'remove-admin') removing = null; });
+let data = null, removing = null, resetting = null, link = '', asked = 0, previous = '';
+dialogs(d => { if (d.id === 'invited') link = ''; if (d.id === 'remove-admin') removing = null; if (d.id === 'reset-admin') resetting = null; });
+// One part at a time. The address says which, so that a reload and a link keep it.
+function part() {
+  const all = [...document.querySelectorAll('[data-part]')], on = all.find(s => '#' + s.dataset.part === location.hash) ?? all[0];
+  for (const s of all) s.hidden = s !== on;
+  for (const a of document.querySelectorAll('.side a')) if (a.hash === '#' + on.dataset.part) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+}
+addEventListener('hashchange', part); part();
+const sendLink = title => { $('invited-title').textContent = title; $('invited').showModal(); };
 
 for (const r of document.querySelectorAll('[name=mode]')) r.onchange = async () => {
   try { await api('POST', '/api/settings/face', { mode: r.value }); toast('Saved'); } catch (e) { toast(e.message); }
@@ -12,18 +20,28 @@ $('hide-ips').onchange = async () => {
   try { await api('POST', '/api/settings/addresses', { hide: $('hide-ips').checked }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
 };
+$('forget').onchange = async () => {
+  try { await api('POST', '/api/settings/forget', { days: Number($('forget').value) }); toast('Saved'); } catch (e) { toast(e.message); }
+  refresh();
+};
 $('vpn').onchange = async () => {
   try { await api('POST', '/api/settings/vpn', { block: $('vpn').checked }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
 };
 submit($('invite'), async ({ username, code }) => {
   link = (await api('POST', '/api/admins', { username, code })).link;
-  $('invite').reset();
-  $('invited-title').textContent = `Invite for ${capital(username)}`;
-  $('invited-text').textContent = 'Works once, for 24 hours.';
-  $('invited').showModal(); await refresh();
+  $('new-admin').close();
+  sendLink(`Invite for ${capital(username)}`); await refresh();
 });
-$('copy-invite').onclick = () => copy(link, 'Invite link');
+$('add-admin').onclick = () => $('new-admin').showModal();
+$('copy-invite').onclick = () => copy(link, 'Link');
+submit($('password').querySelector('form'), async ({ password, next, code }) => { await api('POST', '/api/me/password', { password, next, code }); $('password').close(); toast('Password changed'); });
+submit($('reset-admin').querySelector('form'), async ({ code }) => {
+  const { id, username } = resetting, made = (await api('POST', `/api/admins/${id}/reset`, { code })).link;
+  $('reset-admin').close();
+  if (id === data.me) { location.href = made; return; }
+  link = made; sendLink(`New sign-in for ${capital(username)}`); await refresh();
+});
 submit($('remove-admin').querySelector('form'), async ({ code }) => { await api('POST', `/api/admins/${removing}/remove`, { code }); $('remove-admin').close(); await refresh(); toast('Admin removed'); });
 
 const send = (action, text) => async () => { await api('POST', '/api/server', { action }); asked = Date.now(); put($('server-state'), text); };
@@ -55,21 +73,26 @@ press($('older'), more); more().catch(() => {});
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
   $('hide-ips').checked = data.hideIps; $('vpn').checked = data.vpn;
+  if (document.activeElement !== $('forget')) $('forget').value = String(data.forget);
   put($('own'), `Your connection: ${data.own.on ? 'VPN on' : 'no VPN'}${data.own.country ? `, ${region(data.own.country)}` : ''}`);
   const key = JSON.stringify([data.admins, data.invites, data.me]);
-  if (key !== previous) {
+  if (key !== previous && !$('admins').querySelector('[aria-expanded=true]')) {
     previous = key;
-    $('admins').replaceChildren(...data.admins.map(a => h('li', {}, h('div', {}, h('strong', {}, capital(a.username) + (a.id === data.me ? ' (you)' : ''))),
-      h('div', {}, a.id === data.me ? null : h('button', { class: 'btn destructive', onclick: () => { removing = a.id; $('remove-title').textContent = `Remove ${capital(a.username)}?`; $('remove-admin').showModal(); } }, 'Remove')))),
-    ...data.invites.map(i => h('li', {}, h('div', {}, h('strong', {}, capital(i.username)), h('span', {}, 'Invited')),
-      h('div', {}, press(h('button', { class: 'btn ghost' }, 'Cancel invite'), async () => { await api('POST', `/api/invites/${encodeURIComponent(i.username)}/cancel`); await refresh(); })))));
+    const reset = a => h('button', { onclick: () => { resetting = a; $('reset-title').textContent = a.id === data.me ? 'Reset your sign-in?' : `Reset ${capital(a.username)}’s sign-in?`; $('reset-admin').showModal(); } }, 'Reset sign-in');
+    const more = a => a.id === data.me ? [h('button', { onclick: () => $('password').showModal() }, 'Change password'), reset(a)]
+      : [reset(a), h('button', { class: 'destructive', onclick: () => { removing = a.id; $('remove-title').textContent = `Remove ${capital(a.username)}?`; $('remove-admin').showModal(); } }, 'Remove')];
+    $('admins').replaceChildren(...data.admins.map(a => h('li', {}, h('div', {}, h('strong', {}, capital(a.username) + (a.id === data.me ? ' (you)' : ''))), h('div', {}, menu(`More for ${capital(a.username)}`, ...more(a))))),
+    ...data.invites.map(i => h('li', {}, h('div', {}, h('strong', {}, capital(i.username)), h('span', {}, i.again ? 'Resetting their sign-in' : 'Invited')),
+      h('div', {}, press(h('button', { class: 'btn secondary' }, i.again ? 'Cancel reset' : 'Cancel invite'), async () => { await api('POST', `/api/invites/${encodeURIComponent(i.username)}/cancel`); await refresh(); })))));
   }
-  const s = data.server, at = when;
+  $('own').className = data.own.on ? 'badge' : ''; $('own').dataset.state = data.own.on ? 'warn' : '';
+  const s = data.server, at = when, disk = parseInt(s.disk) >= 80 ? `The disk is ${s.disk} full` : '';
   $('server-actions').hidden = $('auto-f').hidden = !s.installed;
-  put($('version'), [s.updated && `Updated ${at(s.updated)}`, s.backup && `Backed up ${at(s.backup)}`, parseInt(s.disk) >= 80 && `Disk ${s.disk} full`].filter(Boolean).join('. '));
+  put($('version'), [s.updated && `Updated ${at(s.updated)}`, s.backup && `Backed up ${at(s.backup)}`].filter(Boolean).join('. '));
+  put($('server-warn'), s.installed && !s.alive ? `The updater hasn’t reported since ${at(s.seen)}` : disk);
   if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run this once on the server:'
-    : !s.alive ? `The updater hasn’t reported since ${at(s.seen)}.`
-      : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date.'));
+    : !s.alive ? 'No answer from the updater'
+      : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date'));
   if (!s.installed) { $('log').hidden = false; put($('log'), 'cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'); }
   if (document.activeElement !== $('auto')) $('auto').checked = s.auto;
 }

@@ -1,29 +1,25 @@
 import { fillAvatar } from './avatar-core.js';
-import { filterPlayers, foundIn, stationOf, testedOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from './board-core.js';
-import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, press, put, region, submit, toast, versus } from './ui.js';
+import { filterPlayers, pdUrl, pictureOf, sections, stationOf, testedOf, virtual, warningsOf } from './board-core.js';
+import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, menu, press, put, region, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
 import { drawCard, fileName, toBlob, zip } from './card.js';
 import { save } from './save.js';
 // The admin board.
-const board = $('board'), pdSelect = $('pd-select'), pdList = $('pd-list'), pdScope = $('pd-scope');
+const board = $('board'), pdList = $('pd-list'), pdScope = $('pd-scope');
 
 let state = { players: [], viewers: [], checks: [], stations: [], now: 0 };
-const rows = new Map();
-let filter = 'all', selectedId = null, visiblePlayers = [], teams = [];
-
-const fmtRate = k => !k ? '–' : k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : `${k} kbps`;
+const rows = new Map(), parts = new Map();
+let filter = 'all', selectedId = null;
 
 function makeRow(id) {
   const name = h('strong'), team = h('span'), seat = h('span', { class: 'seat' });
   const label = h('span', { class: 'badge' });
-  const note = h('span', { class: 'note' }), status = h('td', { class: 'status' }, label, note);
-  const values = ['Picture', 'Bitrate'].map(title => h('td', { 'data-title': title }));
-  const qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
-  const copyBtn = h('button', { class: 'btn ghost', onclick: () => copyLinks(id) }, icon('copy'), 'Copy view link');
+  const badges = h('div', { class: 'badges' }, label), status = h('td', { class: 'status' }, badges);
+  const picture = h('td', { class: 'picture' }), qr = h('button', { class: 'btn ghost', onclick: () => showLink(id) }, icon('qr'), 'Camera link');
   const mic = airButton('muted', 'mic'), cam = airButton('hidden', 'cam');
   const root = h('tr', {}, h('th', { scope: 'row' }, h('div', { class: 'identity' }, seat, h('div', {}, name, team))),
-    status, ...values, h('td', { class: 'air' }, mic.root, cam.root), h('td', { class: 'actions' }, qr, copyBtn));
-  return { root, name, team, seat, label, note, values, qr, copyBtn, mic, cam };
+    status, picture, h('td', { class: 'air' }, mic.root, cam.root), h('td', { class: 'actions' }, qr));
+  return { root, name, team, seat, label, badges, picture, qr, mic, cam };
 }
 
 /** Turns mics or cameras off for every viewer, or on again. `show` says for whom. */
@@ -37,87 +33,82 @@ function airButton(what, sign, text) {
   return { root, show(players, who) {
     ids = players.map(p => p.id); off = players.every(p => p[what]);
     root.setAttribute('aria-pressed', String(off));
-    mark.firstChild.setAttribute('href', `#i-${sign}${off ? '-off' : ''}`);
+    mark.firstElementChild.setAttribute('href', `#i-${sign}${off ? '-off' : ''}`);
     const does = what === 'muted' ? off ? 'Unmute' : 'Mute' : off ? 'Show' : 'Hide';
     root.title = `${does} ${who}`; root.setAttribute('aria-label', root.title);
     if (word) put(word, text(off));
   } };
 }
 /** Above a team's players: what acts on all of them. */
-function makeTeam(key) {
+function makeTeam() {
   const name = h('strong'), mic = airButton('muted', 'mic', off => off ? 'Unmute team' : 'Mute team');
-  const link = h('button', { class: 'btn ghost', onclick: () => copyTeam(key) }, icon('copy'), 'Copy team link');
-  const root = h('tr', { class: 'team' }, h('th', { scope: 'rowgroup', colspan: '4' }, name), h('td', { colspan: '2' }, mic.root, link));
-  return { root, name, mic, link };
+  const root = h('tr', { class: 'team' }, h('th', { scope: 'rowgroup', colspan: '3' }, name), h('td', { colspan: '2' }, mic.root));
+  return { root, name, mic };
+}
+/** A match and its players, or the players who are on no station. */
+function makePart(key) {
+  const title = h('h2', { id: `part-${key}` }), line = h('p', { class: 'line' }), acts = h('div', { class: 'row' }), body = h('tbody');
+  const head = ['Player', 'Status', 'Picture', 'Mic and camera', 'Camera link'].map(x => h('th', { scope: 'col' }, x));
+  const root = h('section', { class: 'part', 'aria-labelledby': title.id }, h('header', {}, h('div', {}, title, line), acts), h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, ...head)), body)));
+  return { root, title, line, acts, body, key: '' };
 }
 
 const nameOf = p => p.seat && p.name.startsWith(p.seat + ' ') ? p.name.slice(p.seat.length + 1) : p.name;
 const matchOf = p => p.seat ? state.stations.find(s => s.n === Number(p.seat[1]))?.match ?? null : null;
 
-/** A program that acts as a camera can show anything. */
-const virtual = name => !name || /virtual/i.test(name) ? name : `Virtual camera: ${name}`;
 const testedAt = at => new Date(at).toLocaleString([], new Date(at).toDateString() === new Date().toDateString() ? { timeStyle: 'short' } : { day: 'numeric', month: 'short' });
 
-function updateRow(row, p, status, access) {
+function updateRow(row, p, status) {
   const live = p.live;
   put(row.name, nameOf(p)); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
   put(row.label, status.label);
-  put(row.note, [...(live || !p.test ? [] : [...foundIn(p.test).slice(1), testedAt(p.test.at)]), virtual((live ?? p.test)?.camera)].filter(Boolean).join(', '));
+  const more = warningsOf(p);
+  if (row.more !== more.join()) { row.more = more.join(); row.badges.replaceChildren(row.label, ...more.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))); }
+  put(row.picture, live ? pictureOf(live) : p.test ? status.done ? testedAt(p.test.at) : `Tested ${testedAt(p.test.at)}` : '');
   row.label.dataset.state = status.warn ? 'warn' : status.done ? 'done' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
-  const values = [
-    live?.width ? `${live.width} × ${live.height}${live.fps ? `, ${live.fps} fps` : ''}` : '–',
-    fmtRate(live?.kbps),
-  ];
-  row.values.forEach((cell, i) => put(cell, values[i]));
   row.qr.title = `Camera link for ${p.name}`;
-  row.copyBtn.title = covers(access, p) ? `Copy view link for ${p.name}` : 'Choose PD access that covers this player';
   row.mic.show([p], nameOf(p)); row.cam.show([p], `${nameOf(p)}’s camera`);
-  row.copyBtn.disabled = !covers(access, p); row.copyBtn.hidden = !state.viewers.length;
 }
 
 function renderBoard() {
   const { counts, visible } = filterPlayers(state.players, state.now, $('station').value, $('search').value, filter);
-  const access = state.viewers.find(v => v.id === pdSelect.value);
   for (const btn of document.querySelectorAll('[data-filter]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.filter === filter));
     put(btn.querySelector('span'), String(counts[btn.dataset.filter]));
+    if (btn.dataset.filter === 'attention') btn.toggleAttribute('data-some', counts.attention > 0);
   }
-  visiblePlayers = visible.map(({ p }) => p);
-  teams = teamsOf(state.players);
-  const lines = [], left = new Set(visible);
-  for (const team of [...teams, null]) {
-    const here = [...left].filter(v => !team || team.players.includes(v.p));
-    if (team && here.length) lines.push([team.key, () => makeTeam(team.key), row => {
-      put(row.name, team.name); row.mic.show(team.players, team.name);
-      row.link.disabled = !team.players.every(p => covers(access, p)); row.link.hidden = !state.viewers.length;
-    }]);
-    for (const v of here) { left.delete(v); lines.push([v.p.id, () => makeRow(v.p.id), row => { updateRow(row, v.p, v.status, access); if (team) put(row.team, ''); }]); }
-  }
-  const ids = new Set(lines.map(([id]) => id));
-  for (const [id, row] of rows) if (!ids.has(id)) { row.root.remove(); rows.delete(id); }
-  lines.forEach(([id, make, update], i) => {
-    if (!rows.has(id)) rows.set(id, make());
-    const row = rows.get(id);
-    update(row);
-    if (board.children[i] !== row.root) board.insertBefore(row.root, board.children[i] ?? null);
-  });
+  const filtered = filter !== 'all' || !!$('search').value.trim() || !!$('station').value, shown = sections(state.players, visible, state.stations, filtered), used = new Set();
+  const row = (id, make) => { used.add(id); if (!rows.has(id)) rows.set(id, make()); return rows.get(id); };
+  arrange(board, shown.map(s => {
+    if (!parts.has(s.key)) parts.set(s.key, makePart(s.key));
+    const part = parts.get(s.key);
+    renderPart(part, s.station, shown.length > 1);
+    arrange(part.body, s.teams.flatMap(({ team, rows: list }) => {
+      const lines = list.map(v => { const x = row(v.p.id, () => makeRow(v.p.id)); updateRow(x, v.p, v.status); if (team) put(x.team, ''); return x.root; });
+      if (!team) return lines;
+      const top = row(team.key, makeTeam); put(top.name, team.name); top.mic.show(team.players, team.name);
+      return [top.root, ...lines];
+    }));
+    part.body.closest('.card').hidden = !s.teams.length;
+    return part.root;
+  }));
+  for (const id of rows.keys()) if (!used.has(id)) rows.delete(id);
   const empty = !state.players.length;
-  $('tools').hidden = empty; $('links').hidden = empty || !state.viewers.length;
-  $('lineup').hidden = !visible.length;
-  $('empty').hidden = !!visible.length;
-  if (!visible.length) {
+  $('tools').hidden = empty; $('empty').hidden = !!shown.length;
+  if (!shown.length) {
     put($('empty-title'), empty ? 'No players yet' : counts.all && filter === 'attention' ? 'No cameras need attention' : 'No players match');
     $('clear').hidden = empty;
   }
-  const covered = visiblePlayers.filter(p => covers(access, p)).length;
-  $('copy-grid').disabled = $('copy-pd').disabled = !access;
-  $('copy-all').disabled = !covered;
-  put($('copy-all'), `Copy ${covered || ''} view link${covered === 1 ? '' : 's'}`.replace('  ', ' '));
+}
+/** Puts these in this order, and moves only what isn't there yet: a button that is pressed keeps its focus. */
+function arrange(parent, children) {
+  for (const x of [...parent.children]) if (!children.includes(x)) x.remove();
+  children.forEach((x, i) => { if (parent.children[i] !== x) parent.insertBefore(x, parent.children[i] ?? null); });
 }
 
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; renderBoard(); };
-$('search').oninput = $('station').onchange = pdSelect.onchange = renderBoard;
+$('search').oninput = $('station').onchange = renderBoard;
 $('clear').onclick = () => {
   filter = 'all'; $('station').value = ''; $('search').value = ''; renderBoard(); $('search').focus();
 };
@@ -132,7 +123,7 @@ function renderOptions() {
     const station = $('station'), prev = station.value, scope = pdScope.value;
     const choices = [...new Set(state.players.map(stationOf))];
     station.replaceChildren(new Option('All stations', ''), ...choices.map(s => new Option(s === 'manual' ? 'Manual' : 'Station ' + s.slice(1), s)));
-    station.hidden = choices.length < 2;
+    station.hidden = choices.length < 3;
     if (choices.includes(prev) && !station.hidden) station.value = prev;
     const stations = choices.filter(s => s !== 'manual');
     pdScope.replaceChildren(new Option('All players', ''), ...stations.map(s => new Option('Station ' + s.slice(1), s)), ...state.players.map(p => new Option(p.name, p.stream)));
@@ -142,44 +133,24 @@ function renderOptions() {
     pdScope.value = scope;
   }
   const scopeName = v => /^M[1-9]$/.test(v.stream) ? 'Station ' + v.stream.slice(1) : v.stream ? state.players.find(p => p.stream === v.stream)?.name ?? 'Empty seat' : 'All players';
-  const prev = pdSelect.value;
-  pdSelect.replaceChildren(new Option('Choose PD access', ''), ...state.viewers.map(v => new Option(v.stream === null ? v.name : `${v.name} (${scopeName(v)})`, v.id)));
-  if (state.viewers.some(v => v.id === prev)) pdSelect.value = prev;
-  else if (!previousAccess && state.viewers.length === 1) pdSelect.selectedIndex = 1;
   pdList.replaceChildren(...state.viewers.map(v => {
-    const grid = h('button', { class: 'btn ghost', onclick: () => copyAccess(v.id, pdUrl, 'PD link') }, 'Copy PD link');
-    const revoke = h('button', { class: 'btn destructive' }, 'Revoke');
+    const link = press(h('button', { class: 'btn secondary' }, 'Copy PD link'), async () => copy(await linkOf(v.id), 'PD link'));
+    const open = press(h('button', {}, 'Show all links'), async () => { const tab = window.open('', '_blank'), to = await linkOf(v.id).catch(e => { tab?.close(); throw e; }); if (tab) tab.location.href = to; });
+    const revoke = h('button', { class: 'destructive' }, 'Revoke');
     confirmAction(revoke, 'Revoke access?', async () => {
       await api('POST', `/api/viewers/${v.id}/revoke`);
       await refresh(); toast('PD access revoked');
     });
-    const expires = v.expiresAt ? 'Expires ' + new Date(v.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never expires';
-    return h('li', {}, h('div', {}, h('strong', {}, v.name), h('span', {}, scopeName(v)), h('span', {}, expires)), h('div', {}, grid, revoke));
+    const expires = v.expiresAt ? 'expires ' + new Date(v.expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never expires';
+    return h('li', {}, h('div', {}, h('strong', {}, v.name), h('span', {}, `${scopeName(v)}, ${expires}`)), h('div', {}, link, menu(`More for ${v.name}`, open, revoke)));
   }));
+  addingAccess(!state.viewers.length);
   previousRoster = roster; previousAccess = access;
 }
 
-const noAccess = 'That didn’t work. This access may have ended.';
-async function copyAccess(id, url, what) {
-  try { await copy(url(state.origin, (await api('GET', `/api/viewers/${id}/token`)).token), what); }
-  catch { toast(noAccess); }
-}
-$('copy-grid').onclick = () => copyAccess(pdSelect.value, liveUrl, 'Grid link');
-$('copy-pd').onclick = () => copyAccess(pdSelect.value, pdUrl, 'PD link');
-const copyTeam = key => { const team = teams.find(t => t.key === key); if (team) copyAccess(pdSelect.value, (origin, token) => liveUrl(origin, token, teamStreams(team)), 'Team link'); };
-
-async function copyLinks(id) {
-  const v = state.viewers.find(x => x.id === pdSelect.value);
-  const players = visiblePlayers.filter(p => (!id || p.id === id) && covers(v, p));
-  if (!players.length) return;
-  try {
-    const { token } = await api('GET', `/api/viewers/${v.id}/token`);
-    if (v.id !== pdSelect.value) return;
-    const lines = players.map(p => (id ? '' : p.name + '\t') + liveUrl(state.origin, token, p.stream));
-    await copy(lines.join('\n'), lines.length === 1 ? 'View link' : `${lines.length} view links`);
-  } catch { toast(noAccess); }
-}
-$('copy-all').onclick = () => copyLinks();
+const linkOf = async id => pdUrl(state.origin, (await api('GET', `/api/viewers/${id}/token`).catch(() => { throw new Error('That didn’t work. This access may have ended.'); })).token);
+const addingAccess = on => { $('pd-have').hidden = on; $('add-pd').hidden = !on; };
+$('pd-new').onclick = () => { addingAccess(true); $('add-pd').elements.name.focus(); };
 
 const linkDialog = $('player-link');
 let requestId = 0;
@@ -187,7 +158,7 @@ function conceal() {
   requestId++; selectedId = null; delete linkDialog.dataset.rotation; $('secret').replaceChildren();
   $('manual').querySelector('textarea').value = '';
 }
-dialogs(d => { if (d === linkDialog) conceal(); });
+dialogs(d => { if (d === linkDialog) conceal(); if (d.id === 'pd') addingAccess(!state.viewers.length); });
 async function showLink(id, data) {
   const p = data?.player ?? state.players.find(p => p.id === id);
   if (!p) return;
@@ -235,28 +206,22 @@ async function saveCards(players, name) {
   if (files.length) save(zip(files), `ISEC camera ${name}.zip`);
 }
 
-// ---- matches on stations ----
-let previousStations = '';
-function renderStations() {
-  const key = JSON.stringify(state.stations.map(s => [s.n, s.keep, s.match, s.endsIn === null ? 0 : s.endsIn ? 1 : 2]));
-  if (key !== previousStations) {
-    previousStations = key;
-    $('stations').hidden = !state.stations.length;
-    $('station-list').replaceChildren(...state.stations.map(s => {
-      const over = s.endsIn === 0, ending = s.endsIn > 0;
-      const act = (label, action, done) => press(h('button', { class: 'btn secondary' }, label), async () => { await api('POST', `/api/stations/${s.n}`, { action }); await refresh(); toast(done); });
-      const end = h('button', { class: 'btn destructive' }, 'End now');
-      confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end' }); await refresh(); });
-      return h('li', {}, h('div', {}, h('strong', {}, `Station ${s.n}: ${s.match ? versus(s.match) : 'match no longer on ISEC'}`),
-        h('span', { 'data-station': s.n }, '')),
-      h('div', {}, press(h('button', { class: 'btn ghost' }, 'Save all cards'), () => saveCards(state.players.filter(p => p.seat?.startsWith(`M${s.n}-`)), `station ${s.n}`)),
-        over ? act('Turn cameras back on', 'keep', 'Cameras can go live again') : ending ? act('Keep on', 'keep', 'Cameras stay on') : null, over ? null : end));
-    }));
-  }
-  const ready = n => { const { ok, of } = testedOf(state.players, n); return of ? `. ${ok} of ${of} tested` : ''; };
-  for (const s of state.stations) put(document.querySelector(`[data-station="${s.n}"]`),
-    s.endsIn === 0 ? 'Match over. Cameras are off.' : s.endsIn ? `Match over. Cameras stop in ${inTime(s.endsIn)}.`
-      : s.match?.status === 'live' ? `Live, ${s.match.score.join(' to ')}` : s.match?.status === 'completed' ? 'Match over. Cameras stay on.' : s.match ? `Upcoming${ready(s.n)}` : 'Cameras stay on.');
+// ---- the head of a match's section: how it goes, and what acts on all its cameras ----
+function renderPart(part, s, several) {
+  part.root.firstChild.hidden = !s && !several;
+  if (!s) { put(part.title, 'Other players'); return; }
+  const over = s.endsIn === 0, ending = s.endsIn > 0, { ok, of } = testedOf(state.players, s.n), live = s.match?.status === 'live';
+  put(part.title, s.practice ? 'Practice' : s.match ? versus(s.match) : `Station ${s.n}`);
+  const warn = ending ? `Cameras stop in ${inTime(s.endsIn)}` : s.match || s.practice ? '' : 'Match no longer on ISEC';
+  const text = [s.match || s.practice ? `Station ${s.n}` : '', over ? 'match over, cameras off' : live ? s.match.score.join(' to ') : s.match?.status === 'completed' ? 'match over' : s.match && of ? `${ok} of ${of} tested` : ''].filter(Boolean).join(', ');
+  const key = JSON.stringify([text, warn, live]);
+  if (key !== part.key) { part.key = key; part.line.replaceChildren(...[live && !warn && h('span', { class: 'badge', 'data-state': 'live' }, 'Live'), warn && h('span', { class: 'badge', 'data-state': 'warn' }, warn), text].filter(Boolean)); }
+  if (part.phase === `${over} ${ending}`) return;
+  part.phase = `${over} ${ending}`;
+  const act = (label, done) => press(h('button', { class: 'btn secondary' }, label), async () => { await api('POST', `/api/stations/${s.n}`, { action: 'keep' }); await refresh(); toast(done); });
+  const cards = press(h('button', {}, 'Save all cards'), () => saveCards(state.players.filter(p => p.seat?.startsWith(`M${s.n}-`)), `station ${s.n}`)), end = h('button', { class: 'destructive' }, 'Stop cameras');
+  confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end' }); await refresh(); });
+  part.acts.replaceChildren(...[over ? act('Turn cameras back on', 'Cameras can go live again') : ending ? act('Keep cameras on', 'Cameras stay on') : null, menu(`More for station ${s.n}`, ...[cards, over ? null : end].filter(Boolean))].filter(Boolean));
 }
 
 // ---- people to check ----
@@ -270,14 +235,14 @@ function renderChecks() {
   $('review-list').replaceChildren(...state.checks.flatMap(c => {
     const p = state.players.find(p => p.id === c.player);
     if (!p) return [];
-    const pic = (src, alt, none, caption) => h('figure', {}, src ? h('img', { class: 'face', src, alt }) : h('p', { class: 'face' }, none), h('figcaption', {}, caption));
+    const pic = (src, alt, none, caption) => h('figure', {}, src ? h('img', { class: 'face', src, alt }) : h('p', { class: 'face' }, none), h('figcaption', { class: src.endsWith('turned') ? 'todo' : null }, caption));
     const act = (label, cls, action, done) => press(h('button', { class: 'btn ' + cls }, label), async () => { await api('POST', `/api/checks/${c.id}`, { action }); await refresh(); toast(done); });
     return h('li', {}, h('div', { class: 'pair' },
       pic(photoOf(p), `Photo of ${p.name}`, 'No photo', p.photo === 'own' ? 'Photo added by an admin' : 'ISEC photo'),
       pic(c.picture && `/api/checks/${c.id}/picture`, 'At the camera now', 'No picture', 'Now'),
       pic(`/api/checks/${c.id}/picture/turned`, `The same person, turned to the ${c.side === 'left' ? 'right' : 'left'}`, '', c.side === 'left' ? 'Should face right' : 'Should face left')),
-    h('h3', {}, p.name), WHY[c.note] ? h('p', { class: 'muted' }, WHY[c.note]) : null, c.camera ? h('p', {}, h('span', { class: 'badge', 'data-state': 'warn' }, virtual(c.camera))) : null,
-    h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`)));
+    h('div', {}, h('h3', {}, p.name), h('div', { class: 'badges' }, ...[WHY[c.note], virtual(c.camera)].filter(Boolean).map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))),
+      h('div', { class: 'row' }, act('Approve', '', 'approve', `${p.name} approved`), act('Give 3 more tries', 'secondary', 'retry', 'They can try again'), act('Refuse', 'destructive', 'refuse', `${p.name} refused`))));
   }));
 }
 
@@ -291,11 +256,11 @@ function renderPhoto(p) {
   $('vpn-from').hidden = vpn !== 'on'; put($('vpn-from'), p.vpn?.country ? `VPN on, connecting from ${region(p.vpn.country)}` : 'VPN on');
   const off = state.face === 'off', src = off ? null : photoOf(p);
   $('photo').hidden = off;
-  put($('photo-text'), { own: 'Your photo', isec: 'ISEC photo', team: 'Uploaded by the team. You decide.' }[p.photo] ?? (p.ref ? 'No photo. You decide.' : 'No photo, no check'));
+  put($('photo-text'), { own: 'Your photo', isec: 'ISEC photo', team: 'Team photo' }[p.photo] ?? 'No photo');
+  const unsure = !p.photo || p.photo === 'team'; $('photo-text').className = unsure ? 'badge' : ''; $('photo-text').dataset.state = unsure ? 'warn' : '';
   $('photo-img').hidden = !src;
   if (src && $('photo-img').getAttribute('src') !== src) $('photo-img').src = src;
-  $('photo-live').hidden = !p.live;
-  put($('photo-pick'), p.photo === 'own' ? 'Change photo' : p.photo ? 'Use another photo' : 'Add photo');
+  put($('photo-pick'), p.live ? 'Stop camera and change photo' : p.photo === 'own' ? 'Change photo' : p.photo ? 'Use another photo' : 'Add photo');
   $('photo-remove').hidden = p.photo !== 'own';
 }
 const photoFile = $('photo-file');
@@ -413,8 +378,8 @@ submit(addForm, async ({ name, photo }) => {
 });
 submit($('add-pd'), async ({ name, stream, hours }) => {
   if (stream === undefined) throw new Error('Choose players.');
-  const data = await api('POST', '/api/viewers', { name, stream: stream || null, hours: Number(hours) });
-  $('pd').close(); await refresh(); pdSelect.value = data.viewer.id; renderBoard(); toast('PD access created');
+  await api('POST', '/api/viewers', { name, stream: stream || null, hours: Number(hours) });
+  $('add-pd').reset(); await refresh(); toast('PD access created');
 });
 
 const refresh = every(2000, async current => {
@@ -426,7 +391,7 @@ const refresh = every(2000, async current => {
     if (selectedId && (!selected || (linkDialog.dataset.rotation && Number(linkDialog.dataset.rotation) !== selected.rotatedAt))) linkDialog.close();
     $('stale').hidden = true;
     if (selected && linkDialog.open) renderPhoto(selected);
-    renderOptions(); renderBoard(); renderStations(); renderChecks();
+    renderOptions(); renderBoard(); renderChecks();
   } catch {
     if (!current()) return;
     $('stale').hidden = false; put($('stale'), 'Can’t reach the server. Retrying…');

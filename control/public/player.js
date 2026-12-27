@@ -4,6 +4,7 @@ import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
 import { fillAvatar } from './avatar-core.js';
 
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 // On a poor mobile connection a stylesheet can get lost, and the page would stay unstyled. Ask for it again.
 for (const link of document.querySelectorAll('link[rel=stylesheet]')) (function look(from, tries) {
@@ -164,8 +165,12 @@ $('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem
 const look = () => { const away = live && !mobile && !document.hasFocus(); document.documentElement.toggleAttribute('data-away', away); $('away').hidden = !away; };
 for (const type of ['focus', 'blur']) addEventListener(type, look);
 
-let closed = false;
-document.addEventListener('tools-open', () => { closed = true; stop(); releaseCamera(); keepAwake(); });   // protect.js
+// Developer tools, from protect.js. They end nothing that is live, and otherwise close the page until they are gone.
+let closed = false, tools = false;
+document.addEventListener('tools', e => {
+  tools = /** @type {CustomEvent} */ (e).detail;
+  if (live) { lastReport = 0; e.preventDefault(); } else if (tools) { closed = true; releaseCamera(); keepAwake(); }
+});
 
 async function openCamera() {
   if (opening || revoked || closed) return;
@@ -214,8 +219,8 @@ async function openCamera() {
 const target = () => sending(stream.getVideoTracks()[0].getSettings(), ui.quality.value);
 
 function showPreflight() {
-  const { w, h, kbps, fps } = target();
-  ui.pre.textContent = t('pre', `${w} × ${h}`, kbps, fps) + (mobile && h > w ? ` ${t('portrait')}` : '');
+  const { w, h, kbps } = target();
+  ui.pre.textContent = mobile && h > w ? t('portrait') : '';
   if (!live) ui.res.textContent = `${w} × ${h}`;
   const up = navigator.connection?.uplink;
   if (!live && connectionWarning(up ? up * 1000 : undefined, kbps)) say('slow', 'warn');
@@ -280,8 +285,7 @@ function showLive() {
   if (!live) return;
   setState(online || views ? 'live' : ui.state.dataset.t === 'connecting' ? 'connecting' : 'reconnecting');
   if (msgKey === 'ending') return;
-  if (views) { if (msgKey === 'waiting' || msgKey === 'unreachable') say(''); }
-  else if (online && msgKey !== 'unreachable') say('waiting');
+  if (views && msgKey === 'unreachable') say('');
 }
 
 /** Keeps the screen on, undimmed, for as long as the camera is. A phone whose screen goes off stops sending. */
@@ -344,7 +348,7 @@ async function stats() {
   }
   const rep = await from.getStats().catch(() => null);
   if (!rep || !live || !stream || from !== measurable()) return;
-  let out = null, pair = null, camera, share = 0; const codecs = new Map();
+  let out = null, pair = null, camera, share = 0, relay; const codecs = new Map();
   rep.forEach(r => {
     if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
     if (r.type === 'media-source') camera = r.framesPerSecond;
@@ -353,6 +357,7 @@ async function stats() {
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
   });
   if (!out) return;
+  if (pair) relay = [pair.localCandidateId, pair.remoteCandidateId].some(id => rep.get(id)?.candidateType === 'relay');
   // A new view starts small for a few seconds while the browser finds out what the network can carry: no news for admins.
   if (measured !== from) { measured = from; lastTs = 0; lastReport = Date.now(); }
   const kbps = lastTs && out.timestamp > lastTs && out.bytesSent >= lastBytes ? Math.round(((out.bytesSent - lastBytes) * 8) / (out.timestamp - lastTs)) : null;
@@ -365,7 +370,7 @@ async function stats() {
     why = { cpu: 'device', bandwidth: 'upload', slow: 'upload', loss: 'network', dim: 'camera' }[k];
     if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
-  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why);
+  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why, relay);
 }
 
 function showStats(w, h, fps, kbps = null, codec = '–') {
@@ -376,10 +381,10 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
   ui.codec.textContent = codec.replace('video/', '');
 }
 
-function report(width, height, fps, kbps, why) {
+function report(width, height, fps, kbps, why, relay) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, relay, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));
@@ -392,7 +397,8 @@ ui.facing.addEventListener('click', e => {
 ui.quality.addEventListener('change', () => openCamera());
 $('test').onclick = () => setup.test();
 // Another network: the page must be reachable on it before anybody asks for the picture there.
-for (const [where, what] of [[window, 'online'], [navigator.connection, 'change']]) where?.addEventListener?.(what, () => { if (live) sharer.wake(); });
+addEventListener('online', () => { if (live) sharer.wake(); });
+navigator.connection?.addEventListener?.('change', () => { if (live) sharer.wake(); });
 addEventListener('pagehide', () => { stop(); releaseCamera(); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('orientationchange', () => setTimeout(() => stream && showPreflight(), 300));

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { newToken, hashToken, verifyToken, newStreamId, isStreamId } from '../src/tokens.js';
+import { describe, it, expect, test } from 'vitest';
+import { bearer, newToken, hashToken, verifyToken, newStreamId, isStreamId } from '../src/tokens.js';
 import { openDb } from '../src/db.js';
 
 describe('tokens', () => {
@@ -47,4 +47,10 @@ describe('db', () => {
     expect(db.viewerAllows(t2.hash, 'zzzzzzzzzzzz')).toBe(false);
     expect(db.viewerAllows(t3.hash, a.stream)).toBe(false);
   });
+});
+
+test('bearer gives the hash of the token in the header, and nothing for what isn’t one', () => {
+  const { token, hash } = newToken(), of = (authorization?: string) => bearer({ headers: { authorization } });
+  expect(of(`Bearer ${token}`)).toBe(hash);
+  for (const bad of [undefined, '', token, `Bearer ${token} `, `Bearer  ${token}`, `bearer ${token}`, 'Bearer short', `Basic ${token}`]) expect(of(bad), String(bad)).toBeUndefined();
 });

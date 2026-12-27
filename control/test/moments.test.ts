@@ -66,6 +66,17 @@ describe('moments for the view that saves them', () => {
     expect(JSON.stringify(r)).not.toContain(id(1));
     for (const q of ['', '?after=']) expect((await m.get(q)).json().moments).toEqual([]);   // a view that starts now has missed it
   });
+  it('and the rounds, for a recording that marks them', async () => {
+    const m = await mk(), last = (await m.get()).json().last, at = (phase: string, round: number, map = 'live') => m.game({ map: { phase: map, round }, round: { phase } });
+    await at('live', 0, 'warmup'); await at('freezetime', 4);
+    const held = m.get(`?after=${last}&rounds=1`); await sleep(30); await at('live', 4);
+    const r = (await held).json();
+    expect(r.moments).toEqual([{ id: expect.any(Number), kind: 'round', n: 5, ago: expect.any(Number) }]); expect(r.moments[0].ago).toBeLessThan(200);
+    await at('live', 4); await at('over', 5); await at('live', 5);
+    expect((await m.get(`?after=${r.last}&rounds=1`)).json().moments.map((x: any) => x.n)).toEqual([6]);
+    await m.game(report({ kills: { 1: 5 } }));
+    expect((await m.get(`?after=${last}`)).json().moments.map((x: any) => x.kind)).toEqual(['ace']);   // a view that didn't ask
+  });
   it('and nobody without PD access', async () => {
     const m = await mk();
     expect((await m.app.inject({ url: '/api/observer/moments' })).statusCode).toBe(403);
