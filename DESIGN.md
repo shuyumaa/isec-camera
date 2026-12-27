@@ -18,23 +18,27 @@ All in `@layer tokens`, once for light and once for dark in a `prefers-color-sch
 | Done badge | `#c4ecd0` with `#0a4a20` | `#4cc97a` at 24% with `#8fe3ad` |
 | Border, control border | black at 8%, `#d4d4d4` | white at 10%, `#525252` |
 
-- **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. English only, as on ISEC. A player's Chinese name uses the system font.
-- **Space:** a 4 px scale. **Radius:** 10 px controls, 12 px cards and dialogs, full for badges.
+- **Type:** Figtree 400, 500 and 600, self-hosted (34 KB, OFL). Body 14 px, supporting 12, section 17, page title 24. A player's Chinese name uses the system font.
+- **Space:** a 4 px scale. 48 px between sections, 24 px inside one, 16 px from a heading to what it heads, 8 px or less within a thing. **Radius:** 10 px controls, 12 px cards and dialogs, full for badges.
 - **Height:** controls are 32 px, and 44 px on touch screens.
 
 Our own changes to Astryx: the larger touch size, and a lighter selected segment (`#474747`) in dark so that it stands out.
 
 ## Components
 
-- **Button:** primary, secondary, ghost, destructive. One primary per view. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts. In a dialog, buttons share rows of two, and the destructive one has the last row to itself, so its question always fits.
-- **Badge:** Live is solid red. A problem is yellow. Tested is green. Offline is grey. A second line under it holds the rest: a further problem, when it was tested, a virtual camera. The word is always there.
+- **Button:** primary, secondary, ghost, destructive. At most one primary on a page, and one action to see in a row. A destructive button asks first: one press turns it solid red with a question ("Remove and disconnect?"), a second one acts. In a dialog, buttons share rows of two, and the destructive one has the last row to itself, so its question always fits.
+- **Menu:** three dots for what is needed less often. Never for a single thing that is needed often.
+- **Badge:** Live is solid red. A problem is yellow. Tested is green. Offline is plain grey text, because it's nothing to look at. The word is always there.
 - **Banner:** grey for information, yellow for a warning, light red for an error.
 - **Segmented control:** board filters, and front or back camera.
 - **Also:** field, select, dialog, toast, table in a card.
 
 ## Pages
 
-- **Board:** one table in one card, a row per player. Its top bar holds the PD access picker and the copy buttons, because they act on the rows below. A team's players stand together under a row with its name, for what acts on all of them. An icon that is pressed means off: no mic, or no picture. Below 62 rem each row becomes a small block with labels.
+- **Players (the board):** checks that wait for an admin come first. Then a section for each match, headed by its teams, state and station, with a card of its players, team by team. Players on no station come last. A row says who, how it goes, the picture, and has the mic, the camera and one action. An icon that is pressed means off. Below 62 rem each row becomes a small block.
+- **Matches:** a row says what is missing, in yellow, and has the next step: **Put on station**, or a menu once it's on one, or **Report**.
+- **Settings:** its parts on the left, one at a time on the right. On a phone they are above.
+- **PD access:** each access with its link, and the form only when a new one is asked for.
 - **Player:** their face and name at the right of the top bar, where an admin's name is. Then status, 16:9 preview, then quality and one large button. On a wide screen the controls sit beside the preview.
 - **VPN:** a step of its own with Tally, no button. It names the country they connect from and goes on by itself.
 - **Face check:** only the circle that is compared shows, mirrored. A ring of marks fills in green while the player holds still, and on the side to turn to, with arrows. A green tick means a picture was taken, a larger one that the player passed. When it's dark the whole page turns white and lights the face. Green is for done, and on air for speaking.
@@ -47,6 +51,7 @@ Our own changes to Astryx: the larger touch size, and a lighter selected segment
 
 ## Rules
 
+- What needs someone stands out: yellow, or the one primary button. What only informs is grey text. Nothing else has colour.
 - Red is for Live and for an armed destructive button. Light red marks destructive buttons and errors.
 - No eyebrows, tracked capitals, gradients, glows, coloured side bars or cards inside cards.
 - Text contrast is at least 4.5:1 in both themes.
@@ -64,7 +69,7 @@ A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas
 
 Twenty more poses and a desk scene are for guides and other print, in `design/mascot/guide/`: scanning the card, turning the head, a phone hotspot and so on. The site doesn't load them. No sparkles in new poses.
 
-Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. A player's page goes blank for screenshot keys, and for open developer tools unless the camera is live. The live view never does. What this can't stop is in the README.
+Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. The rest is in the README.
 
 The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 
