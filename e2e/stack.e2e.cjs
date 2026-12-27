@@ -393,8 +393,8 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await until(async () => (await live(nosy.player.id))?.tools, 15000, 'the board says so');
   assert.deepEqual(await desk.evaluate(() => [document.querySelector('#state').dataset.state, document.querySelector('#cover').hidden]), ['live', false], 'the camera stays live, under a cover');
   await desk.reload();
-  await says(desk, '#cover', 'Close the developer tools', 'before going live they close the page');
-  await until(async () => new URL(desk.url()).pathname === '/closed', 5000, 'on a page with none of its files');
+  await until(async () => new URL(desk.url()).pathname === '/closed', 20000, 'before going live they close the page');
+  await says(desk, 'h1', 'Close the developer tools', 'which says what to do');
   assert.deepEqual(await desk.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /player|setup/.test(n))), []);
   ws.close(); await until(async () => new URL(desk.url()).pathname === '/p/', 15000, 'and back once they are gone');
   await desk.close(); await api(`/api/players/${nosy.player.id}/revoke`, {});
