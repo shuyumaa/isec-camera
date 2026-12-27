@@ -95,7 +95,7 @@ describe('adding a player from ISEC by hand', () => {
     m.isec.state.feed.teams.reverse(); m.isec.state.feed.version = 'v2'; await m.ctx.isec.sync();
     const { teams } = (await m.admin('GET', '/api/roster')).json();
     expect(teams.map((t: any) => [t.name, t.school])).toEqual([['alpha High', 'School'], ['beta High', 'School']]);
-    expect(teams[0].players[0]).toEqual({ ref: 'a1', name: 'A1', photo: m.isec.state.feed.teams[1].players[0].photo });
+    expect(teams[0].players[0]).toEqual({ ref: 'a1', name: 'A1', photo: m.isec.state.feed.teams[1].players[0].photo, benched: false });
     expect(teams[0].players[1].photo).toBe(null);
     expect(teams[0].players.map((p: any) => p.ref)).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a7', 'a6']);
     expect((await m.app.inject({ url: '/api/roster' })).statusCode).toBe(401);

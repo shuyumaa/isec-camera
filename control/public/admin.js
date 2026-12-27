@@ -1,5 +1,5 @@
 import { fillAvatar } from './avatar-core.js';
-import { filterPlayers, pdUrl, pictureOf, sections, stationOf, testedOf, virtual, warningsOf } from './board-core.js';
+import { filterPlayers, pdUrl, pictureOf, rosterText, sections, stationOf, testedOf, virtual, warningsOf } from './board-core.js';
 import { $, api, confirmAction, copy, dialogs, every, h, icon, inTime, menu, press, put, region, submit, toast, versus } from './ui.js';
 import { readPhoto } from './photo.js';
 import { drawCard, fileName, toBlob, zip } from './card.js';
@@ -63,7 +63,8 @@ function updateRow(row, p, status) {
   put(row.name, nameOf(p)); put(row.team, p.team ?? ''); put(row.seat, p.seat ?? '');
   put(row.label, status.label);
   const more = warningsOf(p);
-  if (row.more !== more.join()) { row.more = more.join(); row.badges.replaceChildren(row.label, ...more.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))); }
+  const place = rosterText(p.roster), key = [place, ...more].join();
+  if (row.more !== key) { row.more = key; row.badges.replaceChildren(row.label, ...(place ? [h('span', { class: 'badge', 'data-state': 'roster' }, place)] : []), ...more.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))); }
   put(row.picture, live ? pictureOf(live) : p.test ? status.done ? testedAt(p.test.at) : `Tested ${testedAt(p.test.at)}` : '');
   row.label.dataset.state = status.warn ? 'warn' : status.done ? 'done' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
@@ -327,7 +328,7 @@ async function preload() {
 function person(p, has) {
   const face = h('span', { class: 'avatar' });
   fillAvatar(face, p.name, rosterPhoto(p));
-  return h('label', { class: 'person', 'data-find': p.name.toLowerCase() }, h('input', { type: 'checkbox', value: p.ref, disabled: has.has(p.ref), checked: has.has(p.ref) }), face, h('span', {}, p.name));
+  return h('label', { class: 'person', 'data-find': p.name.toLowerCase() }, h('input', { type: 'checkbox', value: p.ref, disabled: has.has(p.ref), checked: has.has(p.ref) }), face, h('span', {}, p.name, p.benched ? h('small', {}, rosterText('benched')) : null));
 }
 function byHand() { $('pick').close(); $('add-photo').hidden = state.face === 'off'; $('create').showModal(); }
 $('add').onclick = async () => {

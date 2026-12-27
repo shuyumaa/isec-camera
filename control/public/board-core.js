@@ -8,6 +8,8 @@ export const foundIn = test => (test?.problems ?? []).map(k => FOUND[k]);
 export const virtual = name => !name || /virtual/i.test(name) ? name : `Virtual camera: ${name}`;
 /** What needs an admin besides the status. That already says the first problem. */
 export const warningsOf = ({ live, test }) => [...(live ? [] : foundIn(test).slice(1)), virtual((live ?? test)?.camera)].filter(Boolean);
+/** What to say about a player's place in their team on ISEC. */
+export const rosterText = r => ({ benched: 'Benched', gone: 'Not on a team' })[r] ?? '';
 /** What ISEC still lacks for a match, and whom it's about. */
 export const missingIn = m => m.status === 'completed' ? [] : [[`${m.noPhoto.length} without a photo`, m.noPhoto], [`${m.unconfirmed.length} photo${m.unconfirmed.length > 1 ? 's' : ''} to confirm on ISEC`, m.unconfirmed]].filter(([, who]) => who.length);
 /** How many of a station's players are live or have tested their setup without a problem. */

@@ -63,6 +63,27 @@ export function followMatches(ctx: Ctx, now = Date.now()) {
   }
 }
 
+/** After a sync: players take over their name and team from ISEC. In a match they stay on the side they are playing for. */
+export function followPlayers(ctx: Ctx) {
+  for (const p of ctx.db.listPlayers()) {
+    const x = p.ref ? ctx.isec.player(p.ref) : undefined;
+    if (!x) continue;
+    const m = p.seat ? ctx.isec.match(stationOf(ctx, p)?.match ?? '') : undefined;
+    const t = !p.seat ? ctx.isec.teamOf(x.slug) : m && ctx.isec.team(p.seat[3] === 'A' ? m.teamA : m.teamB);
+    const name = p.seat ? `${p.seat} ${x.nickname}` : x.nickname, team = t?.name.slice(0, 48) ?? p.team ?? '';
+    if (name === p.name && team === (p.team ?? '')) continue;
+    ctx.db.updateSeatLabel(p.id, name, team);
+    ctx.direct.wake(p.stream);
+  }
+}
+
+/** Whether a player is in their team's lineup on ISEC now. Null for someone who isn't from ISEC, or before the first sync. */
+export function rosterOf(ctx: Ctx, p: Pick<Player, 'ref'>): 'active' | 'benched' | 'gone' | null {
+  if (!p.ref || !ctx.isec.feed.teams.length) return null;
+  const x = ctx.isec.player(p.ref);
+  return !x ? 'gone' : x.benched ? 'benched' : 'active';
+}
+
 export function setEnding(ctx: Ctx, n: number, end: boolean, now = Date.now()): boolean {
   const s = ctx.db.station(n);
   if (!s) return false;

@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Ctx } from './app.js';
 import { cleanName } from './routes/admin.js';
-import { followMatches } from './stations.js';
+import { followMatches, followPlayers } from './stations.js';
 import { createGate } from './ratelimit.js';
 
 /*
@@ -16,9 +16,10 @@ export interface FeedMatch { id: string; event: string; stage: string; bestOf: n
 export interface Feed { version: string; teams: FeedTeam[]; events: FeedEvent[]; matches: FeedMatch[] }
 
 const MAX_FEED = 8 * 1024 * 1024, MAX_IMAGE = 4 * 1024 * 1024, MAX_IMAGES = 32 * 1024 * 1024, RETRY_MS = 10 * 60_000, STALE_MS = 2 * 60_000;
-const SLUG = /^[A-Za-z0-9._-]{1,64}$/;
+/** An id on ISEC. It is made from the name and keeps the letters of any script, Chinese ones too. */
+export const ISEC_ID = /^[\p{L}\p{N}._-]{1,96}$/u;
 export const PHOTO = /^[0-9a-f-]{36}(-a)?\.(png|jpg|webp)$/;
-const slug = (v: unknown) => typeof v === 'string' && SLUG.test(v) ? v : '';
+const slug = (v: unknown) => typeof v === 'string' && ISEC_ID.test(v) ? v : '';
 const text = (v: unknown, max = 80) => typeof v === 'string' ? cleanName(v.slice(0, 400), 400)?.slice(0, max) ?? '' : '';
 const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 100 ? v as number : 0;
 const list = (v: unknown): any[] => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
@@ -147,7 +148,7 @@ export function startSync(ctx: Ctx) {
   let timer: NodeJS.Timeout, stopped = false, warming = false;
   const warm = async () => { if (warming) return; warming = true; try { await ctx.isec.warm(); } finally { warming = false; } };
   const run = async () => {
-    try { if (await ctx.isec.sync()) followMatches(ctx); if (!ctx.isec.state.error) void warm(); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
+    try { if (await ctx.isec.sync()) { followMatches(ctx); followPlayers(ctx); } if (!ctx.isec.state.error) void warm(); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
     if (!stopped) timer = setTimeout(run, ctx.isec.state.error ? 20_000 : 10_000);
   };
   void run();
