@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import type { Player } from '../db.js';
 import { FRAME_BYTES, PHOTO_BYTES } from '../face-math.js';
-import { hashToken, isToken } from '../tokens.js';
+import { bearer, hashToken, isToken } from '../tokens.js';
 import { vpnOn } from '../vpn.js';
 import { cameraName, parseReport } from '../rehearsal.js';
 import { iceServers } from '../turn.js';
@@ -67,7 +67,7 @@ export function faceRoutes(ctx: Ctx) {
 
     // A player's own face, for the top of their page. A photo an admin added is never sent to a camera link.
     app.get('/api/player/photo', async (req, reply) => {
-      const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
+      const hash = bearer(req), p = hash ? ctx.db.playerByTokenHash(hash) : undefined;
       reply.header('Vary', 'Authorization');
       if (!ctx.limit.player.hit(p?.id, req.ip)) return reply.code(429).send({ error: later });
       return isecPhoto(p?.ref ?? null, req, reply);
@@ -79,8 +79,7 @@ export function faceRoutes(ctx: Ctx) {
       pictures.post('/api/player/check', { bodyLimit: 2 * FRAME_BYTES,
         // Runs before the body is read, so a stranger can't make the server take in a megabyte.
         onRequest: async (req, reply) => {
-          const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1], device = req.headers['x-device'];
-          const p = isToken(token) ? ctx.db.playerByTokenHash(hashToken(token)) : undefined;
+          const hash = bearer(req), device = req.headers['x-device'], p = hash ? ctx.db.playerByTokenHash(hash) : undefined;
           if (!ctx.limit.check.hit(p?.id, req.ip)) return reply.code(429).header('Retry-After', '30').send({ error: later });
           if (!p) return reply.code(404).send({ error: 'This camera link no longer works. Ask an admin for a new one.' });
           const vpn = ctx.vpn.on(p, req.ip);

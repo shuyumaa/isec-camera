@@ -16,6 +16,7 @@ export function feedStatus(live, now, check, vpn, test) {
   if (!live && test) { const [worst] = foundIn(test); return worst ? { label: worst, kind: 'offline', attention: true, warn: true } : { label: 'Tested', kind: 'offline', attention: false, done: true }; }
   if (!live) return { label: 'Offline', kind: 'offline', attention: false };
   const issue = label => ({ label, kind: 'issue', attention: true });
+  if (live.tools) return issue('Developer tools open');
   if (live.width && Math.min(live.width, live.height) < 240) return issue(SLOW[live.why] ?? 'Low resolution');
   if (live.fps > 0 && live.fps < 20) return issue(SLOW[live.why] ?? 'Low frame rate');
   if (live.why === 'network') return issue(SLOW.network);

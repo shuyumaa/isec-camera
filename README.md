@@ -64,7 +64,7 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
 5. **Start.** Run `docker compose up -d --build`.
-6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**.
+6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**, where admins also change their own password and make a link for one who lost their authenticator. If nobody can sign in, run the same command with `reset-admin`.
 7. **Updates.** Run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
 8. Sign in at `https://cam.isec.net.cn/login`. The home page only tells players to use their link, and doesn't show where admins sign in. Send a match from the ISEC admin, or add players by hand.
 
@@ -223,14 +223,14 @@ Choose how in **Settings**:
 - **Turning one off.** A browser keeps its open connection, which goes on through a VPN even after that is off. So the server closes the connection of anyone it stops, and offers no HTTP/3, whose connections can't be closed that way.
 - **iCloud Private Relay counts as one,** because it hides the address in the same way.
 - **What it misses.** A VPN that uses ordinary home connections in the player's own country, one that covers only the game, one in a country on the same clock whose addresses aren't on the lists, and one newer than the lists. **What it gets wrong:** a school or company that goes online through a data centre. Allow those players on the board.
-- **Refresh the lists** every few months: [how](control/networks/README.md).
+- **The lists are made again every month,** as a pull request: [how](control/networks/README.md). Merge it when its numbers look right.
 
 ### Copying, screenshots and developer tools
 
 On a player's page:
 
 - Selecting, copying, dragging, saving, printing and the shortcuts for the page's source and the developer tools do nothing.
-- Open developer tools blank the page and turn the camera off. It starts again once they are closed.
+- Open developer tools blank the page until they are closed. A camera that is live stays on: the board says **Developer tools open**, and it stays in the history.
 - The Print Screen key, and the keys that Windows and Mac screenshots start with, blank the page for two seconds.
 - On a computer, the player's own picture is hidden while another window is in front. The camera stays live.
 
@@ -261,7 +261,7 @@ On a player's page:
 - Pages and files are limited to 3,000 requests a minute per address. Caddy refuses AI crawlers and scanners that say who they are, closes slow connections, and never passes the paths scanners try to the app. Search engines are told to stay away. A flood larger than the server's own line has to be stopped by the hosting provider.
 - Only a player's page may ask for the camera and the mic. Copying and developer tools: [above](#copying-screenshots-and-developer-tools).
 - There are no access logs.
-- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: make a new admin as in [Deploy](#deploy), step 6, under another name.
+- Admins' authenticator secrets are stored encrypted with `DATA_KEY`. If you lose or change that key, nobody can sign in: run `reset-admin` as in [Deploy](#deploy), step 6.
 - [Back up](#backups) the database and `.env`. Without them you have to send lineups and create access again.
 
 ## Latency and pressure tests

@@ -37,7 +37,7 @@ function airButton(what, sign, text) {
   return { root, show(players, who) {
     ids = players.map(p => p.id); off = players.every(p => p[what]);
     root.setAttribute('aria-pressed', String(off));
-    mark.firstChild.setAttribute('href', `#i-${sign}${off ? '-off' : ''}`);
+    mark.firstElementChild.setAttribute('href', `#i-${sign}${off ? '-off' : ''}`);
     const does = what === 'muted' ? off ? 'Unmute' : 'Mute' : off ? 'Show' : 'Hide';
     root.title = `${does} ${who}`; root.setAttribute('aria-label', root.title);
     if (word) put(word, text(off));

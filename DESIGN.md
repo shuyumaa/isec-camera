@@ -64,7 +64,7 @@ A red panda in a gaming headset, painted by `design/mascot/tally.js` on a canvas
 
 Twenty more poses and a desk scene are for guides and other print, in `design/mascot/guide/`: scanning the card, turning the head, a phone hotspot and so on. The site doesn't load them. No sparkles in new poses.
 
-Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. A player's page goes blank for open developer tools and screenshot keys. The live view never does. What this can't stop is in the README.
+Text can't be selected or copied, except in fields and where an admin needs it. Pictures can't be dragged, long-pressed or saved from a menu, and Tally's and the logo's files open only inside these pages. A player's page goes blank for screenshot keys, and for open developer tools unless the camera is live. The live view never does. What this can't stop is in the README.
 
 The face alone is the site's icon: `tally-icon.png` in the browser tab and at 28 px in the header, `tally-icon-phone.png` on ISEC's blue for a phone's home screen.
 

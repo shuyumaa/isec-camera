@@ -37,7 +37,7 @@ export const STRINGS = {
   'su-place': 'Put it beside your screen', 'su-place-l': m => [m ? 'Turn the phone sideways' : 'Tilt the screen to centre yourself', 'Eye level, an arm’s length away', 'Whole face in the oval', 'Notifications off'], 'su-place-go': 'Looks good',
   'su-check': 'Check that it’s you', 'su-first': n => `Hi ${n}, first check that it’s you`, 'su-passed': 'Checked in on this device.', 'su-auto': 'Face recognition compares two pictures with your photo and checks that you’re really there. If it can’t tell, an admin looks. Pictures are deleted within two hours.',
   'su-manual': 'An admin compares two pictures with your photo. They’re deleted within two hours.', 'su-parent': 'I’m under 14, and my parent or guardian agrees to this.', 'su-age': 'I’m 14 or older, or my parent or guardian agrees to this.',
-  'su-agree': 'I agree, check me', 'su-ask': 'Ask an admin instead',
+  'su-zh': '中文', 'su-en': 'English', 'su-agree': 'I agree, check me', 'su-ask': 'Ask an admin instead',
   'su-front': 'Look straight at the camera', 'su-got': 'Got it', 'su-yes': 'It’s you', 'su-l-dark': 'It’s dark. Face a lamp or a window.', 'su-l-behind': 'The light is behind you. Turn to face it.', 'su-l-bright': 'Too bright. Move away from the light.', 'su-left': 'Turn your head to your left', 'su-right': 'Turn your head to your right', 'su-working': 'Checking…',
   'su-oops': 'Let’s try that again', 'su-left-n': n => n === 1 ? 'No match. One try left.' : `No match. ${n} tries left.`,
   'su-noface': 'We couldn’t see your face. Add some light.', 'su-many': 'Make sure you’re alone in the picture.',

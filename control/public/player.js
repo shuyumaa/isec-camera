@@ -4,6 +4,7 @@ import { STRINGS } from './player-i18n.js';
 import { createSetup } from './setup.js';
 import { fillAvatar } from './avatar-core.js';
 
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 // On a poor mobile connection a stylesheet can get lost, and the page would stay unstyled. Ask for it again.
 for (const link of document.querySelectorAll('link[rel=stylesheet]')) (function look(from, tries) {
@@ -164,8 +165,12 @@ $('mic').onchange = () => { micPick = $('mic').value; try { localStorage.setItem
 const look = () => { const away = live && !mobile && !document.hasFocus(); document.documentElement.toggleAttribute('data-away', away); $('away').hidden = !away; };
 for (const type of ['focus', 'blur']) addEventListener(type, look);
 
-let closed = false;
-document.addEventListener('tools-open', () => { closed = true; stop(); releaseCamera(); keepAwake(); });   // protect.js
+// Developer tools, from protect.js. They end nothing that is live, and otherwise close the page until they are gone.
+let closed = false, tools = false;
+document.addEventListener('tools', e => {
+  tools = /** @type {CustomEvent} */ (e).detail;
+  if (live) { lastReport = 0; e.preventDefault(); } else if (tools) { closed = true; releaseCamera(); keepAwake(); }
+});
 
 async function openCamera() {
   if (opening || revoked || closed) return;
@@ -379,7 +384,7 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
 function report(width, height, fps, kbps, why) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));
@@ -392,7 +397,8 @@ ui.facing.addEventListener('click', e => {
 ui.quality.addEventListener('change', () => openCamera());
 $('test').onclick = () => setup.test();
 // Another network: the page must be reachable on it before anybody asks for the picture there.
-for (const [where, what] of [[window, 'online'], [navigator.connection, 'change']]) where?.addEventListener?.(what, () => { if (live) sharer.wake(); });
+addEventListener('online', () => { if (live) sharer.wake(); });
+navigator.connection?.addEventListener?.('change', () => { if (live) sharer.wake(); });
 addEventListener('pagehide', () => { stop(); releaseCamera(); });
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 addEventListener('orientationchange', () => setTimeout(() => stream && showPreflight(), 300));

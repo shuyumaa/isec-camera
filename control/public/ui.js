@@ -1,4 +1,5 @@
 // Shared by the admin pages. All data is rendered with textContent (never innerHTML).
+/** @type {(id: string) => any} */
 export const $ = id => document.getElementById(id);
 const csrf = document.querySelector('meta[name=csrf]')?.content ?? '';
 export const put = (el, value) => { if (el.textContent !== value) el.textContent = value; };
@@ -21,7 +22,7 @@ export function toast(text) { (document.querySelector('dialog[open]') ?? documen
 
 export async function api(method, path, body) {
   const bytes = body instanceof Uint8Array;
-  const r = await fetch(path, { method, signal: AbortSignal.timeout(20000), redirect: 'error', credentials: 'same-origin', headers: { 'x-csrf': csrf, ...(body ? { 'content-type': bytes ? 'application/octet-stream' : 'application/json' } : {}) }, body: bytes ? body : body && JSON.stringify(body) });
+  const r = await fetch(path, { method, signal: AbortSignal.timeout(20000), redirect: 'error', credentials: 'same-origin', headers: { 'x-csrf': csrf, ...(body ? { 'content-type': bytes ? 'application/octet-stream' : 'application/json' } : {}) }, body: bytes ? /** @type {Uint8Array<ArrayBuffer>} */ (body) : body && JSON.stringify(body) });
   if (r.status === 401) { location.href = '/login'; throw new Error('signed out'); }
   const data = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
   if (!r.ok) throw new Error(data?.error ?? `Request failed (${r.status})`);

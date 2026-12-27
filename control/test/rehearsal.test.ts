@@ -110,4 +110,18 @@ describe('a camera that is a program', () => {
     await m.post('/api/player/stats', stats);
     expect((await status()).players.find((p: any) => p.seat === 'M1-A1').live.camera).toBeUndefined();
   });
+  it('shows an admin who has developer tools open while live, and keeps it in the history', async () => {
+    const m = await matchday([]), token = await m.token('M1-A1'), device = newToken().token, stats = { token, width: 854, height: 480, fps: 30 };
+    m.ctx.faces.setMode('off');
+    void m.poll(token, device);
+    const live = async () => (await m.admin('GET', '/api/status')).json().players.find((p: any) => p.seat === 'M1-A1').live;
+    const noted = async () => (await m.admin('GET', '/api/history')).json().entries.filter((e: any) => /developer tools/i.test(e.text));
+    expect((await m.post('/api/player/stats', { ...stats, tools: 'yes' })).statusCode).toBe(400);
+    for (let i = 0; i < 3; i++) expect((await m.post('/api/player/stats', { ...stats, tools: true })).statusCode).toBe(204);
+    expect((await live()).tools).toBe(true);
+    expect(await noted()).toMatchObject([{ who: m.db.playerByStream(m.db.seatStream('M1-A1'))!.name, text: 'Opened developer tools while live' }]);
+    await m.post('/api/player/stats', stats);
+    expect((await live()).tools).toBeUndefined();
+    expect(await noted()).toHaveLength(1);
+  });
 });

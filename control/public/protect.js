@@ -5,7 +5,7 @@ import { blocked, createWatchdog, screenshotting } from './protect-core.js';
 
 const FREE = 'input, textarea, select, pre, #key, #qr';
 for (const type of ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart']) addEventListener(type, e => {
-  const at = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+  const node = /** @type {Node | null} */ (e.target), at = node instanceof Element ? node : node?.parentElement;
   if (!at?.closest(FREE)) e.preventDefault();
 }, { capture: true });
 
@@ -41,9 +41,11 @@ function strict() {
     worker.onmessage = e => { if (e.currentTarget === worker) dog.hear(e.data); };
   };
   const dog = createWatchdog({ ask: () => worker.postMessage(''), renew, onChange(open) {
-    if (!open) return location.reload();
+    // A camera that is live says no, and warns an admin instead: a false alarm would cost the match a picture.
+    const stays = !document.dispatchEvent(new CustomEvent('tools', { cancelable: true, detail: open }));
+    if (!open) { if (closed) location.reload(); return; }
+    if (stays) return;
     closed = true;
-    document.dispatchEvent(new Event('tools-open'));   // player.js turns the camera off
     document.body.inert = true;
     show('Close the developer tools to go on.');
   } });

@@ -48,7 +48,7 @@ describe('public routes', () => {
   it('keeps the player’s page under 98 KiB, without what it loads later', async () => {
     const { app } = await setup(), { body } = await app.inject({ url: '/p/' });
     const files = [...new Set([...body.matchAll(/\/static\/([a-z0-9-]+\.(?:js|css))"/g)].map(m => m[1]!))];
-    expect(files).toContain('setup.js'); expect(files).not.toContain('rehearse.js');
+    expect(files).toContain('setup.js'); for (const later of ['rehearse.js', 'consent-zh.js']) expect(files).not.toContain(later);
     expect(Buffer.byteLength(body) + files.reduce((n, f) => n + readFileSync(new URL('../public/' + f, import.meta.url)).length, 0)).toBeLessThanOrEqual(98 * 1024);
   });
   it('blocks copying on every page', async () => {

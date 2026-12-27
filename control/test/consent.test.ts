@@ -5,6 +5,8 @@ import { newToken } from '../src/tokens.js';
 import { CONSENT } from '../src/consent.js';
 // @ts-expect-error plain JS
 import * as i18n from '../public/player-i18n.js';
+// @ts-expect-error plain JS
+import { ZH } from '../public/consent-zh.js';
 
 const device = () => newToken().token;
 const begin = async (m: Awaited<ReturnType<typeof matchday>>, consent?: unknown, d = device()) => m.post('/api/player/check/begin', { token: await m.token('M1-A1'), device: d, consent });
@@ -47,9 +49,17 @@ describe('consent to the player check', () => {
     expect((await m.check(token, d, undefined, {}, { who: 'self', to: 'admin', wording: CONSENT })).json()).toEqual({ state: 'review' });
     expect(m.asked).toHaveLength(0);
   });
+  it('may be given in Chinese, and the record says so', async () => {
+    const m = await matchday();
+    expect((await begin(m, { who: 'self', to: 'face', wording: CONSENT + '-fr' })).statusCode).toBe(412);
+    expect((await begin(m, { who: 'self', to: 'face', wording: CONSENT + '-zh' })).statusCode).toBe(200);
+    expect(m.db.consents()).toMatchObject([{ wording: CONSENT + '-zh' }]);
+    expect(Object.keys(ZH).sort()).toEqual(['su-age', 'su-agree', 'su-ask', 'su-auto', 'su-device', 'su-first', 'su-manual', 'su-parent']);
+  });
   it('is asked for in words that are on file', () => {
     expect(i18n.CONSENT).toBe(CONSENT);
     const doc = readFileSync(new URL('../../docs/consent.md', import.meta.url), 'utf8'), part = doc.split(/^## /m).find(x => x.startsWith(`Wording ${CONSENT}\n`));
     for (const k of ['su-auto', 'su-manual', 'su-parent', 'su-age', 'su-agree', 'su-ask']) expect(part, `${k} changed: give it a new number in docs/consent.md, src/consent.ts and player-i18n.js`).toContain(i18n.STRINGS[k]);
+    for (const k of ['su-auto', 'su-manual', 'su-parent', 'su-age', 'su-agree', 'su-ask']) expect(part, k).toContain(ZH[k]());
   });
 });

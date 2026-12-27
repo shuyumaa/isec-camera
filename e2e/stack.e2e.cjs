@@ -365,11 +365,14 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   const target = await until(async () => (await cdp('Target.getTargets')).targetInfos.find(t => t.title === 'nosy'), 5000, 'the page');
   const { sessionId } = await cdp('Target.attachToTarget', { targetId: target.targetId, flatten: true });
   await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
-  await says(desk, '#cover', 'Close the developer tools', 'the page is covered');
-  assert.deepEqual(await desk.evaluate(() => [document.querySelector('#state').dataset.state, document.querySelector('#preview').srcObject]), ['idle', null], 'and the camera is off');
+  await until(async () => (await live(nosy.player.id))?.tools, 15000, 'the board says so');
+  assert.deepEqual(await desk.evaluate(() => [document.querySelector('#state').dataset.state, document.querySelector('#cover').hidden]), ['live', true], 'the camera stays live');
+  await desk.click('#go'); await desk.reload();
+  await says(desk, '#cover', 'Close the developer tools', 'before going live they close the page');
+  assert.equal(await desk.evaluate(() => document.querySelector('#preview').srcObject), null, 'and the camera');
   const back = desk.waitForNavigation({ timeout: 15000 }); ws.close(); await back;
   await desk.close(); await api(`/api/players/${nosy.player.id}/revoke`, {});
-  ok('open developer tools turn the camera off, and closing them brings the page back');
+  ok('open developer tools warn an admin while live and close the page before that, until they are gone');
 
   const takeover = await goLive(a.link);
   await says(cam, '#msg', 'You’re live somewhere else', 'replaced text');

@@ -7,7 +7,7 @@ const LOOKS = 8, BLOCKED = 'Video may not get through your network. Try a phone 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** What an admin should know, worst first. What a browser doesn't tell is left out. */
-export function problemsIn({ relay, available, target, loss, fps, light, mic }) {
+export function problemsIn({ relay, available = undefined, target, loss = undefined, fps = undefined, light, mic }) {
   return [['relay', !relay], ['upload', connectionWarning(available, target)], ['network', loss > .03], ['camera', fps > 0 && fps < 20], ['light', light], ['mic', !mic]]
     .filter(([, bad]) => bad).map(([name]) => name);
 }
@@ -30,7 +30,8 @@ async function measure(ice, track, limits, stopped, ending) {
     }
     if (out.connectionState !== 'connected') return { relay: false };
     await limitSender(way.sender, limits);
-    let sent, lost, available, frames = [];
+    const frames = [];
+    let sent, lost, available;
     for (let i = 0; i < LOOKS; i++) {
       await wait(1000);
       if (off()) return null;

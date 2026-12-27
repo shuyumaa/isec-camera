@@ -17,6 +17,11 @@ export function isToken(t: unknown): t is string {
   return typeof t === 'string' && TOKEN_RE.test(t);
 }
 
+/** The hash to look a token up by. Undefined for anything that can't be one. */
+export const hashOf = (t: unknown): string | undefined => isToken(t) ? hashToken(t) : undefined;
+/** The same for the token in the Authorization header. */
+export const bearer = (req: { headers: { authorization?: string | undefined } }) => hashOf(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]);
+
 export function verifyToken(token: unknown, hash: string): boolean {
   if (!isToken(token) || typeof hash !== 'string' || hash.length !== 64) return false;
   return timingSafeEqual(Buffer.from(hashToken(token), 'hex'), Buffer.from(hash, 'hex'));

@@ -3,15 +3,12 @@ import type { Ctx } from '../app.js';
 import { STEAM_ID } from '../observer.js';
 import { nickname } from './lineup.js';
 import { disconnected } from './direct.js';
-import { hashToken, isStreamId, isToken } from '../tokens.js';
+import { bearer, isStreamId } from '../tokens.js';
 
 export function observerRoutes(ctx: Ctx) {
   /** Who a player is for good: on ISEC, or here. A seat gets a new player for every match. */
   const who = (p: { id: string; ref: string | null }) => p.ref ?? p.id;
-  const viewer = (req: FastifyRequest) => {
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
-    return isToken(token) ? ctx.db.viewerOf(hashToken(token)) : undefined;
-  };
+  const viewer = (req: FastifyRequest) => { const hash = bearer(req); return hash && ctx.db.viewerOf(hash) || undefined; };
   const players = (scope: string | null) => ctx.db.lineup(scope).map(p => ({ stream: p.stream, name: nickname(p), who: who(p), live: ctx.direct.online(p.stream)?.player === p.id }));
 
   return async (app: FastifyInstance) => {

@@ -116,8 +116,10 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="manual"><strong>By hand</strong><span>You compare the pictures.</span></label>
 <label class="choice"><input type="radio" name="mode" value="off"><strong>Off</strong></label></div></section>
 <section class="setting" aria-labelledby="s-connection"><h2 id="s-connection">Connection</h2>
-<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses</strong><span>Every camera reconnects, and video goes through this server.</span></label>
-<label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span id="own"></span></label></div></section>
+<div><label class="choice"><input type="checkbox" id="vpn"><strong>Block VPNs</strong><span id="own"></span></label></div></section>
+<section class="setting" aria-labelledby="s-privacy"><h2 id="s-privacy">Privacy</h2>
+<div><label class="choice"><input type="checkbox" id="hide-ips"><strong>Hide IP addresses from players and PDs</strong><span>Every camera reconnects, and video goes through this server.</span><span id="relay"></span></label>
+<label class="field">Delete removed players and their consent records<select id="forget"><option value="0">Never</option><option value="90">After 3 months</option><option value="180">After 6 months</option><option value="365">After a year</option></select></label></div></section>
 <section class="setting" aria-labelledby="s-admins"><h2 id="s-admins">Admins</h2>
 <div><ul class="list" id="admins"></ul>
 <form id="invite" class="row"><label class="field">New admin<input name="username" required maxlength="32" pattern="[a-zA-Z0-9_.\\-]{2,32}" autocomplete="off"></label>${codeField}<button class="btn" type="submit">Create invite</button><p class="err" role="alert"></p></form></div></section>
@@ -129,9 +131,17 @@ export function settingsPage(o: Signed): Safe {
 <div><ul class="list" id="history"></ul><button class="btn secondary" id="older" hidden>Show older</button></div></section>
 </main>
 <dialog id="invited" aria-labelledby="invited-title"><header><h2 id="invited-title">Send this link</h2>${closeButton}</header>
-<p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy invite link</button></div></dialog>
+<p id="invited-text"></p><div class="manage"><button class="btn" id="copy-invite">Copy link</button></div></dialog>
 <dialog id="remove-admin" aria-labelledby="remove-title"><header><h2 id="remove-title"></h2>${closeButton}</header>
 <form>${codeField}<p class="err" role="alert"></p><button class="btn destructive" type="submit">Remove admin</button></form></dialog>
+<dialog id="reset-admin" aria-labelledby="reset-title"><header><h2 id="reset-title"></h2>${closeButton}</header>
+<p></p>
+<form>${codeField}<p class="err" role="alert"></p><button class="btn" type="submit">Create link</button></form></dialog>
+<dialog id="password" aria-labelledby="password-title"><header><h2 id="password-title">Change your password</h2>${closeButton}</header>
+<form><input type="text" name="username" value="${o.user}" autocomplete="username" hidden>
+<label class="field">Current password<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+<label class="field">New password, at least 12 characters<input name="next" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+${codeField}<p class="err" role="alert"></p><button class="btn" type="submit">Change password</button></form></dialog>
 ${common}`, { ...o, at: '/settings', styles: ['admin', 'otp'], scripts: ['otp.js', 'settings.js'] });
 }
 
@@ -147,7 +157,7 @@ export function latencyPage(o: Signed): Safe {
 
 export function joinPage(): Safe {
   return layout('Join', html`<main class="login"><form id="join" hidden>
-<h1>Join ISEC Camera</h1><p>Your username is <strong id="name"></strong>.</p>
+<h1 id="title">Join ISEC Camera</h1><p>Your username is <strong id="name"></strong>.</p>
 <input type="text" name="username" autocomplete="username" hidden>
 <label class="field">Choose a password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
 <p>Scan with an authenticator app, such as Google Authenticator.</p>

@@ -34,14 +34,14 @@ document.body.classList.toggle('silent', clean && onAir);   // status text must 
 
 function fit() {
   if (watched) return;
-  if (team) return grid.style.setProperty('--columns', tiles.size || 1);
+  if (team) return grid.style.setProperty('--columns', `${tiles.size || 1}`);
   let best = 0, columns = 1;
   for (let n = 1; n <= tiles.size; n++) {
     const width = Math.min(innerWidth / n, innerHeight * 16 / 9 / Math.ceil(tiles.size / n));
     if (width > best) { best = width; columns = n; }
   }
-  grid.style.setProperty('--columns', columns);
-  grid.style.setProperty('--rows', Math.ceil(tiles.size / columns) || 1);
+  grid.style.setProperty('--columns', `${columns}`);
+  grid.style.setProperty('--rows', `${Math.ceil(tiles.size / columns) || 1}`);
 }
 addEventListener('resize', fit);
 
@@ -144,7 +144,7 @@ function tile(stream) {
       if (!r.ok) throw new Error();
       const file = new FileReader(), img = new Image(), blob = await r.blob();
       await new Promise((done, fail) => { file.onload = done; file.onerror = fail; file.readAsDataURL(blob); });
-      img.alt = ''; img.src = file.result; await img.decode();
+      img.alt = ''; img.src = `${file.result}`; await img.decode();
       if (face !== photo) return;
       const w = 160, h = Math.round(w * img.naturalHeight / img.naturalWidth), g = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
       g.drawImage(img, 0, 0, w, h);

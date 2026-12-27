@@ -2,6 +2,7 @@ import { post, virtualCamera, zone } from './player-core.js';
 import { lightAdvice } from './light.js';
 import { CONSENT } from './player-i18n.js';
 // Setup before the first match, one step at a time: check it's you, welcome, place the camera, ready. Then the match's end.
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const SIZE = 384;   // the square the server compares
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -12,7 +13,8 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
   // `then`: what opening the camera is for. `after`: where a pass leads, which is straight back for someone who was set up already.
   let from = null;   // where a VPN seems to be
-  let step = null, check = session.check, note = '', busy = false, watching = 0, then = null, after = 'welcome';
+  let zh = null;   // the words that ask for consent, once somebody wants them in Chinese
+  let step = null, check = session.check, note = null, busy = false, watching = 0, then = null, after = 'welcome';
   const checked = () => check && check.state !== 'off';
   const steps = () => checked() ? ['check', 'welcome', 'place', 'ready'] : ['welcome', 'camera', 'place', 'ready'];
   const settled = () => !check || check.state === 'off' || check.state === 'passed';
@@ -24,7 +26,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const p = text => el('p', { textContent: text });
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
-  function go(next) { step = next; note = ''; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
+  function go(next) { step = next; note = null; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
   function open(next) { then = next; go('camera'); openCamera(); }
   /** After a pass. Some of what follows needs the camera, which is closed while an admin decides. */
   function onward() { if (after === 'welcome' || hasCamera()) go(after); else open(() => go(after)); }
@@ -54,13 +56,17 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     if (check.state === 'refused') return ['oops', t('su-refused'), p(t('su-refused-p'))];
     if (busy) return ['check', t('su-check'), hasCamera() ? '' : p(t('su-working'))]   /* or else the picture says it */;
     // Without face recognition a person looks at the same two pictures. Where that's all there is, one button does.
-    const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary'), hi = t('su-first', session.name);
+    const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary');
     if (note) return ['oops', t('su-oops'), p(note()), acts(...[button('su-again', () => shoot()), ask].filter(Boolean))];
-    const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', () => shoot()), both = [agree, ask].filter(Boolean);
+    const say = (k, ...a) => !zh ? t(k, ...a) : zh[k](...a);
+    if (ask) ask.textContent = say('su-ask');
+    const other = button(zh ? 'su-en' : 'su-zh', async () => { zh = zh ? null : (await import('./consent-zh.js')).ZH; render(); $('su-body').querySelector('button').focus(); }, 'ghost');
+    other.lang = zh ? 'en' : 'zh-Hans';
+    const parent = el('input', { type: 'checkbox' }), agree = Object.assign(button('su-agree', () => shoot()), { textContent: say('su-agree') }), both = [agree, ask].filter(Boolean);
     const ask14 = check.under14 !== false;
     const allow = yes => { for (const b of both) b.disabled = !yes; };
     if (ask14) { allow(false); parent.onchange = () => allow(parent.checked); }
-    return ['check', hi, el('p', {}, el('strong', { textContent: t('su-device') })), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
+    return ['check', say('su-first', session.name), other, el('div', { className: 'words', lang: zh ? 'zh-Hans' : 'en' }, el('p', {}, el('strong', { textContent: say('su-device') })), p(say(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, say(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both))];
   }
 
   function render(moved) {
@@ -81,7 +87,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     $('su-bar').setAttribute('aria-label', t('step', at + 1, all.length));
     const src = `/static/tally-${picture}.webp`;
     if (!$('su-img').src.endsWith(src)) $('su-img').src = src;
-    $('su-h').textContent = title; $('su-h').ariaLive = step === 'ready' ? 'polite' : 'off';   // the test changes it
+    $('su-h').textContent = title;  $('su-h').ariaLive = step === 'ready' ? 'polite' : 'off';   // the test changes it
     $('su-body').replaceChildren(...body.filter(Boolean));
     if (moved) { $('su-h').focus({ preventScroll: true }); scrollTo({ top: 0 }); }
     if (still && step === 'check') follow();
@@ -157,7 +163,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     return send(async () => {
       for (let i = 0; i < 50 && !video.videoWidth; i++) await wait(100);
       if (!video.videoWidth) return null;   // never send an empty picture
-      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: CONSENT }, camera: virtualCamera(video.srcObject?.getVideoTracks()[0]?.label) || undefined });
+      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: zh ? `${CONSENT}-zh` : CONSENT }, camera: virtualCamera(video.srcObject?.getVideoTracks()[0]?.label) || undefined });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
       await wait(600);   // a camera needs a moment to find its exposure
@@ -180,7 +186,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     else {
       const { state, left, retake } = r.body;
       check = { ...check, state, left };
-      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake, left) : state === 'needed' ? () => t('su-left-n', left) : '';
+      note = retake ? () => t(retake === 'front' ? 'su-front-r' : 'su-' + retake, left) : state === 'needed' ? () => t('su-left-n', left) : null;
     }
     if (settled()) onward(); else render(true);
   }
@@ -198,7 +204,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
       if (r?.ok) check = r.body.check;
     }
     if (mine !== watching || step !== 'check') return;
-    if (settled()) onward(); else { note = ''; render(true); }
+    if (settled()) onward(); else { note = null; render(true); }
   }
 
   /** Nothing goes on until it's off. The page starts again then, because the network is another one. */

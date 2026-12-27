@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
 import { requireAdmin } from './auth.js';
-import { hashPassword, newTotpSecret, verifyTotp } from '../auth.js';
+import { hashPassword, newTotpSecret, verifyPassword, verifyTotp } from '../auth.js';
 import { ACTIONS, type Action } from '../ops.js';
 import { hashToken, isToken, newToken } from '../tokens.js';
+import { FORGET } from '../history.js';
 import { qrSvg } from '../qr.js';
 import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
 import { HIDE_IPS, hidesIps } from '../turn.js';
@@ -12,6 +13,8 @@ import { ipKey } from '../ratelimit.js';
 import { openTotp, sealTotp } from '../totp.js';
 
 const NAME = /^[a-zA-Z0-9_.-]{2,32}$/, INVITE_MS = 24 * 3600_000;
+const LATER = 'Too many tries. Wait 15 minutes.', BUSY = 'The server is busy. Try again in a few seconds.', SHORT = 'Use at least 12 characters for the password.';
+const good = (password: unknown): password is string => typeof password === 'string' && password.length >= 12 && password.length <= 256;
 const otpauth = (user: string, secret: string) => `otpauth://totp/ISEC%20Camera:${encodeURIComponent(user)}?secret=${secret}&issuer=ISEC%20Camera`;
 
 export function registerSettings(app: FastifyInstance, ctx: Ctx) {
@@ -20,7 +23,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
   /** Accounts change only with a fresh code, so a browser left signed in is not enough to add an admin. */
   const code = (req: FastifyRequest): string | null => {
     const a = me(req);
-    if (!ctx.limit.code.hit(a.id)) return 'Too many tries. Wait 15 minutes.';
+    if (!ctx.limit.code.hit(a.id)) return LATER;
     if (!verifyTotp(openTotp(ctx.box, a), (req.body as any)?.code, Date.now(), ctx.totpUsed, a.id)) return 'That code didn’t work. Wait for the next one in your authenticator app.';
     ctx.limit.code.reset(a.id);
     return null;
@@ -36,7 +39,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const own = ctx.vpn.look(req.ip, req.query.zone);   // so that an admin can see what the server makes of a VPN
     if (own.on) reply.header(RECONNECT, '1');
     return reply.header('Cache-Control', 'no-store').send({
-      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), vpn: ctx.vpn.blocks(),
+      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), relay: relayed(ctx), forget: ctx.history.forget(), vpn: ctx.vpn.blocks(),
       server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
     });
   });
@@ -57,6 +60,14 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
       ctx.history.by(req, hide ? 'Hid IP addresses' : 'Stopped hiding IP addresses');
       ctx.direct.sweep({ station: () => true, view: () => false });   // open views reconnect the new way
     }
+    return { ok: true };
+  });
+
+  app.post('/api/settings/forget', { preHandler: api }, async (req, reply) => {
+    const days = (req.body as any)?.days;
+    if (!FORGET.includes(days)) return reply.code(400).send({ error: 'bad request' });
+    ctx.history.setForget(days);
+    ctx.history.by(req, days ? `Set removed players to be deleted after ${days} days` : 'Set removed players to be kept');
     return { ok: true };
   });
 
@@ -113,7 +124,34 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     return { ok: true };
   });
 
-  // ---- accepting an invite ----
+  /** For an admin who lost their authenticator or forgot the password. Nothing changes until they use the link. */
+  app.post<{ Params: { id: string } }>('/api/admins/:id/reset', { preHandler: api }, async (req, reply) => {
+    const a = ctx.db.adminById(req.params.id);
+    if (!a) return reply.code(404).send({ error: 'This admin is already gone.' });
+    const wrong = code(req);
+    if (wrong) return reply.code(403).send({ error: wrong });
+    const { token, hash } = newToken();
+    ctx.db.createInvite({ tokenHash: hash, username: a.username, totpEnc: ctx.box.seal(newTotpSecret()), invitedBy: me(req).username, expiresAt: Date.now() + INVITE_MS, admin: a.id });
+    ctx.history.by(req, `Made a link to reset the sign-in of ${a.username}`);
+    return reply.code(201).header('Cache-Control', 'no-store').send({ link: `${ctx.cfg.publicOrigin}/join/#${token}` });
+  });
+  app.post('/api/me/password', { preHandler: api }, async (req, reply) => {
+    const { password, next } = (req.body ?? {}) as Record<string, unknown>, a = me(req);
+    if (!good(next)) return reply.code(400).send({ error: SHORT });
+    if (!ctx.limit.code.hit(a.id)) return reply.code(429).send({ error: LATER });
+    let right: boolean, hash = '';
+    // The password first, so that a wrong one doesn't use up the code.
+    try { right = await ctx.loginKnown.run(() => verifyPassword(typeof password === 'string' ? password.slice(0, 256) : '', a.pwHash)); } catch { return reply.code(503).send({ error: BUSY }); }
+    if (!right) return reply.code(403).send({ error: 'That isn’t your current password.' });
+    const wrong = code(req);
+    if (wrong) return reply.code(403).send({ error: wrong });
+    try { hash = await ctx.loginKnown.run(() => hashPassword(next)); } catch { return reply.code(503).send({ error: BUSY }); }
+    ctx.db.setPassword(a.id, hash, (req as any).session.idHash);
+    ctx.history.by(req, 'Changed their password');
+    return { ok: true };
+  });
+
+  // ---- accepting an invite, or a link that resets a sign-in ----
   app.get('/join/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(joinPage().v));
   const gone = 'This invite has been used or has expired. Ask for a new one.';
   const invited = (req: FastifyRequest) => { const t = (req.body as any)?.token; return isToken(t) ? ctx.db.invite(hashToken(t)) : undefined; };
@@ -121,25 +159,28 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     reply.header('Cache-Control', 'no-store');
     if (!ctx.limit.join.hit(ipKey(req.ip))) return reply.code(429).send({ error: 'Too many tries. Wait a minute.' });
     const i = invited(req), secret = i && ctx.box.open(i.totpEnc);
-    return i && secret ? { username: i.username, secret, qr: qrSvg(otpauth(i.username, secret)) } : reply.code(404).send({ error: gone });
+    return i && secret ? { username: i.username, again: !!i.admin, secret, qr: qrSvg(otpauth(i.username, secret)) } : reply.code(404).send({ error: gone });
   });
   app.post('/api/join', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     if (!ctx.limit.join.hit(ipKey(req.ip))) return reply.code(429).send({ error: 'Too many tries. Wait a minute.' });
     const b = req.body as any, i = invited(req), secret = i && ctx.box.open(i.totpEnc);
     if (!i || !secret) return reply.code(404).send({ error: gone });
-    if (typeof b.password !== 'string' || b.password.length < 12 || b.password.length > 256) return reply.code(400).send({ error: 'Use at least 12 characters for the password.' });
+    if (!good(b.password)) return reply.code(400).send({ error: SHORT });
     let step: number | undefined;
     if (!verifyTotp(secret, b.code, Date.now(), { get: () => undefined, set: (_who, s) => { step = s; } }, '')) return reply.code(400).send({ error: 'That code didn’t work. Check that you scanned this QR code, then use the newest code.' });
     let hash: string;
-    try { hash = await ctx.login.run(() => hashPassword(b.password)); } catch { return reply.code(503).send({ error: 'The server is busy. Try again in a few seconds.' }); }
+    try { hash = await ctx.login.run(() => hashPassword(b.password)); } catch { return reply.code(503).send({ error: BUSY }); }
     const joined = ctx.db.tx(() => {
-      if (ctx.db.adminByUsername(i.username) || !ctx.db.takeInvite(hashToken(b.token))) return false;
+      if ((!i.admin && ctx.db.adminByUsername(i.username)) || !ctx.db.takeInvite(hashToken(b.token))) return false;
+      if (i.admin) return ctx.db.setSignIn(i.admin, hash, sealTotp(ctx.box, secret), step!);
       ctx.db.setTotpStep(ctx.db.createAdmin(i.username, hash, sealTotp(ctx.box, secret)).id, step!);   // this code can't be used again to sign in
       return true;
     });
-    if (joined) ctx.history.add(i.username, `Joined, invited by ${i.invitedBy}`);
+    if (joined) ctx.history.add(i.username, i.admin ? 'Reset their sign-in' : `Joined, invited by ${i.invitedBy}`);
     return joined ? { ok: true } : reply.code(404).send({ error: gone });
   });
 }
+/** What the relay would carry each way if every view that is open now went through it, in kbps. */
+const relayed = (ctx: Ctx, now = Date.now()) => [...ctx.reported].reduce((sum, [stream, r]) => sum + (now - r.at < 10_000 ? (r.kbps ?? 0) * (ctx.direct.online(stream)?.views ?? 0) : 0), 0);
 export const liveCount = (ctx: Ctx) => ctx.db.listPlayers().filter(p => ctx.direct.online(p.stream)?.player === p.id).length;

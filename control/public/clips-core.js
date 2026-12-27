@@ -11,7 +11,7 @@ function memory(now) {
   const files = new Map();   // name → { parts, to }, `to` once it is complete
   return {
     files,
-    async getFileHandle(name, { create } = {}) {
+    async getFileHandle(name, { create = false } = {}) {
       if (!files.has(name)) { if (!create) throw Object.assign(new Error('none'), { name: 'NotFoundError' }); files.set(name, { parts: [] }); }
       const file = files.get(name);
       return { async createWritable() { return {
@@ -26,7 +26,7 @@ function memory(now) {
  * Records all the time, in files of half a minute, and keeps the last ones. `save` writes those around this moment into a folder of
  * their own, once the reaction to it is over. One that is about to end waits for that, so no file ends at the moment itself.
  */
-export function createClips({ folder, types, onProblem, onSaved, Recorder, now = () => new Date() }) {
+export function createClips({ folder, types, onProblem, onSaved, Recorder = undefined, now = () => new Date() }) {
   const kept = memory(() => +now());
   let due, over = false;
   const fail = why => { if (over) return; over = true; clearTimeout(due?.timer); recording.stop(); onProblem(why); };

@@ -85,6 +85,10 @@ export type Retake = 'noface' | 'many' | 'small' | 'front' | 'turn' | 'way';
 export const MIN_FACE = 70, STRAIGHT = 0.4, TURNED = 0.4;
 /** The line between a person and a picture of one, on average over both pictures. */
 export const LIVE = 0.5;
+/** OpenCV's published line for this SFace model: more alike than this is the same person. */
+export const SAME = 0.363;
+/** The same between a front and a side view of one person, who has just turned. */
+export const SAME_TURNED = 0.3;
 /** What's wrong with a pair of pictures, if anything. `way`: they turned, but not to the side that was asked for. */
 export function retake(front: Look, side: Look, asked: Side): Retake | undefined {
   const turned = asked === 'left' ? side.turn : -side.turn;

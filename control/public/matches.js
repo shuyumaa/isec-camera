@@ -6,7 +6,7 @@ dialogs();
 
 function row(m) {
   const used = new Map(data.stations.map(s => [s.n, s.match]));
-  const pick = h('select', { 'aria-label': `Station for ${versus(m)}` }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => new Option(used.has(n) ? `Station ${n} (in use)` : `Station ${n}`, n)));
+  const pick = h('select', { 'aria-label': `Station for ${versus(m)}` }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => new Option(used.has(n) ? `Station ${n} (in use)` : `Station ${n}`, `${n}`)));
   pick.value = m.station ?? [1, 2, 3, 4, 5, 6, 7, 8, 9].find(n => !used.has(n)) ?? 1;
   const post = body => api('POST', `/api/stations/${m.station ?? pick.value}`, body);
   const seat = press(h('button', { class: 'btn secondary', disabled: !m.ready }, m.station ? 'Update players' : 'Put on station'), async () => {

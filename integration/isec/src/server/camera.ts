@@ -26,7 +26,7 @@ async function signed(method: "GET" | "PUT", path: string, body = ""): Promise<C
   const ts = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(18).toString("base64url");
   const sig = createHmac("sha256", secret).update([method, path, ts, nonce, createHash("sha256").update(body).digest("hex")].join("\n")).digest("hex");
   const r = await fetch(ORIGIN + path, {
-    method, body: body || undefined, signal: AbortSignal.timeout(8000), redirect: "error",
+    method, ...(body ? { body } : {}), signal: AbortSignal.timeout(8000), redirect: "error",
     headers: { "content-type": "application/json", "x-isec-timestamp": ts, "x-isec-nonce": nonce, "x-isec-signature": sig },
   });
   if (!r.ok) throw new Error(`camera server said ${r.status}`);

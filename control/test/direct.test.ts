@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createDirect, DirectError, MAX_VIEWS, MAX_VIEWS_PER_TOKEN, VIEW_MEMORY_MS } from '../src/direct.js';
+import { createDirect, type DirectError, MAX_VIEWS, MAX_VIEWS_PER_TOKEN, VIEW_MEMORY_MS } from '../src/direct.js';
 
 const S = 'aaaaaaaaaaaa';
 const mk = (opts = {}) => {
