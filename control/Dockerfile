@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22-alpine AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 # Optional build secret `extra_ca` for builds behind a TLS-intercepting proxy; not baked into the image.
@@ -11,7 +11,7 @@ COPY src ./src
 RUN npx tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts && \
     find node_modules/onnxruntime-web/dist -type f ! -name 'ort.node.min.mjs' ! -name 'ort-wasm-simd-threaded.mjs' ! -name 'ort-wasm-simd-threaded.wasm' -delete
 
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 LABEL net.isec.camera=control
 RUN --mount=type=secret,id=extra_ca,required=false \
     set -e; CA=/etc/ssl/certs/ca-certificates.crt; cp $CA /tmp/ca.orig; \
