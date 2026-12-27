@@ -4,6 +4,12 @@ const SLOW = { camera: 'Slow camera', upload: 'Slow upload', device: 'Slow devic
 // What a player's own test found, worst first.
 const FOUND = { relay: 'Video blocked', upload: SLOW.upload, network: SLOW.network, camera: SLOW.camera, light: 'Poor light', mic: 'No mic' };
 export const foundIn = test => (test?.problems ?? []).map(k => FOUND[k]);
+/** A program that acts as a camera can show anything. */
+export const virtual = name => !name || /virtual/i.test(name) ? name : `Virtual camera: ${name}`;
+/** What needs an admin besides the status. That already says the first problem. */
+export const warningsOf = ({ live, test }) => [...(live ? [] : foundIn(test).slice(1)), virtual((live ?? test)?.camera)].filter(Boolean);
+/** What ISEC still lacks for a match, and whom it's about. */
+export const missingIn = m => m.status === 'completed' ? [] : [[`${m.noPhoto.length} without a photo`, m.noPhoto], [`${m.unconfirmed.length} photo${m.unconfirmed.length > 1 ? 's' : ''} to confirm on ISEC`, m.unconfirmed]].filter(([, who]) => who.length);
 /** How many of a station's players are live or have tested their setup without a problem. */
 export function testedOf(players, station) {
   const here = players.filter(p => p.seat?.startsWith(`M${station}-`));
@@ -33,7 +39,7 @@ export function reportLine(r) {
     ...why, r.trouble.includes('slow') && !why.length ? 'Low frame rate' : ''].filter(Boolean);
   return { found: found.length || !r.trouble.length ? found : ['Went off air'], again: !r.again ? '' : r.again === 1 ? 'Also in an earlier match' : `Also in ${r.again} earlier matches`,
     live: span(r.live), off: r.offs ? `${times(r.offs)}, ${span(r.off)}` : '–', picture: r.fps === null ? '–' : `${r.width} × ${r.height}, ${r.fps} fps`,
-    speed: r.kbps === null ? '–' : r.kbps < 1000 ? `${r.kbps} kbps` : `${(r.kbps / 1000).toFixed(1)} Mbps`,
+    speed: r.kbps === null ? '–' : rate(r.kbps),
     path: r.relay === null ? 'Not watched' : r.relay === 0 ? 'Direct' : r.relay === 1 ? 'Through the server' : 'Both' };
 }
 
@@ -51,6 +57,25 @@ export function teamsOf(players) {
   }
   return [...teams.values()].filter(t => t.players.length > 1);
 }
+/**
+ * The board: a section for each match with its players, team by team, then everyone who is on no station. `visible` is what the filter
+ * lets through, and `filtered` says that there is one. Cameras that are about to stop always show, because an admin can keep them on.
+ */
+export function sections(players, visible, stations, filtered) {
+  const teams = teamsOf(players), of = (station, mine) => {
+    const left = visible.filter(v => mine(v.p)), groups = [];
+    for (const team of teams) { const rows = left.filter(v => team.players.includes(v.p)); if (rows.length) groups.push({ team, rows }); }
+    const alone = left.filter(v => !teams.some(t => t.players.includes(v.p)));
+    if (alone.length) groups.push({ team: null, rows: alone });
+    return { key: station ? String(station.n) : 'others', station, teams: groups };
+  };
+  const known = new Set(stations.map(s => `M${s.n}`));
+  return [...stations.map(s => of(s, p => stationOf(p) === `M${s.n}`)).filter(s => s.teams.length || !filtered || s.station.endsIn > 0), of(null, p => !known.has(stationOf(p)))].filter(s => s.station || s.teams.length);
+}
+const rate = k => k >= 1000 ? `${(k / 1000).toFixed(1)} Mbps` : `${k} kbps`;
+export const pictureOf = l => [l.width && `${Math.min(l.width, l.height)}p`, l.fps && `${l.fps} fps`, l.kbps && rate(l.kbps)].filter(Boolean).join(', ');
+/** What an admin can do next with a match on Matches. */
+export const stepOf = m => m.station ? 'menu' : m.status === 'completed' ? m.report ? 'report' : '' : m.ready ? 'seat' : '';
 /** A team's row shows five. A sixth takes the place of someone hidden. */
 export const ROW = 5, TEAM_MAX = 6;
 export function fiveOf(feeds) {

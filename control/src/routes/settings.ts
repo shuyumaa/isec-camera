@@ -39,7 +39,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const own = ctx.vpn.look(req.ip, req.query.zone);   // so that an admin can see what the server makes of a VPN
     if (own.on) reply.header(RECONNECT, '1');
     return reply.header('Cache-Control', 'no-store').send({
-      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), relay: relayed(ctx), forget: ctx.history.forget(), vpn: ctx.vpn.blocks(),
+      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), forget: ctx.history.forget(), vpn: ctx.vpn.blocks(),
       server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
     });
   });
@@ -181,6 +181,4 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     return joined ? { ok: true } : reply.code(404).send({ error: gone });
   });
 }
-/** What the relay would carry each way if every view that is open now went through it, in kbps. */
-const relayed = (ctx: Ctx, now = Date.now()) => [...ctx.reported].reduce((sum, [stream, r]) => sum + (now - r.at < 10_000 ? (r.kbps ?? 0) * (ctx.direct.online(stream)?.views ?? 0) : 0), 0);
 export const liveCount = (ctx: Ctx) => ctx.db.listPlayers().filter(p => ctx.direct.online(p.stream)?.player === p.id).length;

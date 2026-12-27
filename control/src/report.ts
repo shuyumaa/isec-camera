@@ -1,5 +1,6 @@
 import type { Ctx } from './app.js';
 import type { Player } from './db.js';
+import { PRACTICE } from './stations.js';
 
 /*
  * How each camera did in a match, so that what went wrong gets fixed before the next one. The server counts how long a camera was on
@@ -48,7 +49,7 @@ export function createReports(ctx: () => Ctx) {
     tick(now = Date.now()) {
       const step = ticked ? Math.min(STEP_MAX_MS, Math.max(0, now - ticked)) : 0; ticked = now;
       const { db, direct } = ctx();
-      for (const s of db.stations()) if (s.match) for (const p of db.seatPlayers(`M${s.n}-`)) {
+      for (const s of db.stations()) if (s.match && s.match !== PRACTICE) for (const p of db.seatPlayers(`M${s.n}-`)) {
         const on = direct.online(p.stream)?.player === p.id;
         if (!on && !rows.has(key(s.match, whoIs(p)))) continue;   // hasn't been live yet
         const x = kept(s.match, p, now), r = x.row;

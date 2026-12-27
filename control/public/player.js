@@ -219,8 +219,8 @@ async function openCamera() {
 const target = () => sending(stream.getVideoTracks()[0].getSettings(), ui.quality.value);
 
 function showPreflight() {
-  const { w, h, kbps, fps } = target();
-  ui.pre.textContent = t('pre', `${w} × ${h}`, kbps, fps) + (mobile && h > w ? ` ${t('portrait')}` : '');
+  const { w, h, kbps } = target();
+  ui.pre.textContent = mobile && h > w ? t('portrait') : '';
   if (!live) ui.res.textContent = `${w} × ${h}`;
   const up = navigator.connection?.uplink;
   if (!live && connectionWarning(up ? up * 1000 : undefined, kbps)) say('slow', 'warn');
@@ -285,8 +285,7 @@ function showLive() {
   if (!live) return;
   setState(online || views ? 'live' : ui.state.dataset.t === 'connecting' ? 'connecting' : 'reconnecting');
   if (msgKey === 'ending') return;
-  if (views) { if (msgKey === 'waiting' || msgKey === 'unreachable') say(''); }
-  else if (online && msgKey !== 'unreachable') say('waiting');
+  if (views && msgKey === 'unreachable') say('');
 }
 
 /** Keeps the screen on, undimmed, for as long as the camera is. A phone whose screen goes off stops sending. */

@@ -167,7 +167,7 @@ export function openDb(path: string) {
       q('INSERT INTO seats (name, stream) VALUES (?,?)').run(seat, stream);
       return stream;
     },
-    createSeatPlayer(o: { seat: string; name: string; ref: string; team: string; tokenHash: string; tokenEnc: string }): Player {
+    createSeatPlayer(o: { seat: string; name: string; ref: string | null; team: string; tokenHash: string; tokenEnc: string }): Player {
       const id = randomUUID(), now = Date.now(), stream = this.seatStream(o.seat);
       q('INSERT INTO players (id,name,stream,token_hash,created_at,seat,ref,team,token_enc) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(id, o.name, stream, o.tokenHash, now, o.seat, o.ref, o.team, o.tokenEnc);

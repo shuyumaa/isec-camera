@@ -68,3 +68,49 @@ describe('player avatars', () => {
     expect(headCentre(new Uint8Array(160 * 200), 160, 200)).toBeNull();
   });
 });
+
+it('puts everything an admin has to act on in the row’s warnings, and leaves the time out of them', async () => {
+  // @ts-expect-error plain JS
+  const { warningsOf } = await import('../public/board-core.js');
+  const test = { problems: ['upload', 'mic'], camera: 'OBS Virtual Camera' };
+  expect(warningsOf({ test })).toEqual(['No mic', 'OBS Virtual Camera']);   // the first problem is the status itself
+  expect(warningsOf({ test: { problems: [], camera: 'Snap Camera' } })).toEqual(['Virtual camera: Snap Camera']);
+  expect(warningsOf({ test, live: {} })).toEqual([]);   // what it was before going live is over
+  expect(warningsOf({ live: { camera: 'OBS Virtual Camera' } })).toEqual(['OBS Virtual Camera']);
+  expect(warningsOf({})).toEqual([]);
+});
+it('names what a match still lacks in few words', async () => {
+  // @ts-expect-error plain JS
+  const { missingIn } = await import('../public/board-core.js');
+  const m = { status: 'upcoming', ready: true, noPhoto: ['a', 'b'], unconfirmed: ['c'] };
+  expect(missingIn(m)).toEqual([['2 without a photo', ['a', 'b']], ['1 photo to confirm on ISEC', ['c']]]);
+  expect(missingIn({ ...m, noPhoto: [], unconfirmed: ['c', 'd'] })).toEqual([['2 photos to confirm on ISEC', ['c', 'd']]]);
+  expect(missingIn({ ...m, status: 'completed' })).toEqual([]);
+});
+
+it('puts the players of a match together, team by team, and the others last', async () => {
+  // @ts-expect-error plain JS
+  const { sections } = await import('../public/board-core.js');
+  const p = (id: string, seat: string | null, team: string | null) => ({ id, stream: id, name: id, seat, team });
+  const players = [p('h', null, null), p('a', 'M1-A1', 'Lions'), p('a2', 'M1-A2', 'Lions'), p('b', 'M1-B1', 'Royals'), p('b2', 'M1-B2', 'Royals'), p('c', 'M2-A1', 'Foxes')], stations = [{ n: 1, match: {}, endsIn: null }, { n: 2, match: {}, endsIn: null }];
+  const ids = (list: any[]) => list.map(s => [s.key, s.teams.map((t: any) => [t.team?.name ?? null, t.rows.map((r: any) => r.p.id)])]);
+  const see = (...who: string[]) => players.filter(x => who.includes(x.id)).map(x => ({ p: x }));
+  expect(ids(sections(players, see('h', 'a', 'b', 'c'), stations, false))).toEqual([['1', [['Lions', ['a']], ['Royals', ['b']]]], ['2', [[null, ['c']]]], ['others', [[null, ['h']]]]]);
+  expect(ids(sections(players, see('b'), stations, true))).toEqual([['1', [['Royals', ['b']]]]]);   // a filter leaves out what has nobody
+  expect(ids(sections(players, [], [{ n: 1, match: {}, endsIn: 60_000 }], true))).toEqual([['1', []]]);   // but never cameras that are about to stop
+});
+it('says a picture in one line', async () => {
+  // @ts-expect-error plain JS
+  const { pictureOf } = await import('../public/board-core.js');
+  expect(pictureOf({ width: 854, height: 480, fps: 30, kbps: 3100 })).toBe('480p, 30 fps, 3.1 Mbps');
+  expect(pictureOf({ width: 480, height: 854, fps: 24, kbps: 620 })).toBe('480p, 24 fps, 620 kbps');
+  expect(pictureOf({})).toBe('');
+});
+it('shows a match on Matches with one state and one next step', async () => {
+  // @ts-expect-error plain JS
+  const { stepOf } = await import('../public/board-core.js');
+  const m = { status: 'upcoming', station: null, ready: true, report: false };
+  expect(stepOf(m)).toBe('seat'); expect(stepOf({ ...m, ready: false })).toBe('');
+  expect(stepOf({ ...m, station: 2 })).toBe('menu'); expect(stepOf({ ...m, status: 'completed', station: 2 })).toBe('menu');
+  expect(stepOf({ ...m, status: 'completed', report: true })).toBe('report'); expect(stepOf({ ...m, status: 'completed' })).toBe('');
+});

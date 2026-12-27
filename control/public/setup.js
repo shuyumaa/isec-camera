@@ -13,7 +13,6 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const KEY = 'isec-cam-setup', here = `${session.seat ?? ''}|${session.match?.id ?? ''}|${session.name}`;
   // `then`: what opening the camera is for. `after`: where a pass leads, which is straight back for someone who was set up already.
   let from = null;   // where a VPN seems to be
-  let zh = null;   // the words that ask for consent, once somebody wants them in Chinese
   let step = null, check = session.check, note = null, busy = false, watching = 0, then = null, after = 'welcome';
   const checked = () => check && check.state !== 'off';
   const steps = () => checked() ? ['check', 'welcome', 'place', 'ready'] : ['welcome', 'camera', 'place', 'ready'];
@@ -24,6 +23,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   const list = items => el('ul', {}, ...items.map(x => el('li', { textContent: x })));
   const button = (k, run, cls = '') => el('button', { type: 'button', className: 'btn ' + cls, textContent: t(k), onclick: run });
   const p = text => el('p', { textContent: text });
+  const fine = text => el('p', { className: 'muted', textContent: text }), warn = text => { const b = el('p', { className: 'banner', textContent: text }); b.dataset.kind = 'warn'; return b; };
   const acts = (...b) => el('div', { className: 'acts' }, ...b);
 
   function go(next) { step = next; note = null; cue(); if (next === 'ready') tryOut(); render(true); if (step === 'place') watchLight(); else screenLight(false); }
@@ -33,6 +33,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
   /** What to do, over the picture. `phase` is what the ring around the face shows meanwhile. */
   function cue(text, phase = '') { $('cue').hidden = !text; $('cue').textContent = text ?? ''; $('guide').dataset.phase = phase; }
 
+  const live = () => { leave(); goLive(); };
   /** Which picture of Tally, what the step says, and what can be done. */
   function view() {
     switch (step) {
@@ -41,13 +42,13 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
         const time = m && new Date(m.start).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         return ['wave', t('su-hi', session.name), m ? p(t('su-match', `${m.a.name} vs ${m.b.name}`, time)) : '', p(t('su-need')), list(t('su-needs')), acts(button('su-start', () => hasCamera() ? go('place') : open(() => go('place'))))];
       }
-      case 'camera': return ['camera', t('su-cam'), p(t('su-cam-p'))];
-      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? p(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
+      case 'camera': return ['camera', t('su-cam')];
+      case 'place': return ['place', t('su-place'), list(t('su-place-l', mobile)), micProblem() ? warn(t(micProblem())) : '', acts(button('su-place-go', () => go('ready')))];
       case 'check': return checkView();
-      case 'ready': return [tried?.pose ?? 'cheer', tried?.title ?? t('su-ready'), tried?.advice?.length > 1 ? list(tried.advice) : tried?.advice ? p(tried.advice[0]) : '', check?.state === 'passed' && !tried ? el('p', { className: 'done', textContent: t('su-passed') }) : '', p(t('su-ready-p')),
-        acts(...[button('su-ready-go', () => { leave(); goLive(); }), tried?.advice && button('test-again', tryOut, 'secondary'), button('su-view', leave, 'secondary')].filter(Boolean))];
+      case 'ready': return [tried?.pose ?? 'cheer', tried?.title ?? t('su-ready'), tried?.advice?.length > 1 ? list(tried.advice) : tried?.advice ? p(tried.advice[0]) : '', fine(t('su-ready-p')),
+        acts(...(tried?.advice ? [button('test-again', tryOut), button('su-ready-go', live, 'secondary')] : [button('su-ready-go', live)]), button('su-view', leave, 'secondary'))];
       case 'vpn': return ['oops', t('su-vpn'), from ? p(t('su-vpn-at', new Intl.DisplayNames(['en'], { type: 'region' }).of(from))) : '', /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? p(t('su-vpn-p')) : '', p(t('su-vpn-no'))];
-      case 'over': return ['sleep', t('su-over'), p(t('su-over-p')), acts(button('su-back', () => location.reload(), 'secondary'))];
+      case 'over': return ['sleep', t('su-over'), acts(button('su-back', () => location.reload(), 'secondary'))];
     }
   }
   function checkView() {
@@ -58,15 +59,11 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     // Without face recognition a person looks at the same two pictures. Where that's all there is, one button does.
     const ask = check.mode === 'manual' ? '' : button('su-ask', () => shoot({ admin: true }), 'secondary');
     if (note) return ['oops', t('su-oops'), p(note()), acts(...[button('su-again', () => shoot()), ask].filter(Boolean))];
-    const say = (k, ...a) => !zh ? t(k, ...a) : zh[k](...a);
-    if (ask) ask.textContent = say('su-ask');
-    const other = button(zh ? 'su-en' : 'su-zh', async () => { zh = zh ? null : (await import('./consent-zh.js')).ZH; render(); $('su-body').querySelector('button').focus(); }, 'ghost');
-    other.lang = zh ? 'en' : 'zh-Hans';
-    const parent = el('input', { type: 'checkbox' }), agree = Object.assign(button('su-agree', () => shoot()), { textContent: say('su-agree') }), both = [agree, ask].filter(Boolean);
+    const parent = el('input', { type: 'checkbox' }), agree = button('su-agree', () => shoot()), both = [agree, ask].filter(Boolean);
     const ask14 = check.under14 !== false;
     const allow = yes => { for (const b of both) b.disabled = !yes; };
     if (ask14) { allow(false); parent.onchange = () => allow(parent.checked); }
-    return ['check', say('su-first', session.name), other, el('div', { className: 'words', lang: zh ? 'zh-Hans' : 'en' }, el('p', {}, el('strong', { textContent: say('su-device') })), p(say(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, say(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both))];
+    return ['check', t('su-first', session.name), el('p', {}, el('strong', { textContent: t('su-device') })), p(t(check.mode === 'manual' ? 'su-manual' : 'su-auto')), ask14 ? el('label', { className: 'consent' }, parent, t(check.under14 ? 'su-parent' : 'su-age')) : '', acts(...both)];
   }
 
   function render(moved) {
@@ -163,7 +160,7 @@ export function createSetup({ token, device, session, mobile, video, t, openCame
     return send(async () => {
       for (let i = 0; i < 50 && !video.videoWidth; i++) await wait(100);
       if (!video.videoWidth) return null;   // never send an empty picture
-      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: zh ? `${CONSENT}-zh` : CONSENT }, camera: virtualCamera(video.srcObject?.getVideoTracks()[0]?.label) || undefined });
+      const begun = await post('/api/player/check/begin', { token, device, consent: { who: check.under14 ? 'parent' : check.under14 === false ? 'self' : 'age', to: admin ? 'admin' : 'face', wording: CONSENT }, camera: virtualCamera(video.srcObject?.getVideoTracks()[0]?.label) || undefined });
       if (!begun.ok) return begun;
       const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE }), context = canvas.getContext('2d', { willReadFrequently: true });
       await wait(600);   // a camera needs a moment to find its exposure

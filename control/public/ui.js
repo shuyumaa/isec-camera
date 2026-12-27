@@ -62,6 +62,32 @@ export function confirmAction(btn, prompt, run) {
 /** Runs once per press, and says why it failed. */
 export const press = (btn, run) => { btn.onclick = async () => { btn.disabled = true; try { await run(); } catch (e) { toast(e.message); } finally { btn.disabled = false; } }; return btn; };
 
+let menus = 0;
+/** A button with three dots, for what is needed less often. An item that asks first keeps it open. */
+export function menu(label, ...items) {
+  const box = h('div', { class: 'menu', id: `menu-${++menus}`, popover: 'auto', role: 'menu', 'aria-label': label }, ...items);
+  const btn = h('button', { class: 'btn ghost more', type: 'button', 'aria-label': label, title: label, 'aria-haspopup': 'menu', 'aria-expanded': 'false', popovertarget: box.id }, icon('more'));
+  const close = () => box.hidePopover(), list = () => [...box.querySelectorAll('button:not([hidden])')];
+  for (const b of items) if (b) b.setAttribute('role', 'menuitem');
+  box.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    const at = btn.getBoundingClientRect(), up = at.bottom + 44 * items.length + 24 > innerHeight;
+    box.style.right = `${innerWidth - at.right}px`; box.style.top = up ? 'auto' : `${at.bottom + 4}px`; box.style.bottom = up ? `${innerHeight - at.top + 4}px` : 'auto';
+  });
+  box.addEventListener('toggle', e => {
+    const open = e.newState === 'open';
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) { list()[0]?.focus(); addEventListener('scroll', close, { once: true, passive: true }); } else removeEventListener('scroll', close);
+  });
+  box.addEventListener('click', e => { if (e.target.closest('button') && !box.querySelector('[data-armed]')) close(); });
+  box.addEventListener('keydown', e => {
+    const all = list(), i = all.indexOf(document.activeElement), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); all.at(to % all.length)?.focus();
+  });
+  return h('div', { class: 'has-menu' }, btn, box);
+}
+
 export function submit(form, run) {
   form.onsubmit = async e => {
     e.preventDefault();

@@ -158,7 +158,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       halt();
       post('/api/player/direct', { token, tab, stop: true }, { keepalive: true }).catch(() => {});
     },
-    wake,
+    wake, /** Gone without a word, like a device that lost its network. */ vanish: halt,
     senders: () => [...views.values()].flatMap(v => v.sender ?? []),
     voices: () => [...views.values()].flatMap(v => v.voice ?? []),
   };

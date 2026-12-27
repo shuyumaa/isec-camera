@@ -105,7 +105,7 @@ async function startClips() {
   clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onSaved: name => note(clipping, `Saved ${name}`) });
   clip.textContent = 'Stop clips'; clipNow.hidden = false;
   for (const t of tiles.values()) t.taped();
-  note(clipping, 'Waiting for CS2'); heardOf = () => note(clipping, `Saves aces and clutches to ${to.name}`);
+  note(clipping, 'Waiting for CS2'); heardOf = () => note(clipping, `Saving clips to ${to.name}`);
   events();
 }
 /** Aces, clutches and rounds, from the file for CS2 that follows the observer too: for the clips, and for the marks of a recording. */

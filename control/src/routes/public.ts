@@ -4,7 +4,8 @@ import { hashToken, isToken } from '../tokens.js';
 import { registerStatic } from '../static.js';
 import { cameraName } from '../rehearsal.js';
 import { RECONNECT } from '../vpn.js';
-import { playerPage } from '../views/pages.js';
+import { closedPage, playerPage } from '../views/pages.js';
+import { session } from './auth.js';
 import { endsIn, matchInfo, stationOf } from '../stations.js';
 
 const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null;
@@ -13,7 +14,8 @@ const int = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Num
 const WHY = ['camera', 'upload', 'network', 'device'];
 
 export function registerPublic(app: FastifyInstance, ctx: Ctx) {
-  registerStatic(app);
+  registerStatic(app, req => !!session(ctx, req));
+  app.get('/closed', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(closedPage().v));
   app.get('/robots.txt', async (_req, reply) => reply.type('text/plain').send('User-agent: *\nDisallow: /\n'));
   app.get('/p/', async (_req, reply) => reply.header('Cache-Control', 'no-store').type('text/html').send(playerPage().v));
   app.get('/p', async (_req, reply) => reply.code(301).header('Location', '/p/').send());

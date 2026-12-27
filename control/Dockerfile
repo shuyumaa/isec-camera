@@ -7,8 +7,10 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY public ./public
+COPY tools/minify.mjs ./tools/
 # onnxruntime-web ships browser builds too; the server needs two files and their WebAssembly.
-RUN npx tsc -p tsconfig.json && npm prune --omit=dev --ignore-scripts && \
+RUN npm run build && npm prune --omit=dev --ignore-scripts && \
     find node_modules/onnxruntime-web/dist -type f ! -name 'ort.node.min.mjs' ! -name 'ort-wasm-simd-threaded.mjs' ! -name 'ort-wasm-simd-threaded.wasm' -delete
 
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400

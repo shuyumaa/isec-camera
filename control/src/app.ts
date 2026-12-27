@@ -20,6 +20,7 @@ import { createHistory, type History } from './history.js';
 import { createReports, type Reports } from './report.js';
 import { observerRoutes } from './routes/observer.js';
 import { registerMatches } from './routes/matches.js';
+import { registerPractice } from './practice.js';
 import { registerSettings } from './routes/settings.js';
 
 export interface Config {
@@ -117,6 +118,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
   registerAuth(app, ctx);
   registerAdmin(app, ctx);
   registerMatches(app, ctx);
+  registerPractice(app, ctx);
   registerSettings(app, ctx);
   registerLineup(app, ctx);
   registerPublic(app, ctx);

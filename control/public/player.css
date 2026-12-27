@@ -59,8 +59,6 @@
   [data-step=place] .setup { order: 1; }   /* after the choice of camera */
   /* Waiting for an admin, or refused: nothing to do here, so it all sits in the middle. */
   @media not ((orientation: landscape) and (max-height: 32rem)) { [data-still] .setup { justify-items: center; text-align: center; } }
-  .setup .done { display: flex; align-items: center; gap: var(--s2); }
-  .setup .done::before { content: ""; flex: none; inline-size: 1.375rem; block-size: 1.375rem; border-radius: 50%; background: var(--check) center / 70% no-repeat var(--success); }
   .guide { position: absolute; block-size: 82%; aspect-ratio: 3 / 4; border: 3px dashed #fff; border-radius: 50%; }
   /* On an upright phone, a check shows exactly the square that is compared. */
   @container (max-width: 53.99rem) {
@@ -95,7 +93,7 @@
     [data-step=check] .way i:nth-child(2) { animation-delay: -.15s; }
     [data-step=check] .way i:nth-child(1) { animation-delay: 0s; }
     [data-step=check] .way i:nth-child(3) { animation-delay: -.3s; }
-    [data-step=check] .tick { animation: tick .45s cubic-bezier(.3, 1.6, .5, 1); }
+    [data-step=check] .tick { animation: tick .45s var(--ease); }
   }
   @keyframes way { 0% { opacity: .25; translate: .5rem 0; } 50% { opacity: 1; translate: 0 0; } 100% { opacity: .25; translate: -.5rem 0; } }
   @keyframes tick { from { opacity: 0; scale: .4; } }

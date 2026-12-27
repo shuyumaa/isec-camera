@@ -16,7 +16,7 @@ try {
     $('player').replaceChildren(...state.players.filter(p => p.live && covers(v, p)).map(p => new Option(p.name, p.stream)));
     const ready = $('player').options.length > 0;
     $('setup').querySelector('button').disabled = !ready;
-    put($('step'), !state.viewers.length ? 'Create PD access on the Players page first' : ready ? 'Not started' : 'Nobody is live with this access');
+    put($('step'), !state.viewers.length ? 'Create PD access on the Players page first' : ready ? 'Point the player’s camera here' : 'Nobody is live with this access');
   };
   $('access').onchange = players; players();
 } catch { put($('error'), 'Can’t reach the server. Reload to try again.'); }

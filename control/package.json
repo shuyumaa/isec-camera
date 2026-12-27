@@ -7,7 +7,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node tools/minify.mjs",
     "check": "tsc -p tsconfig.web.json && cd .. && control/node_modules/.bin/oxlint -c control/.oxlintrc.json control/src control/public control/test control/tools e2e deploy integration",
     "start": "node dist/server.js",
     "test": "vitest run --testTimeout=20000"
@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.99.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

@@ -98,10 +98,13 @@
   .badge[data-state=done] { background: var(--success-muted); color: var(--on-success-muted); }
   .badge[data-state=error] { background: var(--error-muted); color: var(--on-error-muted); }
 
+  .badges { display: flex; flex-wrap: wrap; gap: var(--s1); }
+  .badges:empty { display: none; }
+
   .banner { padding: var(--s3) var(--s4); border-radius: var(--r-container); background: var(--neutral); }
   .banner[data-kind=warn] { background: var(--warning-muted); color: var(--on-warning-muted); }
   .banner[data-kind=error] { background: var(--error-muted); color: var(--on-error-muted); }
-  :is(.banner, #mic-why):empty { display: none; }
+  .banner:empty { display: none; }
   /* protect.js: over everything, even an open dialog's page */
   #cover { position: fixed; inset: 0; z-index: 99; display: grid; place-items: center; padding: var(--s6); background: var(--body); color: var(--text); font: 600 1rem/1.5 var(--font); text-align: center; }
   #cover[hidden] { display: none; }
@@ -118,6 +121,11 @@
   textarea { padding-block: var(--s2); overflow-wrap: anywhere; }
   @media (pointer: coarse) { input, select, textarea { font-size: 1rem; } }   /* iOS zooms into smaller fields */
 
+  /* A checkbox or radio button with its label. A line under it, for how things are now, lines up with the words. */
+  .choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--s2); inline-size: fit-content; min-block-size: var(--h); cursor: pointer; }
+  .choice input { inline-size: 1rem; block-size: 1rem; min-block-size: 0; }
+  .choice span { grid-column: 2; color: var(--text-2); }
+
   .err { color: var(--text-error); }
   .err:empty { display: none; }
   .muted { color: var(--text-2); }
@@ -131,12 +139,14 @@
   .seg button:disabled { opacity: .5; cursor: default; }
   .seg span { margin-inline-start: var(--s1); color: inherit; font-weight: 400; }
 
-  dialog { margin: auto; padding: var(--s4); inline-size: min(26rem, 100vw - 2rem); max-block-size: calc(100dvh - 2rem); border: 0; border-radius: var(--r-container); background: var(--surface); color: var(--text); box-shadow: var(--shadow-high); overscroll-behavior: contain; }
+  dialog { --pad: var(--s6); margin: auto; padding: var(--pad); inline-size: min(26rem, 100vw - 2rem); max-block-size: calc(100dvh - 2rem); border: 0; border-radius: var(--r-container); background: var(--surface); color: var(--text); box-shadow: var(--shadow-high); overscroll-behavior: contain; }
   dialog[open] { animation: enter var(--medium) var(--ease); }
   @keyframes enter { from { opacity: 0; translate: 0 .5rem; } }
   dialog::backdrop { background: var(--overlay); }
   body:has(dialog[open]) { overflow: hidden; }
-  dialog header { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-block-end: var(--s3); overflow-wrap: anywhere; }
+  dialog header { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-block-end: var(--s4); overflow-wrap: anywhere; }
+  dialog header .close { margin-inline-end: calc((1rem - var(--h)) / 2); }
+  @media (max-width: 40rem) { dialog { --pad: var(--s4); } }
   dialog form, #secret { display: grid; gap: var(--s4); }
   .close { inline-size: var(--h); padding: 0; flex: none; }
 
@@ -189,5 +199,5 @@
   }
 }
 
-/* Nobody but an admin prints a page or saves it as a PDF. */
-@media print { html:not(:has(meta[name=csrf])) { display: none; } }
+/* Nobody prints a page or saves it as a PDF. */
+@media print { html { display: none; } }

@@ -35,20 +35,6 @@ describe('hiding IP addresses', () => {
   });
 });
 
-describe('what hiding IP addresses costs', () => {
-  it('is the video that would go through the server now', async () => {
-    const m = await mk(), relay = async () => (await m.admin('GET', '/api/settings')).json().relay;
-    expect(await relay()).toBe(0);
-    for (const [name, views, kbps] of [['a', 2, 1200], ['b', 1, 700]] as const) {
-      const { stream, id } = m.db.createPlayer(name, name);
-      m.ctx.direct.poll({ stream, player: id, tab: 't', start: true, have: [] });
-      for (let i = 0; i < views; i++) void m.ctx.direct.offer(stream, 'viewer', 'v=0').catch(() => {});
-      m.ctx.reported.set(stream, { at: Date.now(), width: 854, height: 480, fps: 30, kbps });
-    }
-    expect(await relay()).toBe(3100);
-  });
-});
-
 describe('names of removed players', () => {
   const DAY = 24 * 3600_000;
   it('stay unless an admin sets a time, and then go with everything that names them', async () => {

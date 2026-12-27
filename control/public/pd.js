@@ -14,7 +14,7 @@ let feeds = [], shown = '';
 const follows = () => link($('auto').checked ? 'auto' : 'watched');
 const link = streams => liveUrl(location.origin, token, streams);
 const row = (name, note, streams) => h('li', {}, h('div', {}, h('strong', {}, name), h('span', {}, note)),
-  h('button', { class: 'btn secondary', type: 'button', onclick: () => copy(streams ? link(streams) : follows(), 'Link') }, icon('copy'), 'Copy link'));
+  h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(streams === null ? follows() : link(streams), 'Link') }, icon('copy'), 'Copy link'));
 
 function fail(text) { $('wait').textContent = text; $('wait').hidden = false; $('ready').hidden = $('grid').hidden = true; }
 async function refresh() {
@@ -25,10 +25,10 @@ async function refresh() {
     ({ feeds } = await r.json());
     if (feeds.length) {
       const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team]));
-      if (next !== shown) $('views').replaceChildren(row('Observed player', '', ''), ...teams.map(t => row(t.name, 'Team', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
+      if (next !== shown) $('views').replaceChildren(row('All cameras', '', ''), row('Observed player', '', null), ...teams.map(t => row(t.name, '1920 × 216', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
       shown = next;
       $('grid').href = link(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
-    } else fail('No players yet. This page fills in by itself.');
+    } else fail('No players yet');
   } else if (!feeds.length) fail('Can’t reach the server. Retrying…');
   if (feeds.length) await game();
   setTimeout(refresh, 10_000);
@@ -40,7 +40,7 @@ let asked = '';
 async function game() {
   const r = await ask('').then(r => r.ok ? r.json() : null, () => null);
   if (!r) return;
-  $('game').textContent = !r.on ? 'No signal from CS2 yet.' : r.name ? `Watching ${r.name}.` : 'CS2 is connected.';
+  $('game').textContent = !r.on ? 'No signal from CS2' : r.name ? `Watching ${r.name}` : 'CS2 connected';
   const next = JSON.stringify([r.unknown, feeds.map(f => [f.stream, f.name])]);
   if (next === asked || $('unknown').contains(document.activeElement)) return;
   asked = next;
@@ -52,6 +52,7 @@ async function game() {
 }
 refresh();
 
+$('all').onclick = () => copy(feeds.map(f => `${f.name}\t${link(f.stream)}`).join('\n'), feeds.length === 1 ? 'Link' : `${feeds.length} links`);
 $('file').onclick = async () => {
   const r = await ask('/file').catch(() => null);
   if (!r?.ok) return toast('That didn’t work. Try again.');
