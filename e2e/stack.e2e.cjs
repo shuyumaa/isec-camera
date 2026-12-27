@@ -18,7 +18,7 @@ function totp(secret) {
 }
 async function until(fn, ms = 30000, what = 'condition') {
   const end = Date.now() + ms;
-  for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + what); await sleep(500); }
+  for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + (typeof what === 'function' ? what() : what)); await sleep(500); }
 }
 let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
 /** One Binding request to the published port; resolves with the address STUN saw, or null. */
@@ -181,11 +181,13 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   }
   ok('an ace in the game saves a clip of every camera');
 
-  // A slow test machine encodes fewer frames, and the board has to say so.
+  // A slow test machine sends a worse picture, and the board has to say so, and why. No picture data or open developer tools is a failure.
+  const { feedStatus } = await import('../control/public/board-core.js'), last = {};
   await until(async () => {
-    const said = (await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent()).trim(), { fps } = await live(a.player.id) ?? {};
-    return said === (fps > 0 && fps < 20 ? 'Low frame rate' : 'Live');
-  }, 10000, 'board says Live, or Low frame rate when it is');
+    last.live = await live(a.player.id) ?? null;
+    last.said = (await page.locator('#board tr', { hasText: 'E2E Player' }).locator('.status').textContent({ timeout: 2000 })).trim();
+    return last.live?.width && !last.live.tools && last.said === feedStatus(last.live, Date.now()).label;
+  }, 10000, () => `board says what the live data means, last seen ${JSON.stringify(last)}`);
   ok('grid plays straight from the player over DTLS-SRTP, and the board shows it');
 
   const single = await view(vAll.token, a.player.stream);
