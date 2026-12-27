@@ -349,7 +349,7 @@ async function stats() {
   }
   const rep = await from.getStats().catch(() => null);
   if (!rep || !live || !stream || from !== measurable()) return;
-  let out = null, pair = null, camera, share = 0; const codecs = new Map();
+  let out = null, pair = null, camera, share = 0, relay; const codecs = new Map();
   rep.forEach(r => {
     if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
     if (r.type === 'media-source') camera = r.framesPerSecond;
@@ -358,6 +358,7 @@ async function stats() {
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
   });
   if (!out) return;
+  if (pair) relay = [pair.localCandidateId, pair.remoteCandidateId].some(id => rep.get(id)?.candidateType === 'relay');
   // A new view starts small for a few seconds while the browser finds out what the network can carry: no news for admins.
   if (measured !== from) { measured = from; lastTs = 0; lastReport = Date.now(); }
   const kbps = lastTs && out.timestamp > lastTs && out.bytesSent >= lastBytes ? Math.round(((out.bytesSent - lastBytes) * 8) / (out.timestamp - lastTs)) : null;
@@ -370,7 +371,7 @@ async function stats() {
     why = { cpu: 'device', bandwidth: 'upload', slow: 'upload', loss: 'network', dim: 'camera' }[k];
     if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
-  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why);
+  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why, relay);
 }
 
 function showStats(w, h, fps, kbps = null, codec = '–') {
@@ -381,10 +382,10 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
   ui.codec.textContent = codec.replace('video/', '');
 }
 
-function report(width, height, fps, kbps, why) {
+function report(width, height, fps, kbps, why, relay) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, relay, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));

@@ -242,6 +242,10 @@ On a player's page:
 - **Android:** Chrome.
 - Turn the phone sideways, put it on a tripod and plug it in.
 
+### The report on a match
+
+**Matches**, **Report** shows how each camera did: how long it was on air, how often and how long it was off, its frame rate and speed, and whether the picture came directly or through the server. Whoever had trouble is at the top, with what their page said was wrong and in how many earlier matches it was the same. It covers players on a station, and is deleted after 90 days.
+
 ## Security
 
 - Video is encrypted with DTLS-SRTP between the two browsers. Offers and answers that ask for anything but one encrypted video stream and one mic are refused.

@@ -25,7 +25,7 @@ export function createHistory(ctx: () => Ctx) {
     page: (before?: number) => ctx().db.history(before ?? Number.MAX_SAFE_INTEGER, PAGE),
     sweep(now = Date.now()) {
       if (now - swept < 3600_000) return;
-      swept = now; ctx().db.forgetHistory(now - KEEP_MS);
+      swept = now; ctx().db.forgetHistory(now - KEEP_MS); ctx().db.forgetReports(now - KEEP_MS);
       const days = this.forget();
       if (days) ctx().db.forgetRemoved(now - days * DAY);
     },

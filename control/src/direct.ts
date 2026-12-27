@@ -153,6 +153,8 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       const rev = v.rev + 1;
       return ask(st, id, { hash: viewerHash, sdp, wish, rev }, code => unanswered(st.views.get(id), rev, code), signal);
     },
+    /** Whether that view was asked for in a small size. */
+    small: (stream: string, id: string) => !!stations.get(stream)?.views.get(id)?.wish.small,
     /** A null sdp refuses the view. */
     answer(stream: string, player: string, id: string, sdp: string | null, rev = 0): boolean {
       const st = stations.get(stream), v = st?.views.get(id);

@@ -23,7 +23,7 @@ ok "a new admin's authenticator secret is sealed" '[[ -n $secret && $(db "select
 ok "no admin without DATA_KEY" '! printf "a password of mine\n" | DB_PATH=$T/volume/isec-camera.db DATA_KEY= node "$HERE/../control/dist/cli.js" create-admin eve > "$T/said" 2>&1 && [[ $(db "select count(*) from admins") == 1 ]]'
 
 printf 'a password of mine\n' | DB_PATH=$T/volume/isec-camera.db DATA_KEY=$KEY node "$HERE/../control/dist/cli.js" reset-admin sean > "$T/said" 2>/dev/null
-ok "a lost authenticator is replaced from the command line" '[[ -n $secret && -n $(sed -n "s/^ *secret: //p" "$T/said") && $(sed -n "s/^ *secret: //p" "$T/said") != "$secret" && $(db "select count(*) from admins where totp_secret like \"sealed:%\"") == 1 ]]'
+ok "a lost authenticator is replaced from the command line" '[[ -n $secret && -n $(sed -n "s/^ *secret: //p" "$T/said") && $(sed -n "s/^ *secret: //p" "$T/said") != "$secret" && $(db "select count(*) from admins") == 1 && $(db "select totp_secret from admins") == sealed:* ]]'
 ok "and only of an admin there is" '! printf "a password of mine\n" | DB_PATH=$T/volume/isec-camera.db DATA_KEY=$KEY node "$HERE/../control/dist/cli.js" reset-admin eve > "$T/said" 2>&1 && [[ $(db "select count(*) from admins") == 1 ]]'
 
 run daily; first=$(files daily)

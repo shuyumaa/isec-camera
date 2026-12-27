@@ -138,7 +138,9 @@ export function directRoutes(ctx: Ctx) {
         if (!known || !allowed()) return reply.code(403).send();
         if (!isId(id) || !isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
         try {
-          const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wishOf(req.query), disconnected(reply));
+          const wish = wishOf(req.query), before = ctx.direct.small(stream, id);
+          const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wish, disconnected(reply));
+          if (before === !!wish.small) ctx.reports.repaired(stream);   // not just another size
           return allowed() ? reply.type('application/sdp').send(sdp) : reply.code(403).send();
         } catch (e) {
           if (e instanceof DirectError) return reply.code(e.code).send();

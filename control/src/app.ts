@@ -17,6 +17,7 @@ import { faceRoutes } from './routes/face.js';
 import { createVpn } from './vpn.js';
 import { createObserver } from './observer.js';
 import { createHistory, type History } from './history.js';
+import { createReports, type Reports } from './report.js';
 import { observerRoutes } from './routes/observer.js';
 import { registerMatches } from './routes/matches.js';
 import { registerSettings } from './routes/settings.js';
@@ -43,6 +44,7 @@ export interface Ctx {
   isec: Isec; faces: Faces; ops: Ops; vpn: ReturnType<typeof createVpn>;
   observer: ReturnType<typeof createObserver>;
   history: History;
+  reports: Reports;
 }
 /** The stream's link or player changed: end its station and every view of it. */
 export function dropStream(ctx: Ctx, stream: string) { ctx.reported.delete(stream); ctx.direct.drop(stream); }
@@ -72,7 +74,7 @@ export function makeCtx(db: Db, cfg: Config, engine?: Engine, get?: typeof fetch
     loginKnown: createGate(1, 4),   // kept free for browsers that have signed in before
     isec: createIsec({ origin: cfg.isecOrigin, secret: cfg.isecSecret, saved: db.setting('feed'), save: raw => db.setSetting('feed', raw), ...(get ? { fetch: get } : {}) }),
     faces: createFaces(() => ctx, engine), ops: createOps(cfg.opsDir), vpn: createVpn(() => ctx),
-    observer: createObserver(() => ctx), history: createHistory(() => ctx),
+    observer: createObserver(() => ctx), history: createHistory(() => ctx), reports: createReports(() => ctx),
   };
   return ctx;
 }
@@ -122,7 +124,7 @@ export async function buildApp(opts: { db: Db; cfg: Config; ctx?: Ctx }): Promis
   await app.register(directRoutes(ctx));
   await app.register(faceRoutes(ctx));
   await app.register(observerRoutes(ctx));
-  app.addHook('preClose', async () => { ctx.direct.close(); ctx.observer.close(); ctx.faces.close(); });   // don't make shutdown wait out held polls
+  app.addHook('preClose', async () => { ctx.reports.flush(); ctx.direct.close(); ctx.observer.close(); ctx.faces.close(); });   // don't make shutdown wait out held polls
   return app as unknown as FastifyInstance & { ctx: Ctx };
 }
 

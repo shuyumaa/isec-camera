@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS consents (player_id TEXT NOT NULL, device TEXT NOT NU
 CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS history_at ON history (at);
 CREATE TABLE IF NOT EXISTS tests (player_id TEXT PRIMARY KEY, at INTEGER NOT NULL, report TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reports (match_id TEXT NOT NULL, who TEXT NOT NULL, at INTEGER NOT NULL, report TEXT NOT NULL, PRIMARY KEY (match_id, who));
 CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `;
 
@@ -242,6 +243,13 @@ export function openDb(path: string) {
     didLately(who: string, text: string, since: number): boolean { return !!q('SELECT 1 FROM history WHERE at>? AND who=? AND text=? LIMIT 1').get(since, who, text); },
     history(before: number, limit: number): { id: number; at: number; who: string; text: string }[] { return (q('SELECT id,at,who,text FROM history WHERE id<? ORDER BY id DESC LIMIT ?').all(before, limit) as Row[]).map(r => ({ id: r.id, at: r.at, who: r.who, text: r.text })); },
     forgetHistory(until: number) { q('DELETE FROM history WHERE at<?').run(until); },
+    // how cameras did in a match: see report.ts. `who`: the player's id on ISEC, or here
+    saveReport(match: string, who: string, at: number, report: string) { q('INSERT INTO reports (match_id,who,at,report) VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET at=excluded.at, report=excluded.report').run(match, who, at, report); },
+    reports: (match: string) => q('SELECT who, at, report FROM reports WHERE match_id=?').all(match) as { who: string; at: number; report: string }[],
+    /** Their earlier matches, the last ones first. */
+    reportsOf: (who: string, before: number, most: number) => q('SELECT report FROM reports WHERE who=? AND at<? ORDER BY at DESC LIMIT ?').all(who, before, most) as { report: string }[],
+    reportedMatches: () => new Set((q('SELECT DISTINCT match_id FROM reports').all() as Row[]).map(r => r.match_id as string)),
+    forgetReports(until: number) { q('DELETE FROM reports WHERE at<?').run(until); },
     /** Players removed before this, and all that names them: what they agreed to, and their Steam account. PDs whose access ended by then too. */
     forgetRemoved(until: number) {
       tx(() => {

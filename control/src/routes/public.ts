@@ -25,11 +25,12 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx) {
     const p = isToken(b.token) ? ctx.db.playerByTokenHash(hashToken(b.token)) : undefined;
     if (!ctx.limit.stats.hit(p?.id, req.ip)) return reply.code(429).send();
     const width = int(b.width, 1, 8192), height = int(b.height, 1, 8192), fps = int(b.fps, 0, 240);
-    const { kbps, why, tools } = b, camera = cameraName(b.camera);
+    const { kbps, why, tools, relay } = b, camera = cameraName(b.camera);
     if (width === null || height === null || fps === null || (kbps !== undefined && !(Number.isInteger(kbps) && kbps >= 0 && kbps <= 100_000))) return reply.code(400).send();
-    if (camera === null || (why !== undefined && !WHY.includes(why)) || (tools !== undefined && typeof tools !== 'boolean')) return reply.code(400).send();
+    if (camera === null || (why !== undefined && !WHY.includes(why)) || [tools, relay].some(x => x !== undefined && typeof x !== 'boolean')) return reply.code(400).send();
     if (!p) return reply.code(404).send();
     ctx.reported.set(p.stream, { at: Date.now(), width, height, fps, ...(kbps === undefined ? {} : { kbps }), ...(why === undefined ? {} : { why }), ...(camera ? { camera } : {}), ...(tools ? { tools } : {}) });
+    ctx.reports.sent(p, { width, height, fps, kbps, why, relay });
     if (tools) ctx.history.once(p.name, 'Opened developer tools while live');
     return reply.code(204).send();
   });

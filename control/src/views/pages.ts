@@ -103,7 +103,10 @@ export function matchesPage(o: Signed): Safe {
 <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Team or event" aria-label="Find a team or event" autocomplete="off"></label></div>
 <div class="card"><table id="matches" aria-label="Matches" hidden><thead><tr><th scope="col">Match</th><th scope="col">Start</th><th scope="col">Status</th><th scope="col">Station</th></tr></thead><tbody id="rows"></tbody></table>
 <div class="empty" id="empty"><h2 id="empty-title">Loading matches…</h2></div></div>
-</main>${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['matches.js'] });
+</main>
+<dialog id="report" class="wide" aria-labelledby="report-title"><header><h2 id="report-title"></h2>${closeButton}</header>
+<table><thead><tr><th scope="col">Player</th><th scope="col">On air</th><th scope="col">Off air</th><th scope="col">Picture</th><th scope="col">Speed</th><th scope="col">Connection</th></tr></thead><tbody id="report-rows"></tbody></table></dialog>
+${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['matches.js'] });
 }
 
 export function settingsPage(o: Signed): Safe {

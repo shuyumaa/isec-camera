@@ -24,6 +24,19 @@ export function feedStatus(live, now, check, vpn, test) {
   return { label: 'Live', kind: 'live' };
 }
 
+const span = ms => { const s = Math.round(ms / 1000), m = Math.round(s / 60); return s < 60 ? `${s} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+const times = n => n === 1 ? 'Once' : `${n} times`;
+/** A camera's line in the report on a match, see src/report.ts. `found`: what to look into, and nothing the other cells say. */
+export function reportLine(r) {
+  const why = r.trouble.filter(k => SLOW[k]).map(k => SLOW[k]);
+  const found = [r.trouble.includes('gone') ? `Off air ${span(r.early)} before the others` : '', r.trouble.includes('breaks') ? `Connection broke ${r.repairs} times` : '',
+    ...why, r.trouble.includes('slow') && !why.length ? 'Low frame rate' : ''].filter(Boolean);
+  return { found: found.length || !r.trouble.length ? found : ['Went off air'], again: !r.again ? '' : r.again === 1 ? 'Also in an earlier match' : `Also in ${r.again} earlier matches`,
+    live: span(r.live), off: r.offs ? `${times(r.offs)}, ${span(r.off)}` : '–', picture: r.fps === null ? '–' : `${r.width} × ${r.height}, ${r.fps} fps`,
+    speed: r.kbps === null ? '–' : r.kbps < 1000 ? `${r.kbps} kbps` : `${(r.kbps / 1000).toFixed(1)} Mbps`,
+    path: r.relay === null ? 'Not watched' : r.relay === 0 ? 'Direct' : r.relay === 1 ? 'Through the server' : 'Both' };
+}
+
 export const stationOf = p => p.seat ? p.seat.split('-')[0] : 'manual';
 // The live view reads this hash: a PD token, then the camera to show on its own.
 export const liveUrl = (origin, token, stream = '') => `${origin}/grid/#${token}${stream && '/' + stream}`;

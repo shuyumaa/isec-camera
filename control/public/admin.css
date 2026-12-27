@@ -172,6 +172,15 @@
     #matches td:last-child > span { padding: 0; }
   }
 
+  /* The report on a match: the players, worst first, and what their cameras did. */
+  #report :is(thead th, thead th:last-child) { inline-size: auto; padding-inline-start: var(--s2); }
+  #report thead th:first-child { inline-size: 32%; padding-inline-start: 0; }
+  #report tr > :first-child { padding-inline-start: 0; }
+  #report td { font-variant-numeric: tabular-nums; vertical-align: top; }
+  #report small { display: block; color: var(--text-2); font-size: inherit; font-weight: 400; }
+  #report .badge { margin-block-start: var(--s1); margin-inline-end: var(--s1); }
+  @media (max-width: 62rem) { #report tbody tr { padding-inline: 0; } #report tbody th { grid-column: 1 / -1; } }
+
   /* Settings: what it is on the left, its controls on the right */
   .setting { display: grid; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); gap: var(--s4) var(--s8); padding-block: var(--s6); border-block-start: 1px solid var(--border); }
   .board-head ~ #stale + .setting { margin-block-start: var(--s4); }

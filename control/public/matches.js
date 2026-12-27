@@ -1,3 +1,4 @@
+import { reportLine } from './board-core.js';
 import { $, api, dialogs, every, h, press, put, toast, versus, when } from './ui.js';
 // ISEC's matches, and which one is on which station.
 let data = null, filter = 'open', previous = '';
@@ -20,13 +21,26 @@ function row(m) {
     if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = 'Links stop working. Clear?'; setTimeout(() => { delete clear.dataset.armed; clear.textContent = 'Clear'; }, 5000); return; }
     try { await post({ action: 'clear' }); await refresh(); toast('Station cleared'); } catch (e) { toast(e.message); }
   };
+  const report = m.report && press(h('button', { class: 'btn ghost' }, 'Report'), () => showReport(m));
   const missing = m.status === 'completed' ? [] : [['without a photo', m.noPhoto], ['with a photo to confirm on ISEC', m.unconfirmed]].filter(([, who]) => who.length).map(([what, who]) => h('small', { title: who.join(', ') }, `${who.length} ${what}`));
   const tbd = m.ready ? '' : 'Needs players on ISEC';
   return h('tr', {},
     h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ')), ...missing),
     h('td', { 'data-title': 'Start' }, when(m.start)),
     h('td', { class: 'status' }, h('span', { class: 'badge', 'data-state': m.status === 'live' ? 'live' : null }, LABEL[m.status])),
-    h('td', { class: 'actions' }, m.status === 'completed' && !m.station ? `${m.score[0]} to ${m.score[1]}` : m.station ? [h('span', {}, `Station ${m.station} `), seat, clear] : tbd ? h('span', { class: 'muted' }, tbd) : [pick, ' ', seat]));
+    h('td', { class: 'actions' }, m.status === 'completed' && !m.station ? [h('span', {}, `${m.score[0]} to ${m.score[1]}`), report || null] : m.station ? [h('span', {}, `Station ${m.station} `), report || null, seat, clear] : tbd ? h('span', { class: 'muted' }, tbd) : [pick, ' ', seat]));
+}
+
+/** How the cameras did. Whoever had trouble comes first. */
+async function showReport(m) {
+  const { players } = await api('GET', `/api/matches/${encodeURIComponent(m.id)}/report`);
+  put($('report-title'), versus(m));
+  $('report-rows').replaceChildren(...players.sort((a, b) => Number(!!b.trouble.length) - Number(!!a.trouble.length)).map(p => {
+    const r = reportLine(p), cell = (title, text) => h('td', { 'data-title': title }, text);
+    return h('tr', {}, h('th', { scope: 'row' }, h('strong', {}, p.name), h('small', {}, p.team ?? p.seat), ...r.found.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x)), r.again ? h('small', {}, r.again) : null),
+      cell('On air', r.live), cell('Off air', r.off), cell('Picture', r.picture), cell('Speed', r.speed), cell('Connection', r.path));
+  }));
+  $('report').showModal();
 }
 
 function render() {
