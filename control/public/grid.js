@@ -7,7 +7,8 @@ import { createMemory, createRouter, waysFor } from './route.js';
 import { headCentre } from './avatar-core.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 import { createClips, titleOf } from './clips-core.js';
-import { createRecording, dayFolder, pickTypes, testFolder } from './record-core.js';
+import { createRecording, dayFolder, pickTypes, testFolder, time } from './record-core.js';
+import { timeline, writeText } from './timeline-core.js';
 
 const KEY = 'grid-access', GRACE_MS = 60_000, AWAY_MS = 5 * 60_000;
 // The observer often comes back to somebody they just left, so that picture stays large for a while.
@@ -50,7 +51,7 @@ const el = (tag, ...children) => { const e = document.createElement(tag); e.appe
 const button = (text, run) => Object.assign(el('button', text), { type: 'button', onclick: run });
 
 // ---- recording and clips: every camera shown here, into a folder on this computer ----
-let recording = null, clips = null, since = 0, clock = 0;
+let recording = null, clips = null, since = 0, clock = 0, line = async () => {}, lined = [], listening = false, heardOf = null;
 const bar = el('div'), said = () => Object.assign(el('p'), { role: 'status' });
 const record = button('Record', () => recording ? stopRecording() : startRecording()), told = said();
 const clip = button('Clip reactions', () => clips ? stopClips() : startClips()), clipNow = button('Clip now', () => { clips?.save('Clip'); note(clipping, 'Saving…'); }), clipping = said();
@@ -78,18 +79,22 @@ async function startRecording() {
   const to = await choose(told);
   record.disabled = false;
   if (!to) return;
-  recording = createRecording({ folder: to.day, types: pickTypes(), onProblem: why => { ended(); note(told, PROBLEMS[why], true); } });
-  since = Date.now(); clock = setInterval(tick, 1000);
+  recording = createRecording({ folder: to.day, types: pickTypes(), onProblem: why => { ended(); line(); note(told, PROBLEMS[why], true); } });
+  const mine = recording, name = `Timeline ${time(new Date())}`, marks = lined = [];
+  // Written again every minute, so that a crash leaves one that is nearly complete.
+  line = () => writeText(to.day, `${name}.xml`, timeline({ name, clips: mine.clips(), marks })).catch(() => {});
+  events();
+  let saved = since = Date.now(); clock = setInterval(tick, 1000);
   record.textContent = 'Stop recording'; document.body.toggleAttribute('data-recording', true); document.title = `Recording – ${TITLE}`;
   for (const t of tiles.values()) t.taped();
   tick();
-  function tick() { const s = Math.floor((Date.now() - since) / 1000), n = recording.count(); note(told, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${n} camera${n === 1 ? '' : 's'}, saved to ${to.name}`); }
+  function tick() { if (Date.now() - saved >= 60_000) { saved = Date.now(); line(); } const s = Math.floor((Date.now() - since) / 1000), n = recording.count(); note(told, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${n} camera${n === 1 ? '' : 's'}, saved to ${to.name}`); }
 }
 function ended() { clearInterval(clock); recording = null; record.textContent = 'Record'; document.body.toggleAttribute('data-recording', false); document.title = TITLE; }
 async function stopRecording() {
-  const last = recording;
+  const last = recording, write = line;
   ended(); record.disabled = true; note(told, 'Saving…');
-  await last.stop();
+  await last.stop(); await write();
   record.disabled = false; if (!told.hasAttribute('data-wrong')) note(told, 'Saved.');
 }
 async function startClips() {
@@ -97,19 +102,27 @@ async function startClips() {
   const to = await choose(clipping);
   clip.disabled = false;
   if (!to) return;
-  const mine = clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onSaved: name => note(clipping, `Saved ${name}`) });
+  clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onSaved: name => note(clipping, `Saved ${name}`) });
   clip.textContent = 'Stop clips'; clipNow.hidden = false;
   for (const t of tiles.values()) t.taped();
-  note(clipping, 'Waiting for CS2');
-  // Aces and clutches, from the file for CS2 that follows the observer too.
-  for (let after = '', on = false; clips === mine;) {
-    const r = await fetch(`/api/observer/moments?after=${after}`, { headers: { Authorization: 'Bearer ' + link?.token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) }).then(r => r.ok ? r.json() : null, () => null);
-    if (clips !== mine) return;
+  note(clipping, 'Waiting for CS2'); heardOf = () => note(clipping, `Saves aces and clutches to ${to.name}`);
+  events();
+}
+/** Aces, clutches and rounds, from the file for CS2 that follows the observer too: for the clips, and for the marks of a recording. */
+async function events() {
+  if (listening) return;
+  listening = true;
+  for (let after = ''; tapes().length;) {
+    const r = await fetch(`/api/observer/moments?rounds=1&after=${after}`, { headers: { Authorization: 'Bearer ' + link?.token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) }).then(r => r.ok ? r.json() : null, () => null);
     if (!r) { await new Promise(next => setTimeout(next, 2000)); continue; }
-    if (r.on && !on) note(clipping, `Saves aces and clutches to ${to.name}`);
-    on ||= r.on; after = r.last;
-    for (const m of r.moments) { mine.save(titleOf(m)); note(clipping, 'Saving…'); }
+    if (r.on && clips) { heardOf?.(); heardOf = null; }
+    after = r.last;
+    for (const m of r.moments) {
+      lined.push({ at: Date.now() - m.ago, name: m.kind === 'round' ? `Round ${m.n}` : titleOf(m) });
+      if (clips && m.kind !== 'round') { clips.save(titleOf(m)); note(clipping, 'Saving…'); }
+    }
   }
+  listening = false;
 }
 function clipsOff() { clips = null; clip.textContent = 'Clip reactions'; clipNow.hidden = true; }
 async function stopClips() { const last = clips; clipsOff(); note(clipping, ''); await last.stop(); }

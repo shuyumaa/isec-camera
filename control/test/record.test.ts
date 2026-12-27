@@ -68,6 +68,15 @@ describe('recording', () => {
     for (const parts of d.files.values()) expect(parts!.reduce((n, b) => n + b.size, 0)).toBe(110);
     expect(FakeRecorder.all[1]!.options.videoBitsPerSecond).toBeGreaterThan(FakeRecorder.all[0]!.options.videoBitsPerSecond);
   });
+  it('knows which files there are, of whom, and from when to when', async () => {
+    const d = disk(); let t = 0;
+    const { rec } = make(d.dir, { now: () => new Date(+NOW + t) });
+    rec.add('a', 'Ana', media(), 480); await settle(); FakeRecorder.all[0]!.data(5); await settle();
+    t = 4000; expect(rec.clips()).toEqual([{ camera: 'a', file: 'Ana 19-05-09.mp4', from: +NOW, to: +NOW + 4000 }]);   // still going on
+    t = 9000; rec.remove('a'); await settle(); t = 20_000;
+    expect(rec.clips()).toEqual([{ camera: 'a', file: 'Ana 19-05-09.mp4', from: +NOW, to: +NOW + 9000 }]);
+    rec.add('b', 'Ben', media(), 480); expect(rec.clips()).toHaveLength(1);   // nothing of Ben is there yet
+  });
   it('starts a new file every few minutes without a gap', async () => {
     vi.useFakeTimers();
     try {

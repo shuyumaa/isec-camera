@@ -30,6 +30,7 @@ export async function testFolder(folder) {
  */
 export function createRecording({ folder, types, onProblem, Recorder = globalThis.MediaRecorder, now = () => new Date(), segmentMs = SEGMENT_MS, maxWaiting = MAX_WAITING }) {
   const cameras = new Map(), files = new Set(), names = new Set();   // cameras: id → { name, media, height, take, timer }
+  const made = [];   // { camera, file, from, to }, `to` once it has ended
   let over = false, held = false, waiting = 0, format = 0;
 
   function fail(why) { if (!over) { halt(); onProblem(why); } }
@@ -49,11 +50,12 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
   function take(id, camera) {
     const type = types[format], high = camera.height >= 720, at = now();
     const recorder = new Recorder(camera.media, { mimeType: type, videoBitsPerSecond: high ? 4_000_000 : camera.height >= 480 ? 2_000_000 : 1_200_000, audioBitsPerSecond: 96_000 });
+    const entry = { camera: id, file: '', from: +at, to: 0 };
     let target, size = 0, broken = false, last = Promise.resolve();
     const write = blob => {
       waiting += blob.size; size += blob.size;
       last = last.then(async () => {
-        try { target ??= await newFile(camera.name, at, type); await target.out.write(blob); } finally { waiting -= blob.size; }
+        try { if (!target) { target = await newFile(camera.name, at, type); entry.file = target.file; made.push(entry); } await target.out.write(blob); } finally { waiting -= blob.size; }
       });
       last.catch(e => fail(problemOf(e)));
       if (waiting > maxWaiting) fail('slow');
@@ -62,6 +64,7 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
       recorder.addEventListener('dataavailable', e => { if (e.data.size) write(e.data); });
       recorder.addEventListener('error', () => { broken = true; });
       recorder.addEventListener('stop', () => {
+        entry.to = +now();
         // What was written before a failure is still worth keeping.
         last.catch(() => {}).then(() => target?.out.close()).catch(e => fail(problemOf(e))).then(resolve);
         if (over || cameras.get(id) !== camera || camera.take !== mine) return;
@@ -106,6 +109,8 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     resized(id, height) { const c = cameras.get(id); if (c) { c.height = height ?? c.height; next(id, c); } },
     remove,
     count: () => cameras.size,
+    /** Every file there is so far, and which part of the time it holds. */
+    clips: () => made.map(c => ({ ...c, to: c.to || +now() })),
     /** While held, no file ends because of its length. */
     hold(on) { held = on; },
     /** Ends every file here and goes on in new ones. Resolves when those that ended are complete. */

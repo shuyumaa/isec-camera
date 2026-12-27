@@ -9,7 +9,7 @@ import { createMoments, type Moment } from './moments.js';
 const SILENT_MS = 35_000, HOLD_MS = 10_000, SEEN_MAX = 20, WAITERS_MAX = 8, MOMENTS_MAX = 20, PLAY_MS = 12_000;
 export const STEAM_ID = /^\d{17}$/;
 type Seen = { steamid: string; name: string };
-type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void>; rounds: number; /** One is being played. */ round: boolean; game: ReturnType<typeof createMoments>; moments: (Moment & { id: number })[]; clips: Set<() => void> };
+type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void>; rounds: number; /** One is being played. */ round: boolean; game: ReturnType<typeof createMoments>; moments: (Moment & { id: number })[]; /** The beginning of each round. */ starts: { id: number; n: number }[]; clips: Set<() => void> };
 type Named = { stream: string; name: string; who: string; live: boolean };
 
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -34,7 +34,7 @@ export function createObserver(ctx: () => Ctx) {
   const mac = (viewer: string) => createHmac('sha256', ctx().cfg.dataKey).update('observer:' + viewer).digest('base64url');
   const state = (viewer: string) => {
     let s = states.get(viewer);
-    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set(), rounds: 0, round: false, game: createMoments(), moments: [], clips: new Set() });
+    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set(), rounds: 0, round: false, game: createMoments(), moments: [], starts: [], clips: new Set() });
     return s;
   };
   const wake = (waiters: Set<() => void>) => { for (const go of [...waiters]) go(); };
@@ -58,9 +58,11 @@ export function createObserver(ctx: () => Ctx) {
       if (body?.allplayers) s.rounds = now;
       const round = body?.map?.phase === 'live' && body?.round?.phase === 'live', turned = round !== s.round;
       s.round = round;
+      const next = () => Math.max(now, (s.moments.at(-1)?.id ?? 0) + 1, (s.starts.at(-1)?.id ?? 0) + 1);
+      if (turned && round && Number.isInteger(body.map.round)) { s.starts.push({ id: next(), n: body.map.round + 1 }); s.starts.splice(0, s.starts.length - MOMENTS_MAX); wake(s.clips); }
       const fresh = s.game.feed(body);
       if (fresh.length) {
-        for (const m of fresh) s.moments.push({ ...m, id: Math.max(now, (s.moments.at(-1)?.id ?? 0) + 1) });
+        for (const m of fresh) s.moments.push({ ...m, id: next() });
         s.moments.splice(0, s.moments.length - MOMENTS_MAX); wake(s.clips);
       }
       if (seen) { s.seen.delete(seen.steamid); s.seen.set(seen.steamid, seen.name); if (s.seen.size > SEEN_MAX) s.seen.delete(s.seen.keys().next().value!); }
@@ -75,11 +77,11 @@ export function createObserver(ctx: () => Ctx) {
       const find = finder(players), last = s.moments.at(-1);
       return { on, round: s.round, /** Who has just had an ace or a clutch. */ best: (last && now - last.id < PLAY_MS && find(last)?.stream) || null, name: s.now?.name ?? null, stream: (s.now && find(s.now)?.stream) ?? null, unknown: [...s.seen].map(([steamid, name]) => ({ steamid, name })).filter(x => !find(x)) };
     },
-    /** Aces and clutches since the one with the id `after`, or with none only where to go on from. `on`: CS2 reports the rounds. */
-    moments(viewer: string, players: Named[], after: number | undefined, now = Date.now()) {
-      const s = states.get(viewer), find = finder(players);
-      return { on: !!s && now - s.rounds < SILENT_MS, last: s?.moments.at(-1)?.id ?? after ?? now - 1,
-        moments: after === undefined ? [] : (s?.moments ?? []).filter(m => m.id > after).map(({ id, kind, versus, steamid, name }) => { const p = find({ steamid, name }); return { id, kind, versus, name: p?.name ?? name, stream: p?.stream ?? null }; }) };
+    /** Aces and clutches since the one with the id `after`, or with none only where to go on from. `on`: CS2 reports the rounds. `rounds`: when they began, too. */
+    moments(viewer: string, players: Named[], after: number | undefined, rounds = false, now = Date.now()) {
+      const s = states.get(viewer), find = finder(players), starts = rounds && after !== undefined ? (s?.starts ?? []).filter(r => r.id > after).map(({ id, n }) => ({ id, kind: 'round', n, ago: now - id })) : [];
+      return { on: !!s && now - s.rounds < SILENT_MS, last: Math.max(s?.moments.at(-1)?.id ?? 0, s?.starts.at(-1)?.id ?? 0) || (after ?? now - 1),
+        moments: after === undefined ? [] : [...(s?.moments ?? []).filter(m => m.id > after).map(({ id, kind, versus, steamid, name }) => { const p = find({ steamid, name }); return { id, kind, versus, name: p?.name ?? name, stream: p?.stream ?? null, ago: now - id }; }), ...starts].sort((a, b) => a.id - b.id) };
     },
     /** Resolves when somebody else is watched, or at a `clips` moment, or after a while. False if too many wait already. */
     wait(viewer: string, gone: AbortSignal, what: 'waiters' | 'clips' = 'waiters'): Promise<boolean> {

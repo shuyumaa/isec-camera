@@ -18,9 +18,9 @@ function disk(room = Infinity) {
   return { dir, dirs };
 }
 /** From second to second, of each file in a folder. */
-const spans = async (files: Record<string, Blob[]>) => Object.fromEntries(await Promise.all(Object.entries(files).map(async ([n, parts]) => { const all = (await new Blob(parts).text()).split(';').filter(Boolean).map(x => x.split(':')[1]!.split('-').map(Number)); return [n, [all[0]![0], all.at(-1)![1]]]; })));
+const spans = async (files: Record<string, Blob[]>) => Object.fromEntries(await Promise.all(Object.entries(files).filter(([n]) => n.endsWith('.mp4')).map(async ([n, parts]) => { const all = (await new Blob(parts).text()).split(';').filter(Boolean).map(x => x.split(':')[1]!.split('-').map(Number)); return [n, [all[0]![0], all.at(-1)![1]]]; })));
 const media = (id: string) => ({ id, active: true });
-const make = (d = disk()) => { const problems: string[] = [], saved: string[] = []; return { ...d, problems, saved, clips: createClips({ folder: d.dir, types: ['video/mp4'], Recorder: FakeRecorder, onProblem: (p: string) => problems.push(p), onSaved: (t: string) => saved.push(t) }) }; };
+const make = (d = disk()) => { const problems: string[] = [], saved: string[] = [], lines: any[] = []; return { ...d, problems, saved, lines, clips: createClips({ folder: d.dir, types: ['video/mp4'], Recorder: FakeRecorder, onProblem: (p: string) => problems.push(p), onSaved: (t: string) => saved.push(t), timeline: ({ name, clips, marks }: any) => { lines.push([name, clips.map((c: any) => [c.camera, (c.from - T0) / 1000, (c.to - T0) / 1000]), marks.map((m: any) => [m.name, (m.at - T0) / 1000])]); return ''; } }) }; };
 const s = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
 
 describe('clips of a moment', () => {
@@ -34,6 +34,7 @@ describe('clips of a moment', () => {
     expect(Object.keys(c.dirs)).toEqual(['19-05-25 Kestrel ace']); expect(c.saved).toEqual(['19-05-25 Kestrel ace']);
     expect(await spans(c.dirs['19-05-25 Kestrel ace']!)).toEqual({ 'M1-A1 Kestrel 19-05-00.mp4': [0, 33], 'M1-B1 Moss 19-05-00.mp4': [0, 33] });
     expect(FakeRecorder.on).toBe(2);   // and it goes on
+    expect(c.lines).toEqual([['19-05-25 Kestrel ace', [['a', 0, 33], ['b', 0, 33]], [['Kestrel ace', 25]]]]);
   });
   it('come with the file before when the moment is at the start of one, and are never cut at the moment', async () => {
     const c = make(); c.clips.add('a', 'Kestrel', media('a'), 480);

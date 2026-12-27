@@ -39,10 +39,10 @@ export function observerRoutes(ctx: Ctx) {
 
     /** Aces and clutches, for the view that saves clips of them. With `after`, once there is a new one. */
     app.get('/api/observer/moments', async (req, reply) => {
-      const v = viewer(req), sent = (req.query as Record<string, unknown>).after, after = sent && Number.isSafeInteger(Number(sent)) ? Number(sent) : undefined;
+      const v = viewer(req), { after: sent, rounds } = req.query as Record<string, unknown>, after = sent && Number.isSafeInteger(Number(sent)) ? Number(sent) : undefined;
       if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
       if (!v) return reply.code(403).send();
-      const look = () => ctx.observer.moments(v.id, players(v.scope), after);
+      const look = () => ctx.observer.moments(v.id, players(v.scope), after, rounds === '1');
       if (after !== undefined && !look().moments.length && !await ctx.observer.wait(v.id, disconnected(reply), 'clips')) return reply.code(503).send();
       return look();
     });
