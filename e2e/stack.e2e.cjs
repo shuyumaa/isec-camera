@@ -392,7 +392,7 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
   await until(async () => (await live(nosy.player.id))?.tools, 15000, 'the board says so');
   assert.deepEqual(await desk.evaluate(() => [document.querySelector('#state').dataset.state, document.querySelector('#cover').hidden]), ['live', false], 'the camera stays live, under a cover');
-  await desk.click('#go'); await desk.reload();
+  await desk.reload();
   await says(desk, '#cover', 'Close the developer tools', 'before going live they close the page');
   await until(async () => new URL(desk.url()).pathname === '/closed', 5000, 'on a page with none of its files');
   assert.deepEqual(await desk.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /player|setup/.test(n))), []);
