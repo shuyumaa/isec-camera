@@ -1,0 +1,4 @@
+# GitHub’s machines hold 127.0.0.2:443 themselves, so the tests take port 443 on 127.0.0.1 alone.
+services:
+  front:
+    ports: !override ["127.0.0.1:443:443/tcp"]
