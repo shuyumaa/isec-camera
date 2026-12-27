@@ -55,7 +55,7 @@ export function pdPage(): Safe {
 <p id="wait" role="status">Loading cameras…</p>
 <div id="ready" hidden>
 <ol class="steps">
-<li><div><h2>Save the scenes</h2><p>One for all cameras, one per team and one per player.</p></div><button id="save" class="btn lg">Save OBS scenes</button></li>
+<li><div><h2>Save the scenes</h2><p>One for all cameras, one per team and one per player.</p><label class="choice"><input type="checkbox" id="auto">Between rounds, <strong>Observed player</strong> shows whoever is talking</label></div><button id="save" class="btn lg">Save OBS scenes</button></li>
 <li><div><h2>Import them</h2><p>In OBS: <strong>Scene Collection</strong>, <strong>Import</strong>. Choose the file, then pick <strong>ISEC Camera</strong> in the same menu.</p></div></li>
 <li><div><h2>Set the video</h2><p><strong>Settings</strong>, <strong>Video</strong>: both resolutions 1920 × 1080, 60 FPS.</p></div></li>
 <li><div><h2>Follow the observer</h2><p>On the PC that spectates, put this file in <strong>Counter-Strike Global Offensive\\game\\csgo\\cfg</strong> and restart CS2. The scene <strong>Observed player</strong> then shows whoever they watch.</p><p id="game" role="status"></p><ul id="unknown" class="views"></ul></div><button id="file" class="btn secondary lg">Save CS2 file</button></li>

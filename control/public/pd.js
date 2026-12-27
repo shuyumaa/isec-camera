@@ -10,9 +10,11 @@ if (token) history.replaceState(null, '', location.pathname);
 try { if (token) sessionStorage.setItem(KEY, token); else token = sessionStorage.getItem(KEY) ?? ''; } catch { /* until a reload */ }
 
 let feeds = [], shown = '';
+/** The link for the scene that changes by itself. */
+const follows = () => link($('auto').checked ? 'auto' : 'watched');
 const link = streams => liveUrl(location.origin, token, streams);
 const row = (name, note, streams) => h('li', {}, h('div', {}, h('strong', {}, name), h('span', {}, note)),
-  h('button', { class: 'btn secondary', type: 'button', onclick: () => copy(link(streams), 'Link') }, icon('copy'), 'Copy link'));
+  h('button', { class: 'btn secondary', type: 'button', onclick: () => copy(streams ? link(streams) : follows(), 'Link') }, icon('copy'), 'Copy link'));
 
 function fail(text) { $('wait').textContent = text; $('wait').hidden = false; $('ready').hidden = $('grid').hidden = true; }
 async function refresh() {
@@ -23,7 +25,7 @@ async function refresh() {
     ({ feeds } = await r.json());
     if (feeds.length) {
       const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team]));
-      if (next !== shown) $('views').replaceChildren(row('Observed player', '', 'watched'), ...teams.map(t => row(t.name, 'Team', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
+      if (next !== shown) $('views').replaceChildren(row('Observed player', '', ''), ...teams.map(t => row(t.name, 'Team', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
       shown = next;
       $('grid').href = link(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
     } else fail('No players yet. This page fills in by itself.');
@@ -57,7 +59,7 @@ $('file').onclick = async () => {
 };
 $('save').onclick = () => {
   const scenes = sceneCollection(feeds.map(f => ({ name: f.name, url: link(f.stream) })),
-    teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), link('watched'));
+    teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), follows());
   save(new Blob([JSON.stringify(scenes, null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
   toast('Scenes saved');
 };

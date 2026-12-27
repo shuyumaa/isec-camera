@@ -26,13 +26,14 @@ export function observerRoutes(ctx: Ctx) {
       return reply.code(200).send();
     });
 
-    /** Who is watched now. With `was`, once that is somebody else. */
+    /** Who is watched now. With `was`, once that is somebody else, and with `round` too, once a round starts or ends. */
     app.get('/api/observer', async (req, reply) => {
-      const v = viewer(req), was = (req.query as Record<string, unknown>).was;
+      const v = viewer(req), { was, round } = req.query as Record<string, unknown>;
       if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
       if (!v) return reply.code(403).send();
       const look = () => ctx.observer.look(v.id, players(v.scope));
-      if (typeof was === 'string' && was === (look().stream ?? '') && !await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).send();
+      const now = look();
+      if (typeof was === 'string' && was === (now.stream ?? '') && (round === undefined || round === String(now.round ?? false)) && !await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).send();
       return look();
     });
 

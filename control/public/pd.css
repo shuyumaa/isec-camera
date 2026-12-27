@@ -9,6 +9,8 @@
   .steps { display: grid; gap: var(--s6); padding: 0; list-style: none; counter-reset: step; }
   .steps > li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: center; gap: var(--s4); counter-increment: step; }
   .steps > li::before { content: counter(step); align-self: start; display: grid; place-items: center; block-size: 2rem; border-radius: var(--r-full); background: var(--neutral); font-weight: 600; }
+  .steps .choice { display: flex; align-items: baseline; gap: var(--s2); margin-block-start: var(--s2); cursor: pointer; }
+  .steps .choice input { flex: none; inline-size: 1rem; block-size: 1rem; min-block-size: 0; translate: 0 .15rem; }
   .tips { margin-block-start: var(--s2); }
   .tips > div { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--s1) var(--s4); padding-block: var(--s3); border-block-end: 1px solid var(--border); }
   .tips dt { font-weight: 500; }

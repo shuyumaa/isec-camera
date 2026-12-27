@@ -54,6 +54,18 @@ describe('following the observer', () => {
     expect(Date.now() - at).toBeLessThan(200);
     expect((await m.look('?was=')).json().stream).toBe(a.stream);   // it missed that one
   });
+  it('says when a round is on, and who made the last play of one', async () => {
+    const m = await mk(), a = m.add('Kestrel'), foes = Object.fromEntries([6, 7, 8, 9].map(n => [steam(n), { name: 'x' + n, team: 'T', state: { health: 0 } }]));
+    const send = (phase: string, map = 'live', kills = 0) => m.app.inject({ method: 'POST', url: '/api/observer', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ provider: { steamid: steam(0) }, auth: { token: m.key },
+      map: { phase: map }, round: { phase }, allplayers: { ...foes, [steam(1)]: { name: 'Kestrel', team: 'CT', state: { health: 80, round_kills: kills } } } }) });
+    await send('freezetime'); expect((await m.look()).json()).toMatchObject({ on: true, round: false, best: null });
+    const held = m.look('?was=&round=false');
+    await sleep(30); const at = Date.now(); await send('live');
+    expect((await held).json().round).toBe(true); expect(Date.now() - at).toBeLessThan(200);
+    await send('live', 'live', 5); await send('over', 'live', 5);
+    expect((await m.look()).json()).toMatchObject({ round: false, best: a.stream });
+    await send('live', 'warmup'); expect((await m.look()).json().round).toBe(false);
+  });
   it('lets the PD say who an unknown name is, for the next match too', async () => {
     const m = await mk(), a = m.add('Kestrel', 'kes');
     await m.game({ steamid: steam(5), name: 'xX_sniper_Xx' });

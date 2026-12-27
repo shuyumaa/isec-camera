@@ -6,10 +6,10 @@ import { createMoments, type Moment } from './moments.js';
  * Whom the observer watches. CS2 on their PC tells us (Game State Integration), so that a view can follow. It knows a Steam ID and
  * the name used in the game: a player is found by the name, or by the Steam ID once the PD has said who that is.
  */
-const SILENT_MS = 35_000, HOLD_MS = 10_000, SEEN_MAX = 20, WAITERS_MAX = 8, MOMENTS_MAX = 20;
+const SILENT_MS = 35_000, HOLD_MS = 10_000, SEEN_MAX = 20, WAITERS_MAX = 8, MOMENTS_MAX = 20, PLAY_MS = 12_000;
 export const STEAM_ID = /^\d{17}$/;
 type Seen = { steamid: string; name: string };
-type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void>; rounds: number; game: ReturnType<typeof createMoments>; moments: (Moment & { id: number })[]; clips: Set<() => void> };
+type State = { at: number; now: Seen | null; seen: Map<string, string>; waiters: Set<() => void>; rounds: number; /** One is being played. */ round: boolean; game: ReturnType<typeof createMoments>; moments: (Moment & { id: number })[]; clips: Set<() => void> };
 type Named = { stream: string; name: string; who: string; live: boolean };
 
 const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -34,7 +34,7 @@ export function createObserver(ctx: () => Ctx) {
   const mac = (viewer: string) => createHmac('sha256', ctx().cfg.dataKey).update('observer:' + viewer).digest('base64url');
   const state = (viewer: string) => {
     let s = states.get(viewer);
-    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set(), rounds: 0, game: createMoments(), moments: [], clips: new Set() });
+    if (!s) states.set(viewer, s = { at: 0, now: null, seen: new Map(), waiters: new Set(), rounds: 0, round: false, game: createMoments(), moments: [], clips: new Set() });
     return s;
   };
   const wake = (waiters: Set<() => void>) => { for (const go of [...waiters]) go(); };
@@ -56,21 +56,24 @@ export function createObserver(ctx: () => Ctx) {
       const seen = typeof steamid === 'string' && STEAM_ID.test(steamid) && typeof name === 'string' && steamid !== body.provider?.steamid ? { steamid, name: name.slice(0, 64) } : null;
       s.at = now;
       if (body?.allplayers) s.rounds = now;
+      const round = body?.map?.phase === 'live' && body?.round?.phase === 'live', turned = round !== s.round;
+      s.round = round;
       const fresh = s.game.feed(body);
       if (fresh.length) {
         for (const m of fresh) s.moments.push({ ...m, id: Math.max(now, (s.moments.at(-1)?.id ?? 0) + 1) });
         s.moments.splice(0, s.moments.length - MOMENTS_MAX); wake(s.clips);
       }
       if (seen) { s.seen.delete(seen.steamid); s.seen.set(seen.steamid, seen.name); if (s.seen.size > SEEN_MAX) s.seen.delete(s.seen.keys().next().value!); }
-      if (seen?.steamid === s.now?.steamid && seen?.name === s.now?.name) return;
-      s.now = seen; wake(s.waiters);
+      const same = seen?.steamid === s.now?.steamid && seen?.name === s.now?.name;
+      if (!same) s.now = seen;
+      if (!same || turned) wake(s.waiters);
     },
     /** `players`: those this access covers. `on`: CS2 is talking to us. `unknown`: names no player goes with. */
     look(viewer: string, players: Named[], now = Date.now()) {
       const s = states.get(viewer), on = !!s && now - s.at < SILENT_MS;
       if (!s || !on) return { on, name: null, stream: null, unknown: [] as Seen[] };
-      const find = finder(players);
-      return { on, name: s.now?.name ?? null, stream: (s.now && find(s.now)?.stream) ?? null, unknown: [...s.seen].map(([steamid, name]) => ({ steamid, name })).filter(x => !find(x)) };
+      const find = finder(players), last = s.moments.at(-1);
+      return { on, round: s.round, /** Who has just had an ace or a clutch. */ best: (last && now - last.id < PLAY_MS && find(last)?.stream) || null, name: s.now?.name ?? null, stream: (s.now && find(s.now)?.stream) ?? null, unknown: [...s.seen].map(([steamid, name]) => ({ steamid, name })).filter(x => !find(x)) };
     },
     /** Aces and clutches since the one with the id `after`, or with none only where to go on from. `on`: CS2 reports the rounds. */
     moments(viewer: string, players: Named[], after: number | undefined, now = Date.now()) {

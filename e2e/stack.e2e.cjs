@@ -247,8 +247,18 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   assert.equal(await links(), before, 'without a new connection');
   await watching(0, 'Observer'); await until(async () => (await onShow()).length === 0, 3000, 'nobody while the observer flies free');
   await follow.close();
+
+  // The other link does the same during a round. Between rounds it goes to whoever talks.
+  const auto = await open(`${BASE}/grid/#${vAll.token}/auto`), onAuto = () => auto.evaluate(() => [...document.querySelectorAll('figure[data-shown]')].map(f => f.innerText).join());
+  const play = phase => ctx.request.post(uri, { headers: { 'user-agent': 'Valve/Steam HTTP Client 1.0 (730)', 'content-type': 'application/json' }, data: { provider: { steamid: '76561198000000000' }, map: { phase: 'live' }, round: { phase }, player: { steamid: '76561198000000001', name: 'LIONS | e2e player' }, auth: { token: key } } });
+  await play('live'); await until(async () => (await auto.locator('figure[data-on]').count()) >= 2, 20000, 'every camera connected');
+  await until(async () => (await onAuto()) === 'E2E Player', 5000, 'whom the observer watches, during a round');
+  await sleep(1500); assert.equal(await onAuto(), 'E2E Player', 'and nobody else, however loud');
+  await play('over'); await until(async () => (await onAuto()) === 'Loud Player', 6000, 'whoever talks, after it');
+  await play('live'); await until(async () => (await onAuto()) === 'E2E Player', 3000, 'and back when the next one starts');
+  await auto.close();
   }
-  ok('a view follows the player the observer watches in the game');
+  ok('a view follows the player the observer watches in the game, and goes to whoever talks between rounds');
   await loudCam.close(); await api(`/api/players/${loud.player.id}/revoke`, {});
   ok('a team link shows its cameras in one row with names and a border for the speaker, and an admin mutes and hides at once');
 

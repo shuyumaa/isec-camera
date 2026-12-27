@@ -29,10 +29,11 @@ function endSession(session, token) {
   fetch(session, { method: 'DELETE', redirect: 'error', headers: { authorization: `Bearer ${token}` }, credentials: 'omit', keepalive: true }).catch(() => {});
 }
 
-/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, and `#<token>/watched` whoever the observer watches in the game. */
+/** `#<token>` shows every camera in scope, `#<token>/<stream>` one of them, several separated by commas a team in one row, `#<token>/watched` whoever the observer watches in the game, and `#<token>/auto` whoever talks between rounds as well. * @returns {{ token: string, streams: string[], watched?: boolean, auto?: boolean } | null}
+ */
 export function parseLink(hash) {
-  const m = /^#([\w-]{43})(?:\/(watched|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
-  return m && (m[2] === 'watched' ? { token: m[1], streams: [], watched: true } : { token: m[1], streams: m[2]?.split(',') ?? [] });
+  const m = /^#([\w-]{43})(?:\/(watched|auto|[a-z0-9]{12}(?:,[a-z0-9]{12}){0,5}))?$/.exec(hash);
+  return m && (m[2] === 'watched' || m[2] === 'auto' ? { token: m[1], streams: [], watched: true, ...(m[2] === 'auto' ? { auto: true } : {}) } : { token: m[1], streams: m[2]?.split(',') ?? [] });
 }
 
 /**

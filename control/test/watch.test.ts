@@ -60,6 +60,7 @@ describe('live view links', () => {
     expect(parseLink('#' + TOKEN)).toEqual({ token: TOKEN, streams: [] });
     expect(parseLink(`#${TOKEN}/${STREAM}`)).toEqual({ token: TOKEN, streams: [STREAM] });
     expect(parseLink(`#${TOKEN}/watched`)).toEqual({ token: TOKEN, streams: [], watched: true });
+    expect(parseLink(`#${TOKEN}/auto`)).toEqual({ token: TOKEN, streams: [], watched: true, auto: true });
     for (const bad of ['', '#', '#short', `#${TOKEN}x`, `#${TOKEN}/`, `#${TOKEN}/ABC`, `#${TOKEN}/${STREAM}/x`, `#${TOKEN}/${STREAM},`, `#${TOKEN}/${Array(7).fill(STREAM)}`, TOKEN]) expect(parseLink(bad), bad).toBeNull();
   });
 });

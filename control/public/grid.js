@@ -1,5 +1,6 @@
 // The live view: every camera in scope with its controls, or, for the broadcast, one camera, one team or whoever the observer watches, and nothing else.
 import { fiveOf } from './board-core.js';
+import { createDirector } from './director-core.js';
 import { createFeed } from './feed.js';
 import { createSpeech, level } from './speech.js';
 import { createMemory, createRouter, waysFor } from './route.js';
@@ -199,6 +200,7 @@ function tile(stream) {
     /** The one the observer watches, or not. Its connection is up already, so this is a cut. */
     air(on) { if (shown !== on) { shown = on; left = performance.now(); root.toggleAttribute('data-shown', on); listen(); } },
     speaking(now) { root.toggleAttribute('data-speaking', speech(peer && !muted ? level(peer, now) : 0, now)); },
+    talks: () => root.hasAttribute('data-speaking'),
     update(player, servers) {
       dress(player.photo);
       called = [player.seat, player.name].filter(Boolean).join(' '); name.textContent = clean ? player.name : called;
@@ -257,20 +259,26 @@ async function refresh() {
 }
 
 // Every camera stays connected with a small picture. Whoever the observer watches in the game is shown, and gets the full one.
-let target = '';
+let target = '', game = null;
+const direct = link?.auto && createDirector();
 function cut() { if (watched) for (const [stream, t] of tiles) t.air(stream === target); }
+/** Between rounds the picture goes to whoever talks. */
+function pick(now) {
+  const to = direct({ now, on: !!game?.on, round: !!game?.round, watched: game?.stream ?? '', best: game?.best, talking: [...tiles].filter(([, t]) => t.talks()).map(([s]) => s), live: [...tiles].filter(([, t]) => t.playing()).map(([s]) => s) });
+  if (to !== target) { target = to; cut(); }
+}
 async function follow() {
   let pause = 50;
   try {
-    const r = await fetch(`/api/observer?was=${target}`, { headers: { Authorization: 'Bearer ' + link.token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`/api/observer?was=${game?.stream ?? ''}&round=${!!game?.round}`, { headers: { Authorization: 'Bearer ' + link.token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
     if (r.status === 403) return;   // refresh() finds out too, and says so
-    if (r.ok) { target = (await r.json()).stream ?? ''; cut(); } else pause = 2000;
+    if (r.ok) { game = await r.json(); if (!direct) { target = game.stream ?? ''; cut(); } } else pause = 2000;
   } catch { pause = 1000; }
   setTimeout(follow, pause);
 }
 if (watched) follow();
 document.addEventListener('visibilitychange', refresh);
-setInterval(() => { const now = performance.now(); for (const t of tiles.values()) t.speaking(now); }, 100);
+setInterval(() => { const now = performance.now(); for (const t of tiles.values()) t.speaking(now); if (direct) pick(now); }, 100);
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { for (const t of tiles.values()) t.unblock(); });
 // End the sessions now, so their places are free at once.
 addEventListener('pagehide', () => { generation++; clearTimeout(timer); clear(''); });
