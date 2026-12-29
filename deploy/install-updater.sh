@@ -3,14 +3,27 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
 cd "$(dirname "$(readlink -f "$0")")/.."
-ROOT=$PWD
+ROOT=$(pwd -P)
 [[ -f .env ]] || { echo "No .env here. Run deploy/init.sh first." >&2; exit 1; }
-[[ $ROOT != *[[:space:]%]* ]] || { echo "The folder's path can't contain spaces or percent signs." >&2; exit 1; }
+[[ $ROOT =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "The folder's path may use only letters, numbers, '.', '_' and '-'." >&2; exit 1; }
+
+command -v gpg >/dev/null || { echo "Backups need gpg. Run: apt install gpg" >&2; exit 1; }
+command -v getfacl >/dev/null || { echo "Safe updates need getfacl. Run: apt install acl" >&2; exit 1; }
+# The installed copy performs this check before every service invocation. Check before copying it, too.
+source "$ROOT/deploy/updater-guard.sh"
+assert_safe_checkout "$ROOT" install
+
 install -d -m 755 run run/status
 install -d -m 700 -o 1000 -g 1000 run/request          # the web server's user
 [[ -f run/status/auto ]] || echo on > run/status/auto
+assert_safe_checkout "$ROOT"
 
-command -v gpg >/dev/null || { echo "Backups need gpg. Run: apt install gpg" >&2; exit 1; }
+install -D -o root -g root -m 755 deploy/updater-guard.sh /usr/local/libexec/isec-camera/updater-guard
+install -d -o root -g root -m 755 /etc/isec-camera
+umask 077
+printf '%s\n' "$ROOT" > /etc/isec-camera/updater-root
+chown root:root /etc/isec-camera/updater-root
+chmod 600 /etc/isec-camera/updater-root
 
 cat > /etc/systemd/system/isec-camera-updater.service <<UNIT
 [Unit]
@@ -21,7 +34,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 Environment=HOME=/root
-ExecStart=/bin/bash $ROOT/deploy/updater.sh
+ExecStart=/usr/local/libexec/isec-camera/updater-guard
 TimeoutStartSec=20min
 MemoryMax=1G
 UNIT

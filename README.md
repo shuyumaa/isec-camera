@@ -54,33 +54,42 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 
 ## Deploy
 
+Keep the live checkout where only root can change it. A checkout in a user's home directory is not safe for the automatic updater:
+
+```sh
+sudo git clone https://github.com/shuyumaa/isec-camera.git /opt/isec-camera
+cd /opt/isec-camera
+```
+
 1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
 2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, and 443 and 3478 (both UDP and TCP). If the hosting provider has a firewall too, open the same ports there. Browsers use UDP on both ports to discover their public address. If both fail, a relay over TCP or TLS can still work unless Direct only is on. Once the stack is running, check from another network:
 
    ```sh
    SITE=cam.isec.net.cn TRIES=1 node deploy/watch.mjs   # HTTPS, certificate, UDP 3478 and 443, TCP 3478
    ```
-3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
-4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
-5. **Start.** Run `docker compose up -d --build`.
-6. **First admin.** Run `docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**, where admins also change their own password and make a link for one who lost their authenticator. If nobody can sign in, run the same command with `reset-admin`.
-7. **Updates.** Run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
+3. **Settings.** Run `sudo deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
+4. **Certificate.** Let's Encrypt is automatic. To use your own, use `sudo` to put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
+5. **Start.** Run `sudo docker compose up -d --build`.
+6. **First admin.** Run `sudo docker compose exec control node dist/cli.js create-admin sean`. Type a password of at least 12 characters (it isn't shown), then add the printed secret to an authenticator app. Everyone else is invited from **Settings**, where admins also change their own password and make a link for one who lost their authenticator. If nobody can sign in, run the same command with `reset-admin`.
+7. **Updates.** Install `acl` and `gpg` with `sudo apt install acl gpg`, then run `sudo deploy/install-updater.sh` once. From then on you update, restart and read logs in **Settings**.
 8. Sign in at `https://cam.isec.net.cn/login`. The home page only tells players to use their link, and doesn't show where admins sign in. Send a match from the ISEC admin, or add players by hand.
 
 ### Updates
 
 After `sudo deploy/install-updater.sh`, whatever is merged into `main` on GitHub installs itself within a few minutes, once the tests have passed there. GitHub then moves the branch `release` up to it, and the server follows that branch. It backs up first, and doesn't update by itself if that fails. It waits while a camera is live, or while a match on a station is within an hour. **Settings, Server** shows the version and what is waiting, and has **Update now**, **Restart** and **Show logs**. If a new version doesn't start, the previous one is put back and the failed one is skipped. Reload open pages after an update.
 
-How it works: a systemd timer on the host runs `deploy/updater.sh` as root. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in `run/request/`. Whoever can push to this repository can therefore change what runs on the server: the tests stop mistakes, not someone who means harm. Use two-factor sign-in on GitHub.
+How it works: a root-owned systemd launcher checks the checkout, its parents, Git metadata, scripts, Compose files and build context before it runs `deploy/updater.sh` as root. It stops if a non-root account could change any of them. The web server can't reach Docker. It can only leave one word (`update`, `restart`, `logs`, `auto-on`, `auto-off`) in the separate `run/request/` directory. Whoever can push to this repository can therefore change what runs on the server: the tests stop mistakes, not someone who means harm. Use two-factor sign-in on GitHub.
+
+An older installation under a user's home directory does not gain this protection from an ordinary update. Make a fresh root-owned clone in `/opt/isec-camera`, copy only `.env`, `.backup-key`, `backups/` and `certs/` from the old checkout, then run `sudo deploy/install-updater.sh` there. The named Docker volumes keep the database.
 
 If the site itself doesn't open, use the server's terminal:
 
 ```sh
-cd ~/isec-camera && sudo docker compose logs --tail 50 front caddy control
+cd /opt/isec-camera && sudo docker compose logs --tail 50 front caddy control
 sudo journalctl -u isec-camera-updater -n 50
 ```
 
-To update by hand: `sudo deploy/backup.sh; git pull --ff-only origin release && docker compose up -d --build --remove-orphans && docker compose up -d --force-recreate --no-deps caddy front`.
+To update by hand: `sudo deploy/backup.sh; sudo git pull --ff-only origin release && sudo docker compose up -d --build --remove-orphans && sudo docker compose up -d --force-recreate --no-deps caddy front`.
 
 ### Backups
 
@@ -97,7 +106,7 @@ To go back to a backup:
 sudo deploy/backup.sh restore backups/daily-2026-12-26-030000.tar.gpg --yes
 ```
 
-On a new server, set up [DNS and the firewall](#deploy), clone this repository and run the same command with your copy of the file. It asks for the key and brings back `.env` too, so skip `deploy/init.sh`. Then run `sudo deploy/install-updater.sh`. Your own certificate in `certs/` isn't in the backup.
+On a new server, set up [DNS and the firewall](#deploy), make the fresh root-owned clone in `/opt/isec-camera` as above and run the same command with your copy of the file. It asks for the key and brings back `.env` too, so skip `deploy/init.sh`. Then run `sudo deploy/install-updater.sh`. Your own certificate in `certs/` isn't in the backup.
 
 Everything is then as it was at that moment. **Links and PD access that you replaced or revoked since work again,** so do that once more. The database from before the restore stays in the `control_data` volume as `isec-camera.db.before-restore`.
 
@@ -152,6 +161,7 @@ When something goes wrong: [one page to print](docs/match-day.md).
 **Copy all** gives the players' links as names and links separated by tabs.
 
 Anyone who has one of these links can watch, so treat it like a password.
+Player and team links use their own access, limited by the server to those current cameras; editing a link cannot turn it into the parent PD view.
 
 Team and view links show the picture and the player's name, and a green border while they speak. Nothing else, so they can go straight on air. Without a picture, the player's ISEC photo stands on ISEC blue instead, or the ISEC logo if they have no confirmed photo. A photo an admin added never goes on air.
 
@@ -269,7 +279,7 @@ On every page except the live view, which may be on air:
 - Rate limits count IPv4 per address and IPv6 per /64. Valid camera links and PD tokens have their own limits, so strangers can't use up a player's share. Each PD access can start 20 views a minute per player.
 - The ISEC API, in both directions, uses HMAC-SHA256 with a timestamp and single-use nonces. It is off unless `ISEC_SECRET` is set.
 - Containers are read-only and drop all capabilities, except that Caddy, nginx and coturn may bind low ports and nginx may give up its group. Control and coturn run without root.
-- The relay (coturn) sends only between its own relay addresses, so it can't be used to reach this server's other services or anyone else. It needs a login that lasts at most 13 hours, given only to players who may go live and to PD access. Its key is its own, made from `DATA_KEY`, which it never sees. It keeps no logs.
+- The relay (coturn) sends only between its own relay addresses, so it can't be used to reach this server's other services or anyone else. It needs a login that lasts at most five minutes, refreshed only while a player may go live or PD access remains active. Its key is its own, made from `DATA_KEY`, which it never sees. It keeps no logs.
 - To use other STUN servers, set `STUN_URLS` in `.env` (`stun:host:port`, separated by commas). Whoever runs them sees the addresses of players and viewers.
 - The player's page judges the light before it takes pictures, but the comparison itself happens on the server: a result from the player's own browser could be faked.
 - Checks happen on the server. A browser that hasn't passed gets no viewers, whatever its page does.
@@ -294,6 +304,7 @@ Last result, on a 4-core test machine with 72 players and 3 PDs watching everyon
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
 node e2e/audio-stall.cjs                              # check recording and clip audio after a four-second stall
 deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
+sudo deploy/updater-guard.test.sh                     # the updater's root-owned checkout boundary
 deploy/backup.test.sh                                 # backup and restore, after the build above
 node --test deploy/watch.test.mjs                     # the alerts
 node design/mascot/draw.cjs                           # paints Tally again after a change to tally.js

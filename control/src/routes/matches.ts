@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../app.js';
-import { requireAdmin } from './auth.js';
+import { requireAdmin, stillSignedIn } from './auth.js';
 import { syncStations } from '../isec-feed.js';
 import { clearStation, lineupOf, matchInfo, seatLineup, setEnding } from '../stations.js';
 import { matchesPage } from '../views/pages.js';
@@ -41,8 +41,10 @@ export function registerMatches(app: FastifyInstance, ctx: Ctx) {
     return players.length ? reply.header('Cache-Control', 'no-store').send({ players }) : reply.code(404).send({ error: 'No camera was live in this match.' });
   });
 
-  app.post('/api/matches/sync', { preHandler: api }, async () => {
-    await syncStations(ctx);
+  app.post('/api/matches/sync', { preHandler: api }, async (req, reply) => {
+    const authorized = () => stillSignedIn(ctx, req);
+    await syncStations(ctx, authorized);
+    if (!authorized()) return reply.code(401).send({ error: 'unauthorized' });
     return { configured: ctx.isec.configured, ...ctx.isec.state };
   });
 

@@ -8,7 +8,7 @@ import { createMemory, createRouter, waysFor } from './route.js';
 import { headCentre } from './avatar-core.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 import { createClips, titleOf } from './clips-core.js';
-import { createRecording, dayFolder, pickTypes, testFolder, time } from './record-core.js';
+import { createRecording, dayFolder, folderIO, pickTypes, problemOf, testFolder, time } from './record-core.js';
 import { timeline, timelineQueue, writeText } from './timeline-core.js';
 
 const KEY = 'grid-access', GRACE_MS = 60_000, AWAY_MS = 5 * 60_000;
@@ -93,8 +93,8 @@ async function choose(p) {
     // Remembered by the browser: it opens at the same place next time.
     const folder = await showDirectoryPicker({ id: 'isec-camera', mode: 'readwrite', startIn: 'videos' }), wrong = await testFolder(folder);
     if (wrong) return void note(p, PROBLEMS[wrong], true);
-    return { name: folder.name, day: await folder.getDirectoryHandle(dayFolder(new Date()), { create: true }) };
-  } catch (e) { if (e?.name !== 'AbortError') note(p, PROBLEMS.blocked, true); }
+    return { name: folder.name, day: await folderIO(folder.getDirectoryHandle(dayFolder(new Date()), { create: true })) };
+  } catch (e) { if (e?.name !== 'AbortError') note(p, PROBLEMS[problemOf(e)], true); }
 }
 const tapes = () => [recording, clips].filter(Boolean);
 async function startRecording() {

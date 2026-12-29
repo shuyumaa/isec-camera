@@ -7,7 +7,7 @@ import { vpnOn } from '../vpn.js';
 import { cameraName, parseReport } from '../rehearsal.js';
 import { directOnly, iceServers } from '../turn.js';
 import { hasEnded, stationOf } from '../stations.js';
-import { requireAdmin } from './auth.js';
+import { requireAdmin, stillSignedIn } from './auth.js';
 
 const UUID = /^[0-9a-f-]{36}$/;
 const later = 'Too many tries. Wait a minute, then try again.';
@@ -98,7 +98,7 @@ export function faceRoutes(ctx: Ctx) {
         const p = UUID.test(req.params.id) ? ctx.db.playerById(req.params.id) : undefined;
         if (!p) return reply.code(404).send({ error: 'not found' });
         if (!Buffer.isBuffer(req.body) || req.body.length !== PHOTO_BYTES) return reply.code(400).send({ error: 'bad request' });
-        const wrong = await ctx.faces.setPhoto(p, req.body);
+        const wrong = await ctx.faces.setPhoto(p, req.body, () => stillSignedIn(ctx, req));
         if (wrong) return reply.code(wrong.code).send({ error: wrong.error });
         ctx.history.by(req, `Added a photo of ${p.name}`);
         return { ok: true };

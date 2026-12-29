@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { byName } from '../src/observer.js';
+import { openDb } from '../src/db.js';
 import { hashToken, newToken } from '../src/tokens.js';
 import { ORIGIN, setup } from './helpers.js';
 
@@ -79,6 +84,44 @@ describe('following the observer', () => {
     m.db.revokePlayer(a.id); const again = m.add('Kestrel', 'kes');
     expect((await m.look()).json().stream).toBe(again.stream);
   });
+  it('keeps each PD’s Steam mappings private to that access', async () => {
+    const m = await mk(), a = m.add('Kestrel'), b = m.add('Moss'), other = newToken();
+    m.db.createViewer('Other PD', other.hash, null, null, 'x');
+    const auth = { authorization: 'Bearer ' + other.token }, file = await m.app.inject({ url: '/api/observer/file', headers: auth });
+    const key = /"token" "([^"]+)"/.exec(file.body)![1]!;
+    const game = (name: string) => m.app.inject({ method: 'POST', url: '/api/observer', headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ provider: { steamid: steam(0) }, player: { steamid: steam(5), name }, auth: { token: key } }) });
+    const look = () => m.app.inject({ url: '/api/observer', headers: auth });
+    const say = (stream: string) => m.app.inject({ method: 'POST', url: '/api/observer/player', headers: { ...auth, origin: ORIGIN }, payload: { steamid: steam(5), stream } });
+    await m.game({ steamid: steam(5), name: 'Moss' }); await m.say(steam(5), a.stream);
+    await game('Moss');
+    expect((await m.look()).json().stream).toBe(a.stream);
+    expect((await look()).json().stream).toBe(b.stream);
+    expect((await say(b.stream)).statusCode).toBe(200);
+    expect((await m.look()).json().stream).toBe(a.stream);
+    expect((await look()).json().stream).toBe(b.stream);
+  });
+  it('does not write or wake views for an assignment that is already current', async () => {
+    const m = await mk(), a = m.add('Kestrel');
+    await m.game({ steamid: steam(5), name: 'Kestrel' });
+    const write = vi.spyOn(m.db, 'setSteamPlayer'), wake = vi.spyOn(m.ctx.observer, 'changed');
+    expect((await m.say(steam(5), a.stream)).statusCode).toBe(200);
+    expect((await m.say(steam(5), a.stream)).statusCode).toBe(200);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+  it('rate-limits changed assignments per PD before writing or waking views', async () => {
+    const m = await mk(), a = m.add('Kestrel'), b = m.add('Moss');
+    await m.game({ steamid: steam(5), name: 'Unknown' });
+    const write = vi.spyOn(m.db, 'setSteamPlayer'), wake = vi.spyOn(m.ctx.observer, 'changed');
+    for (let n = 0; n < 30; n++) expect((await m.say(steam(5), n % 2 ? b.stream : a.stream)).statusCode).toBe(200);
+    const limited = await m.say(steam(5), a.stream);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('60');
+    expect(m.db.steamPlayer(m.viewer.id, steam(5))).toBe(b.id);
+    expect(write).toHaveBeenCalledTimes(30);
+    expect(wake).toHaveBeenCalledTimes(30);
+  });
   it('takes reports only with the key of a PD access that still works, and that key opens nothing else', async () => {
     const m = await mk(); m.add('Kestrel');
     const player = { steamid: steam(1), name: 'Kestrel' };
@@ -102,4 +145,16 @@ describe('following the observer', () => {
     expect(m.ctx.observer.look(v.id, players, 60_000)).toMatchObject({ on: false, stream: null });
     expect(hashToken(one.token)).toBe(one.hash);
   });
+});
+
+it('isolates ownerless Steam mappings when upgrading the database', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'observer-')), file = join(dir, 'old.db'), old = new DatabaseSync(file);
+  old.exec("CREATE TABLE steam (steamid TEXT PRIMARY KEY, who TEXT NOT NULL); INSERT INTO steam VALUES ('76561198000000001','player')");
+  old.close();
+  const db = openDb(file);
+  expect((db.raw.prepare('PRAGMA table_info(viewer_steam)').all() as { name: string }[]).map(c => c.name)).toContain('viewer_id');
+  expect(db.raw.prepare('SELECT * FROM viewer_steam').all()).toEqual([]);
+  expect(db.raw.prepare('SELECT who FROM steam').get()).toMatchObject({who:'player'});
+  expect(db.steamPlayer('new-viewer', '76561198000000001')).toBeUndefined();
+  db.raw.close(); rmSync(dir, { recursive: true });
 });

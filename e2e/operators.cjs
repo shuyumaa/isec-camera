@@ -1,6 +1,6 @@
 // Run after building control, with Playwright and Chromium available. Offline signed-page fixtures.
 const { chromium } = require('playwright');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 async function run() {
@@ -11,11 +11,28 @@ async function run() {
     const errors = [];
     page.setDefaultTimeout(4500);
     page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { async writeText(value) { window.copied = value; } } });
+    });
     let grid = 0, revision = 2, sent;
+    const parent = 'a'.repeat(43), first = 'a12345678901', second = 'b12345678901', opponent = 'c12345678901';
+    const team = [first, second].join(','), requests = [];
+    const lineup = version => [
+      { stream: first, seat: 'M1-A1', name: version === 1 ? 'Player' : 'Sub', version: 'v' + version, team: 'Northwind' },
+      { stream: second, seat: 'M1-A2', name: 'Robin', version: 'v1', team: 'Northwind' },
+      { stream: opponent, seat: 'M1-B1', name: 'Sky', version: 'v1', team: 'East' },
+    ];
+    // The seat keeps its stream. Replacing its occupant changes the individual and team grants.
+    const grants = version => ({
+      [first]: ['b', 'd', 'h'][version - 1].repeat(43), [second]: 'c'.repeat(43),
+      [opponent]: 'e'.repeat(43), [team]: ['f', 'g', 'i'][version - 1].repeat(43),
+    });
+    const currentVersion = () => grid <= 2 ? 1 : grid === 3 ? 2 : 3;
+    const link = (token, scope) => 'https://fixture.invalid/grid/#' + token + '/' + scope;
     const match = {id:'m1',version:'v1',ready:true,players:[5,5],event:'Winter',stage:'Final',status:'upcoming',start:'2026-12-01T12:00:00Z',
       a:{name:'Alpha',tag:'A'},b:{name:'Beta',tag:'B'},noPhoto:['Owen'],unconfirmed:[]};
     const matches = [match, {...match,id:'m2',event:'Spring',status:'completed',score:[2,1],noPhoto:[]}];
-    await page.route('**/*', route => {
+    await page.route('**/*', async route => {
       const u = new URL(route.request().url()), p = u.pathname;
       if (u.hostname !== 'fixture.invalid') return route.abort();
       if (p === '/pd/') return route.fulfill({ contentType:'text/html', body: pdPage().v });
@@ -26,7 +43,17 @@ async function run() {
       if (p === '/api/grid') {
         grid++;
         if (grid === 2) return route.fulfill({contentType:'application/json', body:'{'});
-        return route.fulfill({json: {feeds:[{stream:'a12345678901',seat:'M1-A1',name:grid < 3 ? 'Player' : 'Sub',team:'Northwind'}]}});
+        return route.fulfill({json: {feeds:lineup(currentVersion())}});
+      }
+      if (p === '/api/grid/link') {
+        const req = route.request(), headers = await req.allHeaders();
+        if (req.method() !== 'POST' || headers.authorization !== 'Bearer ' + parent || headers.cookie ||
+            headers['content-type'] !== 'application/json' || u.search) return route.fulfill({status:403});
+        const body = req.postDataJSON();
+        const token = Array.isArray(body.streams) && grants(currentVersion())[body.streams.join(',')];
+        if (!token) return route.fulfill({status:400});
+        requests.push(body);
+        return route.fulfill({status:201, json:{token}});
       }
       if (p === '/api/observer') return route.fulfill({json:{on:false,unknown:[]}});
       if (p === '/api/observer/file') return route.fulfill({contentType:'text/plain',body:'fixture'});
@@ -40,21 +67,53 @@ async function run() {
       return route.abort();
     });
     await page.clock.install();
-    await page.goto('https://fixture.invalid/pd/#'+'a'.repeat(43));
+    await page.goto('https://fixture.invalid/pd/#' + parent);
     await page.locator('#file').waitFor();
     const download = async selector => {
       const [file] = await Promise.all([page.waitForEvent('download'), page.click(selector)]);
-      return file.suggestedFilename();
+      return file;
     };
-    assert.equal(await download('#file'), 'gamestate_integration_isec_camera.cfg');
-    assert.equal(await download('#save'), 'ISEC Camera OBS.json');
+    const exportScenes = async version => {
+      const feeds = lineup(version), tokens = grants(version);
+      const file = await download('#save');
+      assert.equal(file.suggestedFilename(), 'ISEC Camera OBS.json');
+      const { sources } = JSON.parse(readFileSync(await file.path(), 'utf8'));
+      const browsers = sources.filter(s => s.id === 'browser_source');
+      const scene = name => sources.find(s => s.id === 'scene' && s.name === name).settings.items.map(i => i.name);
+      const camera = name => browsers.find(s => s.name === 'Camera ' + name).settings.url;
+      assert.equal(browsers.length, feeds.length + 1);
+      for (const f of feeds) {
+        assert.equal(camera(f.name), link(tokens[f.stream], f.stream));
+        assert.deepEqual(scene(f.name), ['Camera ' + f.name]);
+      }
+      const names = feeds.map(f => 'Camera ' + f.name);
+      assert.deepEqual(scene('Northwind'), names.slice(0, 2));
+      assert.deepEqual(scene('All cameras'), names);
+      assert.deepEqual(scene('Observed player'), ['Camera Observed player']);
+      assert.equal(camera('Observed player'), link(parent, version === 1 ? 'watched' : 'auto'));
+      // The team row uses a separate link when copied. Its OBS scene shares the individual sources.
+      await page.evaluate(() => { window.copied = ''; });
+      await page.locator('#views li').filter({hasText:'Northwind'}).getByRole('button').click();
+      await page.waitForFunction(() => !!window.copied);
+      assert.equal(await page.evaluate(() => window.copied), link(tokens[team], team));
+      const scopes = requests.splice(0).map(body => body.streams);
+      assert.deepEqual(scopes.sort(), [[first], [second], [opponent], [first, second]].sort());
+    };
+    assert.equal((await download('#file')).suggestedFilename(), 'gamestate_integration_isec_camera.cfg');
+    await exportScenes(1);
     await page.clock.fastForward(11000);
     await page.getByText('Lineup out of date').waitFor();
     assert.equal(await page.isDisabled('#save'),true);
     await page.clock.fastForward(11000);
     await page.getByText('Lineup changed. Export OBS again.').waitFor();
     assert.equal(await page.isEnabled('#save'),true);
-    await download('#save');
+    await page.check('#auto');
+    await exportScenes(2);
+    assert.equal(await page.isVisible('#wait'),false);
+    // Another replacement has the same display name and seat. Only the version identifies it.
+    await page.clock.fastForward(11000);
+    await page.getByText('Lineup changed. Export OBS again.').waitFor();
+    await exportScenes(3);
     assert.equal(await page.isVisible('#wait'),false);
     await page.goto('https://fixture.invalid/matches');
     const winter = page.locator('#rows tr').filter({hasText:'Winter'});
@@ -90,7 +149,7 @@ async function run() {
     await page.getByText('Station changed. Check again.').waitFor();
     assert.deepEqual(sent,{action:'seat',match:'m1',revision:2,version:'v1'});
     assert.deepEqual(errors,[]);
-    console.log('Photo details, match filters, keyboard focus, station updates, stale assignment, observer filename, malformed refresh and OBS re-export passed.');
+    console.log('Photo details, match filters, keyboard focus, station updates, stale assignment, observer filename, malformed refresh, scoped team links and OBS re-export after both named and same-name substitutions passed.');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

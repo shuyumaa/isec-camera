@@ -17,8 +17,16 @@ function readCookie(req: FastifyRequest, name: string): string | undefined {
 export function session(ctx: Ctx, req: FastifyRequest) {
   const id = readCookie(req, COOKIE);
   if (!id || !/^[A-Za-z0-9_-]{43}$/.test(id)) return;
-  const s = ctx.db.sessionByIdHash(hashSessionId(id));
-  return s && { ...s, idHash: hashSessionId(id) };
+  const idHash = hashSessionId(id), s = ctx.db.sessionByIdHash(idHash);
+  return s && { ...s, idHash };
+}
+
+/** Recheck the session that passed requireAdmin after waiting on work outside the database. */
+export function stillSignedIn(ctx: Ctx, req: FastifyRequest): boolean {
+  const before = (req as any).session as ReturnType<typeof session>;
+  if (!before) return false;
+  const now = ctx.db.sessionByIdHash(before.idHash);
+  return now?.adminId === before.adminId && now.csrf === before.csrf;
 }
 
 /** preHandler for admin pages (redirect) and APIs (401); enforces CSRF on unsafe methods. */
@@ -53,11 +61,17 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     let pwOk: boolean;
     try { pwOk = await (device ? ctx.loginKnown : ctx.login).run(() => verifyPassword(typeof b.password === 'string' ? b.password.slice(0, 256) : '', admin?.pwHash)); }
     catch { return reply.code(503).header('Retry-After', '5').type('text/html').send(loginPage({ error: 'The server is busy. Try again in a few seconds.' }).v); }
-    const totpOk = !!admin && pwOk && verifyTotp(openTotp(ctx.box, admin), b.totp, Date.now(), ctx.totpUsed, admin.id);
+    const { id, hash } = newSessionId();
+    // A password reset can finish while scrypt is queued. Check both factors against the same account revision.
+    const signedIn = admin && pwOk && ctx.db.tx(() => {
+      const current = ctx.db.adminById(admin.id);
+      if (!current || current.pwHash !== admin.pwHash || current.totpSecret !== admin.totpSecret) return false;
+      if (!verifyTotp(openTotp(ctx.box, current), b.totp, Date.now(), ctx.totpUsed, current.id)) return false;
+      return ctx.db.createSession(hash, current.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS);
+    });
     // The per-account lock counts failures only and never blocks the right password + code: an attacker who
     // knows the username must not be able to keep the admin out (TOTP already makes guessing infeasible).
-    const { id, hash } = newSessionId();
-    if (!admin || !pwOk || !totpOk || !ctx.db.createSession(hash, admin.id, randomBytes(32).toString('base64url'), Date.now() + SESSION_MS)) {
+    if (!admin || !signedIn) {
       if (!ctx.limit.loginUser.hit(userKey)) return tooMany();
       return reply.code(401).type('text/html').send(loginPage({ error: 'Those details don’t match. Check the password and the 6-digit code.' }).v);
     }

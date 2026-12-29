@@ -262,7 +262,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     photoVersion: (p: Player) => { const own = ctx().db.photoAt(p.id); return own !== undefined ? String(own) : (p.ref && ctx().isec.player(p.ref)?.photo) || null; },
     ownPhoto: (p: Player) => { const rgb = ownPhoto(p.id); return rgb && bmp(rgb); },
     /** Takes an admin's photo of a player if a face can be recognised in it. Returns what's wrong with it otherwise. */
-    async setPhoto(p: Player, rgb: Uint8Array): Promise<{ code: number; error: string } | null> {
+    async setPhoto(p: Player, rgb: Uint8Array, canSave: () => boolean): Promise<{ code: number; error: string } | null> {
       const no = (error: string, code = 422) => ({ code, error });
       if (engine.busy()) return no('The face check is busy. Try again in a moment.', 503);
       let l: Look;
@@ -272,10 +272,13 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       if (l.faces > 1) return no('Use a photo with one person in it.');
       if (l.size < MIN_FACE) return no('The face is too small. Crop the photo closer.');
       if (Math.abs(l.turn) > STRAIGHT) return no('Use a photo where they look straight ahead.');
-      const still = ctx().db.playerById(p.id);
-      if (!still) return no('not found', 404);
-      startOver(still, () => ctx().db.savePhoto(p.id, ctx().box.sealBytes(rgb)));
-      return null;
+      return ctx().db.tx(() => {
+        if (!canSave()) return no('unauthorized', 401);
+        const still = ctx().db.playerById(p.id);
+        if (!still) return no('not found', 404);
+        startOver(still, () => ctx().db.savePhoto(p.id, ctx().box.sealBytes(rgb)));
+        return null;
+      });
     },
     removePhoto(p: Player) { startOver(p, () => ctx().db.deletePhoto(p.id)); },
     /** Takes back every pass, on air or not. */

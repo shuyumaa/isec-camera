@@ -33,7 +33,9 @@ export function observerRoutes(ctx: Ctx) {
       if (!v) return reply.code(403).send();
       const look = () => ctx.observer.look(v.id, players(v.scope));
       const now = look();
-      if (typeof was === 'string' && was === (now.stream ?? '') && (round === undefined || round === String(now.round ?? false)) && !await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).send();
+      if (typeof was !== 'string' || was !== (now.stream ?? '') || (round !== undefined && round !== String(now.round ?? false))) return now;
+      if (!await ctx.observer.wait(v.id, disconnected(reply))) return reply.code(503).header('Retry-After', '2').send();
+      if (!ctx.db.viewerActive(v.id)) return reply.code(403).send();
       return look();
     });
 
@@ -43,7 +45,10 @@ export function observerRoutes(ctx: Ctx) {
       if (!ctx.limit.observer.hit(v?.id, req.ip)) return reply.code(429).header('Retry-After', '2').send();
       if (!v) return reply.code(403).send();
       const look = () => ctx.observer.moments(v.id, players(v.scope), after, rounds === '1');
-      if (after !== undefined && !look().moments.length && !await ctx.observer.wait(v.id, disconnected(reply), 'clips')) return reply.code(503).send();
+      const now = look();
+      if (after === undefined || now.moments.length) return now;
+      if (!await ctx.observer.wait(v.id, disconnected(reply), 'clips')) return reply.code(503).header('Retry-After', '2').send();
+      if (!ctx.db.viewerActive(v.id)) return reply.code(403).send();
       return look();
     });
 
@@ -69,7 +74,10 @@ export function observerRoutes(ctx: Ctx) {
       if (!v) return reply.code(403).send();
       const p = isStreamId(b?.stream) ? ctx.db.lineup(v.scope).find(x => x.stream === b.stream) : undefined;
       if (!p || typeof b.steamid !== 'string' || !STEAM_ID.test(b.steamid) || !ctx.observer.seen(v.id, b.steamid)) return reply.code(400).send({ error: 'bad request' });
-      ctx.db.setSteamPlayer(b.steamid, who(p));
+      const assigned = who(p);
+      if (ctx.db.steamPlayer(v.id, b.steamid) === assigned) return { ok: true };
+      if (!ctx.limit.observerPlayer.hit(v.id, req.ip)) return reply.code(429).header('Retry-After', '60').send();
+      ctx.db.setSteamPlayer(v.id, b.steamid, assigned);
       ctx.observer.changed(v.id);
       return { ok: true };
     });

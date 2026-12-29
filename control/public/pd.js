@@ -9,12 +9,30 @@ let token = location.hash.slice(1);
 if (token) history.replaceState(null, '', location.pathname);
 try { if (token) sessionStorage.setItem(KEY, token); else token = sessionStorage.getItem(KEY) ?? ''; } catch { /* until a reload */ }
 
-let feeds = [], shown = '', exported = '';
+let feeds = [], shown = '', scoped = '', exported = '';
+const derived = new Map();
 /** The link for the scene that changes by itself. */
-const follows = () => link($('auto').checked ? 'auto' : 'watched');
-const link = streams => liveUrl(location.origin, token, streams);
+const parentLink = streams => liveUrl(location.origin, token, streams);
+const follows = () => parentLink($('auto').checked ? 'auto' : 'watched');
+async function scopedLink(streams) {
+  let pending = derived.get(streams);
+  if (!pending) {
+    pending = fetch('/api/grid/link', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000), body: JSON.stringify({ streams: streams.split(',') }) }).then(async r => {
+      const data = r.ok ? await r.json() : null;
+      if (!/^[\w-]{43}$/.test(data?.token ?? '')) throw new Error();
+      return liveUrl(location.origin, data.token, streams);
+    });
+    derived.set(streams, pending);
+  }
+  try { return await pending; } catch (e) { derived.delete(streams); throw e; }
+}
+async function copyLink(streams) {
+  try { await copy(streams === null ? follows() : streams ? await scopedLink(streams) : parentLink(), 'Link'); }
+  catch { toast('That didn’t work. Try again.'); }
+}
 const row = (name, note, streams) => h('li', {}, h('div', {}, h('strong', {}, name), h('span', {}, note)),
-  h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(streams === null ? follows() : link(streams), 'Link') }, icon('copy'), 'Copy link'));
+  h('button', { class: 'btn ghost', type: 'button', onclick: () => copyLink(streams) }, icon('copy'), 'Copy link'));
 
 function fail(text) { $('wait').textContent = text; $('wait').hidden = false; $('ready').hidden = $('grid').hidden = true; }
 async function refresh() {
@@ -28,10 +46,14 @@ async function refresh() {
     feeds = data.feeds;
     $('save').disabled = $('all').disabled = $('views').inert = false;
     if (feeds.length) {
-      const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team]));
-      if (next !== shown) $('views').replaceChildren(row('All cameras', '', ''), row('Observed player', '', null), ...teams.map(t => row(t.name, '1920 × 216', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
+      const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team, f.version])), membership = JSON.stringify(feeds.map(f => [f.stream, f.version, f.seat, f.team]));
+      if (membership !== scoped) derived.clear();
+      scoped = membership;
+      if (next !== shown) {
+        $('views').replaceChildren(row('All cameras', '', ''), row('Observed player', '', null), ...teams.map(t => row(t.name, '1920 × 216', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
+      }
       shown = next;
-      $('grid').href = link(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
+      $('grid').href = parentLink(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
     } else fail('No players yet');
     if (feeds.length && exported && exported !== shown) {
       $('wait').textContent = 'Lineup changed. Export OBS again.';
@@ -66,16 +88,32 @@ async function game() {
 }
 refresh();
 
-$('all').onclick = () => copy(feeds.map(f => `${f.name}\t${link(f.stream)}`).join('\n'), feeds.length === 1 ? 'Link' : `${feeds.length} links`);
+$('all').onclick = async () => {
+  $('all').disabled = true;
+  try {
+    const before = shown;
+    const links = await Promise.all(feeds.map(f => scopedLink(f.stream)));
+    if (!feeds.length || before !== shown) throw new Error();
+    await copy(feeds.map((f, i) => `${f.name}\t${links[i]}`).join('\n'), feeds.length === 1 ? 'Link' : `${feeds.length} links`);
+  } catch { toast('That didn’t work. Try again.'); }
+  finally { $('all').disabled = false; }
+};
 $('file').onclick = async () => {
   const r = await ask('/file').catch(() => null);
   if (!r?.ok) return toast('That didn’t work. Try again.');
   save(await r.blob(), 'gamestate_integration_isec_camera.cfg'); toast('File saved');
 };
-$('save').onclick = () => {
-  const scenes = sceneCollection(feeds.map(f => ({ name: f.name, url: link(f.stream) })),
-    teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), follows());
-  save(new Blob([JSON.stringify(scenes, null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
-  exported = shown; $('wait').hidden = true;
-  toast('Scenes saved');
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  try {
+    const before = shown;
+    const links = await Promise.all(feeds.map(f => scopedLink(f.stream)));
+    if (!feeds.length || before !== shown) throw new Error();
+    const scenes = sceneCollection(feeds.map((f, i) => ({ name: f.name, url: links[i] })),
+      teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), follows());
+    save(new Blob([JSON.stringify(scenes, null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
+    exported = shown; $('wait').hidden = true;
+    toast('Scenes saved');
+  } catch { toast('That didn’t work. Try again.'); }
+  finally { $('save').disabled = false; }
 };

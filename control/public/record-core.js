@@ -1,7 +1,22 @@
 // Records cameras into a folder on this computer. No DOM: unit-tested in Node.
 const TYPES = ['video/mp4;codecs=avc1.64001F,mp4a.40.2', 'video/mp4;codecs=avc1.64001F,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const SEGMENT_MS = 5 * 60_000, OVERLAP_MS = 1000, CHUNK_MS = 2000, MAX_WAITING = 256 * 2 ** 20;
-const DRAIN_MS = 5000;
+const DRAIN_MS = 5000, IO_TIMEOUT_MS = 30_000;
+const stalled = Symbol('folder stalled');
+
+// A disconnected drive can leave just one pending operation, far below the
+// queued-byte limit. Stop must still let the other cameras finish.
+export async function folderIO(operation, onLate = undefined, limit = IO_TIMEOUT_MS) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (onLate) operation.then(onLate).catch(() => {});
+      reject(stalled);
+    }, limit);
+  });
+  try { return await Promise.race([operation, timeout]); }
+  finally { clearTimeout(timer); }
+}
 
 /** The formats this browser can record, best first. MP4 opens in every editor. */
 export const pickTypes = (can = t => MediaRecorder.isTypeSupported(t)) => TYPES.filter(can);
@@ -13,10 +28,14 @@ export const time = d => `${two(d.getHours())}-${two(d.getMinutes())}-${two(d.ge
 export const safe = name => name.normalize('NFC').replace(/[\\/:*?"<>|~#%\u0000-\u001f\u007f]+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').replace(/\s+/g, ' ').slice(0, 60).trim();
 /** Who and when. */
 export const fileName = (name, d, type) => `${safe(name) || 'Camera'} ${time(d)}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
-export const problemOf = e => e?.name === 'QuotaExceededError' ? 'full' : 'blocked';
+export const problemOf = e => e === stalled ? 'slow' : e?.name === 'QuotaExceededError' ? 'full' : 'blocked';
 
-/** '' if files can be written there, else 'full' or 'blocked'. */
-export async function testFolder(folder) {
+// Keep cleanup running if the drive returns after the timeout.
+export function testFolder(folder) {
+  return folderIO(probeFolder(folder)).catch(problemOf);
+}
+
+async function probeFolder(folder) {
   const name = `ISEC ${crypto.randomUUID()}.tmp`;
   let created = false;
   try {
@@ -62,8 +81,13 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     const write = blob => {
       waiting += blob.size; size += blob.size;
       last = last.then(async () => {
-        try { if (!target) { target = await newFile(camera.name, at, type); entry.file = target.file; made.push(entry); } await target.out.write(blob); } finally { waiting -= blob.size; }
-      });
+        if (!target) {
+          target = await folderIO(newFile(camera.name, at, type), late => late.out.abort?.());
+          entry.file = target.file;
+          made.push(entry);
+        }
+        await folderIO(target.out.write(blob));
+      }).finally(() => { waiting -= blob.size; });
       last.catch(e => fail(problemOf(e)));
       if (waiting > maxWaiting) fail('slow');
     };
@@ -74,7 +98,13 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
       clearTimeout(timer); events.abort();
       if (!stopping) entry.to = +now();
       // What was written before a failure is still worth keeping.
-      last.catch(() => {}).then(() => target?.out.close()).catch(e => fail(problemOf(e))).then(resolve);
+      last.catch(e => {
+        if (e === stalled && target) {
+          // Don't race a still-pending write with close or wait on abort.
+          target.out.abort?.().catch(() => {});
+          target = undefined;
+        }
+      }).then(() => target && folderIO(target.out.close())).catch(e => fail(problemOf(e))).then(resolve);
       if (stopping) { if (broken) fail('format'); return; }
       if (over || cameras.get(id) !== camera || camera.take !== mine) return;
       // Stopped by itself: this browser can't record that format after all, or the picture changed under it.

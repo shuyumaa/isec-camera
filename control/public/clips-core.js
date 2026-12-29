@@ -1,5 +1,5 @@
 // Clips of a moment: every camera from before it until just after. Kept in memory until there is one. No DOM: unit-tested in Node.
-import { createRecording, problemOf, safe, time } from './record-core.js';
+import { createRecording, folderIO, problemOf, safe, time } from './record-core.js';
 import { timeline as timelineOf, writeText } from './timeline-core.js';
 
 const SEGMENT_MS = 30_000, BEFORE_MS = 15_000, AFTER_MS = 8000, KEEP_MS = 30_000;
@@ -53,8 +53,14 @@ export function createClips({ folder, types, onProblem, onSaved, onTimelineFailu
     if (!files.length) return;
     const name = safe(`${time(at)} ${[...titles].join(', ')}`);
     try {
-      const dir = await folder.getDirectoryHandle(name, { create: true });
-      const outcomes = await Promise.allSettled(files.map(async ([n, parts]) => { const out = await (await dir.getFileHandle(n, { create: true })).createWritable(); await out.write(new Blob(parts)); await out.close(); }));
+      // Allow a longer wait behind another large clip on a slow drive.
+      const dir = await folderIO(folder.getDirectoryHandle(name, { create: true }), undefined, 90_000);
+      const outcomes = await Promise.allSettled(files.map(async ([n, parts]) => {
+        const file = await folderIO(dir.getFileHandle(n, { create: true }));
+        const out = await folderIO(file.createWritable(), late => late.abort?.());
+        try { await folderIO(out.write(new Blob(parts)), undefined, 90_000); await folderIO(out.close()); }
+        catch (error) { out.abort?.().catch(() => {}); throw error; }
+      }));
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
       if (incomplete) return;   // Keep usable files even when one camera failed.
       const xml = timeline({ name, clips, marks });

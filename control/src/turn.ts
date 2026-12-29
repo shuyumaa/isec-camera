@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import type { Config, Ctx } from './app.js';
 
-const HOUR = 3600;
+const TURN_TTL = 5 * 60;
 const hmac = (alg: string, key: string, v: string) => createHmac(alg, key).update(v);
 
 /** The key shared with the relay (coturn) and used for nothing else. */
@@ -13,10 +13,10 @@ export function shareTurnSecret(cfg: Config, file: string) { writeFileSync(file,
 
 /**
  * What a browser needs to connect: STUN for a direct path, and a login to the relay for when there is none.
- * coturn's `use-auth-secret` scheme. A login lasts 12 to 13 hours, longer than any match day needs, and says nothing about its owner.
+ * coturn's `use-auth-secret` scheme. A login lasts at most five minutes; authorized pages refresh it, and it says nothing about its owner.
  */
 export function iceServers(cfg: Config, owner: string, now = Date.now()) {
-  const username = `${(Math.floor(now / 1000 / HOUR) + 13) * HOUR}:${hmac('sha256', turnSecret(cfg), owner).digest('base64url').slice(0, 16)}`;
+  const username = `${Math.floor(now / 1000) + TURN_TTL}:${hmac('sha256', turnSecret(cfg), owner).digest('base64url').slice(0, 16)}`;
   return [{ urls: cfg.stun }, { urls: cfg.turn, username, credential: hmac('sha1', turnSecret(cfg), username).digest('base64') }];
 }
 

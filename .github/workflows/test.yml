@@ -24,7 +24,14 @@ jobs:
         working-directory: control
       - run: deploy/backup.test.sh   # needs the build above
       - run: deploy/updater.test.sh
-      - run: node --test deploy/watch.test.mjs
+      - name: Check updater ownership and permissions
+        run: |
+          if ! command -v getfacl >/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q acl
+          fi
+          sudo deploy/updater-guard.test.sh
+      - run: node --test deploy/watch.test.mjs deploy/recording-health.test.mjs
 
   # A prototype for the PD's computer. Servers don't run it, so it doesn't hold a release back.
   hub:

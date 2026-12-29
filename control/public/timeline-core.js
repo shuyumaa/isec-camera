@@ -1,5 +1,7 @@
 // The recordings of one moment or match as a timeline for a video editor: every camera on its own track, where it was at that time.
 // Final Cut Pro 7's XML, which Premiere Pro and DaVinci Resolve both import. No DOM: unit-tested in Node.
+import { folderIO } from './record-core.js';
+
 const FPS = 30;
 const text = s => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const RATE = `<rate><timebase>${FPS}</timebase><ntsc>FALSE</ntsc></rate>`;
@@ -48,7 +50,8 @@ export function timelineQueue(write) {
 
 /** Puts text into a file there. The old one stays until the new one is complete. */
 export async function writeText(folder, name, body) {
-  const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
-  try { await out.write(new Blob([body])); await out.close(); }
-  catch (e) { await out.abort?.().catch(() => {}); throw e; }
+  const file = await folderIO(folder.getFileHandle(name, { create: true }));
+  const out = await folderIO(file.createWritable(), late => late.abort?.());
+  try { await folderIO(out.write(new Blob([body]))); await folderIO(out.close()); }
+  catch (e) { out.abort?.().catch(() => {}); throw e; }
 }

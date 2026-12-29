@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { newStreamId } from './tokens.js';
 import type { Consent } from './consent.js';
 
@@ -13,17 +13,20 @@ export interface Check { id: string; basis: string | null; player: string; devic
 /** `totpSecret` is sealed: see totp.ts. */
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
+const STEAM_SCHEMA = `CREATE TABLE IF NOT EXISTS viewer_steam (viewer_id TEXT NOT NULL REFERENCES viewers(id) ON DELETE CASCADE,
+  steamid TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (viewer_id, steamid));`;
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, stream TEXT UNIQUE NOT NULL,
   token_hash TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER);
 CREATE TABLE IF NOT EXISTS viewers (id TEXT PRIMARY KEY, name TEXT NOT NULL, stream TEXT,
-  token_hash TEXT UNIQUE NOT NULL, token_enc TEXT, expires_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER);
+  token_hash TEXT UNIQUE NOT NULL, token_enc TEXT, expires_at INTEGER, created_at INTEGER NOT NULL, revoked_at INTEGER,
+  parent_id TEXT REFERENCES viewers(id) ON DELETE CASCADE, scope_key TEXT);
 CREATE TABLE IF NOT EXISTS seats (name TEXT PRIMARY KEY, stream TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, totp_secret TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS invites (token_hash TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, totp_enc TEXT NOT NULL, invited_by TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS steam (steamid TEXT PRIMARY KEY, who TEXT NOT NULL);
+${STEAM_SCHEMA}
 CREATE TABLE IF NOT EXISTS stations (n INTEGER PRIMARY KEY, match_id TEXT NOT NULL, status TEXT NOT NULL, ends_at INTEGER, keep INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (id TEXT PRIMARY KEY, player_id TEXT NOT NULL, device TEXT NOT NULL, match_id TEXT NOT NULL, state TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0, score REAL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, UNIQUE (player_id, device));
@@ -54,8 +57,32 @@ export function openDb(path: string) {
   db.exec(SCHEMA);
   // additive migrations for databases created by earlier versions
   const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).map(c => c.name));
+  // Leave legacy assignments out of all viewer lookups. Keep the old table
+  // for rollback and include it in the existing retention policy.
+  const legacySteam = cols('steam').size > 0;
   if (!cols('players').has('rotated_at')) db.exec('ALTER TABLE players ADD COLUMN rotated_at INTEGER');
   for (const c of ['seat', 'ref', 'team', 'token_enc']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} TEXT`);
+  if (!cols('viewers').has('parent_id')) db.exec('ALTER TABLE viewers ADD COLUMN parent_id TEXT REFERENCES viewers(id) ON DELETE CASCADE');
+  if (!cols('viewers').has('scope_key')) db.exec('ALTER TABLE viewers ADD COLUMN scope_key TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS viewer_grants (viewer_id TEXT NOT NULL REFERENCES viewers(id) ON DELETE CASCADE,
+      player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, stream TEXT NOT NULL, seat TEXT, team TEXT, position INTEGER NOT NULL,
+      PRIMARY KEY (viewer_id, player_id), UNIQUE (viewer_id, stream));
+    CREATE UNIQUE INDEX IF NOT EXISTS viewers_parent_scope ON viewers(parent_id, scope_key) WHERE parent_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS viewer_grants_player ON viewer_grants(player_id);
+    CREATE TRIGGER IF NOT EXISTS derived_viewer_parent_changed AFTER UPDATE OF revoked_at,stream,expires_at ON viewers
+      WHEN OLD.parent_id IS NULL AND (NEW.revoked_at IS NOT OLD.revoked_at OR NEW.stream IS NOT OLD.stream OR NEW.expires_at IS NOT OLD.expires_at) BEGIN
+        UPDATE viewers SET revoked_at=COALESCE(NEW.revoked_at, CAST(strftime('%s','now') AS INTEGER)*1000), token_enc=NULL
+        WHERE parent_id=NEW.id AND revoked_at IS NULL;
+      END;
+    CREATE TRIGGER IF NOT EXISTS derived_viewer_membership_changed AFTER UPDATE OF stream,revoked_at,seat,team ON players BEGIN
+      UPDATE viewers SET revoked_at=CAST(strftime('%s','now') AS INTEGER)*1000, token_enc=NULL
+      WHERE revoked_at IS NULL AND id IN (SELECT viewer_id FROM viewer_grants WHERE player_id=NEW.id
+        AND (NEW.revoked_at IS NOT NULL OR stream IS NOT NEW.stream OR seat IS NOT NEW.seat OR team IS NOT NEW.team));
+    END;
+    CREATE TRIGGER IF NOT EXISTS derived_viewer_player_deleted BEFORE DELETE ON players BEGIN
+      UPDATE viewers SET revoked_at=CAST(strftime('%s','now') AS INTEGER)*1000, token_enc=NULL
+      WHERE revoked_at IS NULL AND id IN (SELECT viewer_id FROM viewer_grants WHERE player_id=OLD.id);
+    END;`);
   if (!cols('players').has('vpn_ok')) db.exec('ALTER TABLE players ADD COLUMN vpn_ok INTEGER');
   for (const c of ['muted', 'hidden']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} INTEGER`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
@@ -86,14 +113,31 @@ export function openDb(path: string) {
 
   // Used on every signalling request and in every sweep.
   // Scope is NULL (all), a 12-character stream, or a station code such as M2.
-  const scope = q('SELECT stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)');
   const active = q('SELECT seat FROM players WHERE stream=? AND revoked_at IS NULL');
+  const hidden = q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL AND hidden=1');
   const oneStation = q('SELECT * FROM stations WHERE n=?');
+  const allStations = q('SELECT * FROM stations ORDER BY n');
   const lastTest = q('SELECT at,report FROM tests WHERE player_id=?');
   const oneCheck = q('SELECT * FROM checks WHERE player_id=? AND device=?');
   const photoAt = q('SELECT at FROM photos WHERE player_id=?');
   const lineup = q(`SELECT id,stream,name,seat,team,ref,rotated_at,muted,hidden FROM players WHERE revoked_at IS NULL
     AND (? IS NULL OR stream=? OR substr(seat,1,2)=?) ORDER BY seat IS NULL,seat,created_at`);
+  const activeViewer = q(`SELECT v.* FROM viewers v LEFT JOIN viewers parent ON parent.id=v.parent_id
+    WHERE v.token_hash=? AND v.revoked_at IS NULL AND (v.expires_at IS NULL OR v.expires_at>?)
+      AND (v.parent_id IS NULL OR (parent.id IS NOT NULL AND parent.parent_id IS NULL AND parent.revoked_at IS NULL
+        AND (parent.expires_at IS NULL OR parent.expires_at>?)
+        AND EXISTS (SELECT 1 FROM viewer_grants WHERE viewer_id=v.id)
+        AND NOT EXISTS (SELECT 1 FROM viewer_grants grant_ LEFT JOIN players player ON player.id=grant_.player_id
+          WHERE grant_.viewer_id=v.id AND (player.id IS NULL OR player.revoked_at IS NOT NULL
+            OR player.stream IS NOT grant_.stream OR player.seat IS NOT grant_.seat OR player.team IS NOT grant_.team
+            OR (parent.stream IS NOT NULL AND parent.stream IS NOT grant_.stream
+              AND (player.seat IS NULL OR substr(player.seat,1,2) IS NOT parent.stream))))))`);
+  const grantedLineup = q(`SELECT player.id,player.stream,player.name,player.seat,player.team,player.ref,player.rotated_at,player.muted,player.hidden
+    FROM viewer_grants grant_ JOIN players player ON player.id=grant_.player_id
+    WHERE grant_.viewer_id=? AND player.revoked_at IS NULL AND player.stream IS grant_.stream
+      AND player.seat IS grant_.seat AND player.team IS grant_.team ORDER BY grant_.position`);
+  const lineupRow = (r: Row) => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), seat: r.seat as string | null,
+    team: r.team as string | null, ref: (r.ref ?? null) as string | null, rotatedAt: Number(r.rotated_at ?? 0), muted: !!r.muted, hidden: !!r.hidden });
   return {
     raw: db, tx,
     /** `from`: the ISEC player this is, when an admin picked one. */
@@ -125,7 +169,7 @@ export function openDb(path: string) {
     setAir(id: string, what: 'muted' | 'hidden', off: boolean): Player | undefined {
       return Number(q(`UPDATE players SET ${what}=? WHERE id=? AND revoked_at IS NULL AND COALESCE(${what},0)<>?`).run(+off, id, +off).changes) ? this.playerById(id) : undefined;
     },
-    isHidden(stream: string): boolean { return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL AND hidden=1').get(stream); },
+    isHidden(stream: string): boolean { return !!hidden.get(stream); },
     revokePlayer(id: string): Player | undefined {
       return tx(() => {
         const p = this.playerById(id);
@@ -142,33 +186,80 @@ export function openDb(path: string) {
       q('INSERT INTO viewers (id,name,stream,token_hash,token_enc,expires_at,created_at) VALUES (?,?,?,?,?,?,?)').run(v.id, name, stream, tokenHash, tokenEnc, expiresAt, v.created_at);
       return { id: v.id, name, stream, expiresAt, createdAt: v.created_at };
     },
+    /** A bearer for exactly these current players. Reuses it until its parent or membership changes. */
+    createDerivedViewer(parentHash: string, tokenHash: string, tokenEnc: string, streams: string[]): { viewer: Viewer; tokenEnc: string } | undefined {
+      const now = Date.now(), parent = activeViewer.get(parentHash, now, now) as Row | undefined;
+      if (!parent || parent.parent_id !== null || streams.length < 1 || streams.length > 6 || new Set(streams).size !== streams.length) return undefined;
+      const covered = new Map(this.lineup(parent.stream as string | null).map(p => [p.stream, p]));
+      const players = streams.map(stream => covered.get(stream));
+      if (players.some(p => !p)) return undefined;
+      const grants = players.map((p, position) => ({ ...p!, position }));
+      const scopeKey = createHash('sha256').update(JSON.stringify(grants.map(p => [p.id, p.stream, p.seat, p.team]))).digest('hex');
+      return tx(() => {
+        const old = q('SELECT * FROM viewers WHERE parent_id=? AND scope_key=?').get(parent.id, scopeKey) as Row | undefined;
+        if (old?.token_enc && activeViewer.get(old.token_hash, now, now)) return { viewer: toViewer(old), tokenEnc: String(old.token_enc) };
+        // On rollback, older readers treat NULL as all cameras. Use a value
+        // outside the stream and station namespaces so they grant no access.
+        const row = { id: old?.id ?? randomUUID(), name: `${parent.name} view`, stream: 'scoped', expires_at: parent.expires_at ?? null, created_at: now };
+        if (old) {
+          q(`UPDATE viewers SET name=?,stream=?,token_hash=?,token_enc=?,expires_at=?,created_at=?,revoked_at=NULL
+            WHERE id=?`).run(row.name, row.stream, tokenHash, tokenEnc, row.expires_at, now, row.id);
+          q('DELETE FROM viewer_grants WHERE viewer_id=?').run(row.id);
+        } else {
+          q(`INSERT INTO viewers (id,name,stream,token_hash,token_enc,expires_at,created_at,parent_id,scope_key)
+            VALUES (?,?,?,?,?,?,?,?,?)`).run(row.id, row.name, row.stream, tokenHash, tokenEnc, row.expires_at, now, parent.id, scopeKey);
+        }
+        const add = q('INSERT INTO viewer_grants (viewer_id,player_id,stream,seat,team,position) VALUES (?,?,?,?,?,?)');
+        for (const p of grants) add.run(row.id, p.id, p.stream, p.seat, p.team, p.position);
+        return { viewer: toViewer(row), tokenEnc };
+      });
+    },
     listViewers(): Viewer[] {
-      return (q('SELECT id,name,stream,expires_at,created_at FROM viewers WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at').all(Date.now()) as Row[]).map(toViewer);
+      return (q('SELECT id,name,stream,expires_at,created_at FROM viewers WHERE parent_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at').all(Date.now()) as Row[]).map(toViewer);
     },
     viewerTokenEnc(id: string): string | undefined {
-      const r = q('SELECT token_enc FROM viewers WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()) as Row | undefined;
+      const r = q('SELECT token_enc FROM viewers WHERE id=? AND parent_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()) as Row | undefined;
       return r?.token_enc ?? undefined;
     },
     revokeViewer(id: string): boolean {
       return Number(q('UPDATE viewers SET revoked_at=?, token_enc=NULL WHERE id=? AND revoked_at IS NULL').run(Date.now(), id).changes) === 1;
     },
     viewerScope(tokenHash: string): string | null | undefined {
-      return (scope.get(tokenHash, Date.now()) as Row | undefined)?.stream;
+      const now = Date.now(), r = activeViewer.get(tokenHash, now, now) as Row | undefined;
+      return r?.parent_id === null ? r.stream ?? null : undefined;
+    },
+    viewerKnown(tokenHash: string): boolean {
+      const now = Date.now();
+      return !!activeViewer.get(tokenHash, now, now);
     },
     viewerOf(tokenHash: string): { id: string; scope: string | null } | undefined {
-      const r = q('SELECT id,stream FROM viewers WHERE token_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(tokenHash, Date.now()) as Row | undefined;
-      return r && { id: r.id, scope: r.stream ?? null };
+      const now = Date.now(), r = activeViewer.get(tokenHash, now, now) as Row | undefined;
+      return r?.parent_id === null ? { id: r.id, scope: r.stream ?? null } : undefined;
     },
-    viewerActive(id: string): boolean { return !!q('SELECT 1 FROM viewers WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()); },
+    viewerActive(id: string): boolean { return !!q('SELECT 1 FROM viewers WHERE id=? AND parent_id IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)').get(id, Date.now()); },
     lineup(allowed: string | null) {
-      return (lineup.all(allowed, allowed, allowed) as Row[]).map(r => ({ id: String(r.id), stream: String(r.stream), name: playerName(r), seat: r.seat as string | null, team: r.team as string | null, ref: (r.ref ?? null) as string | null, rotatedAt: Number(r.rotated_at ?? 0), muted: !!r.muted, hidden: !!r.hidden }));
+      return (lineup.all(allowed, allowed, allowed) as Row[]).map(lineupRow);
     },
-    viewerAllows(tokenHash: string, stream: string): boolean {
-      const allowed = this.viewerScope(tokenHash);
-      if (allowed === undefined) return false;
-      const player = active.get(stream) as Row | undefined;
+    viewerLineup(tokenHash: string) {
+      const now = Date.now(), viewer = activeViewer.get(tokenHash, now, now) as Row | undefined;
+      if (!viewer) return [];
+      if (viewer.parent_id === null) return this.lineup(viewer.stream ?? null);
+      const feeds = (grantedLineup.all(viewer.id) as Row[]).map(lineupRow);
+      if (feeds.length <= 1) return feeds;
+      // A team shows five. Its sixth grant can replace a hidden camera, but cannot be viewed alongside all five.
+      const visible = feeds.filter(p => !p.hidden), hidden = feeds.filter(p => p.hidden).slice(0, Math.max(0, 5 - visible.length));
+      const chosen = new Set([...visible.slice(0, 5), ...hidden]);
+      return feeds.filter(p => chosen.has(p));
+    },
+    /** Undefined for unknown or expired access, false for a PD whose scope excludes this stream. */
+    viewerAccess(tokenHash: string, stream: string): boolean | undefined {
+      const now = Date.now(), viewer = activeViewer.get(tokenHash, now, now) as Row | undefined;
+      if (!viewer) return;
+      if (viewer.parent_id !== null) return this.viewerLineup(tokenHash).some(p => p.stream === stream);
+      const player = active.get(stream) as Row | undefined, allowed = viewer.stream ?? null;
       return !!player && (allowed === null || allowed === stream || player.seat?.split('-')[0] === allowed);
     },
+    viewerAllows(tokenHash: string, stream: string): boolean { return this.viewerAccess(tokenHash, stream) === true; },
     playerStreamActive(stream: string): boolean {
       return !!q('SELECT 1 FROM players WHERE stream=? AND revoked_at IS NULL').get(stream);
     },
@@ -204,14 +295,14 @@ export function openDb(path: string) {
       const r = q('SELECT * FROM players WHERE stream=? AND revoked_at IS NULL').get(stream) as Row | undefined;
       return r && toPlayer(r);
     },
-    /** Who a Steam account is: a player's `ref` on ISEC, or their id here. */
-    steamPlayer(steamid: string): string | undefined { return (q('SELECT who FROM steam WHERE steamid=?').get(steamid) as Row | undefined)?.who; },
-    setSteamPlayer(steamid: string, who: string) { q('INSERT INTO steam (steamid,who) VALUES (?,?) ON CONFLICT(steamid) DO UPDATE SET who=excluded.who').run(steamid, who); },
+    /** Who a Steam account is for this viewer: a player's `ref` on ISEC, or their id here. */
+    steamPlayer(viewer: string, steamid: string): string | undefined { return (q('SELECT who FROM viewer_steam WHERE viewer_id=? AND steamid=?').get(viewer, steamid) as Row | undefined)?.who; },
+    setSteamPlayer(viewer: string, steamid: string, who: string) { q('INSERT INTO viewer_steam (viewer_id,steamid,who) VALUES (?,?,?) ON CONFLICT(viewer_id,steamid) DO UPDATE SET who=excluded.who').run(viewer, steamid, who); },
     setting(name: string): string | undefined { return (q('SELECT value FROM settings WHERE name=?').get(name) as Row | undefined)?.value; },
     setSetting(name: string, value: string) { q('INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name, value); },
     // stations
     station(n: number): Station | undefined { const r = oneStation.get(n) as Row | undefined; return r && toStation(r); },
-    stations(): Station[] { return (q('SELECT * FROM stations ORDER BY n').all() as Row[]).map(toStation); },
+    stations(): Station[] { return (allStations.all() as Row[]).map(toStation); },
     stationRevision(n: number): number { return (q('SELECT revision FROM station_revisions WHERE n=?').get(n) as Row | undefined)?.revision ?? 0; },
     saveStation(s: Station) {
       q('INSERT INTO stations (n,match_id,status,ends_at,keep,stopped) VALUES (?,?,?,?,?,?) ON CONFLICT(n) DO UPDATE SET match_id=excluded.match_id,status=excluded.status,ends_at=excluded.ends_at,keep=excluded.keep,stopped=excluded.stopped')
@@ -268,7 +359,8 @@ export function openDb(path: string) {
       tx(() => {
         q('DELETE FROM players WHERE revoked_at<?').run(until);
         q('DELETE FROM consents WHERE at<? AND player_id NOT IN (SELECT id FROM players)').run(until);
-        q('DELETE FROM steam WHERE who NOT IN (SELECT id FROM players UNION SELECT ref FROM players WHERE ref IS NOT NULL)').run();
+        q('DELETE FROM viewer_steam WHERE who NOT IN (SELECT id FROM players UNION SELECT ref FROM players WHERE ref IS NOT NULL)').run();
+        if (legacySteam) q('DELETE FROM steam WHERE who NOT IN (SELECT id FROM players UNION SELECT ref FROM players WHERE ref IS NOT NULL)').run();
         q('DELETE FROM viewers WHERE revoked_at<? OR expires_at<?').run(until, until);
       });
     },
