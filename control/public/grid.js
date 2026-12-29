@@ -96,13 +96,14 @@ async function choose(p) {
     return { name: folder.name, day: await folderIO(folder.getDirectoryHandle(dayFolder(new Date()), { create: true })) };
   } catch (e) { if (e?.name !== 'AbortError') note(p, PROBLEMS[problemOf(e)], true); }
 }
+const capturePool = new Map();
 const tapes = () => [recording, clips].filter(Boolean);
 async function startRecording() {
   record.disabled = true;
   const to = await choose(told);
   record.disabled = false;
   if (!to) return;
-  recording = createRecording({ folder: to.day, types: pickTypes(), onProblem: () => { void stopRecording(); } });
+  recording = createRecording({ folder: to.day, pool: capturePool, types: pickTypes(), onProblem: () => { void stopRecording(); } });
   const mine = recording, name = `Timeline ${time(new Date())}`, marks = lined = [];
   // Written again every minute, so that a crash leaves one that is nearly complete.
   line = timelineQueue(() => writeText(to.day, `${name}.xml`, timeline({ name, clips: mine.clips(), marks })));
@@ -134,9 +135,10 @@ async function startClips() {
   const to = await choose(clipping);
   clip.disabled = false;
   if (!to) return;
-  clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onTimelineFailure: again => retryTimeline(clipping, again), onSaved: name => note(clipping, `Saved ${name}`) });
+  clips = createClips({ folder: to.day, pool: capturePool, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onTimelineFailure: again => retryTimeline(clipping, again), onSaved: name => note(clipping, `Saved ${name}`) });
   clip.textContent = 'Stop clips'; clipNow.hidden = false;
   for (const t of tiles.values()) t.taped();
+  if (!clips) return;
   note(clipping, 'Waiting for CS2'); heardOf = () => note(clipping, `Saving clips to ${to.name}`);
   events();
 }
@@ -254,20 +256,25 @@ function tile(stream) {
     open({ signal, onFail, route, instead }) {
       if (ways !== context) { ways = context; router = createRouter(waysFor(ice), memory.get(stream, context)); }
       else if (route === undefined) router.reset(router.route);
-      const mine = video = el('video');
-      video.muted = video.playsInline = video.autoplay = true;
-      video.onresize = () => { if (video === mine) for (const t of tapes()) t.resized(stream, mine.videoHeight); };
-      let line; videos.push(mine); root.insertBefore(video, caption);
-      signal.addEventListener('abort', () => { mine.remove(); videos.splice(videos.indexOf(mine), 1); if (video === mine) { for (const t of tapes()) t.remove(stream); video = videos.at(-1); say(); } if (!videos.length) { peer = undefined; root.toggleAttribute('data-on', false); } });
+      // A candidate route must show a frame before it can own the recording.
+      const mine = el('video');
+      mine.muted = mine.playsInline = mine.autoplay = true;
+      mine.onresize = () => { if (video === mine) capturePool.get(mine.srcObject)?.resize(mine.videoHeight); };
+      let line; videos.push(mine); root.insertBefore(mine, caption);
+      signal.addEventListener('abort', () => {
+        mine.remove(); videos.splice(videos.indexOf(mine), 1);
+        if (video === mine) { for (const t of tapes()) t.remove(stream); video = undefined; say(); }
+        if (!videos.length) { peer = undefined; root.toggleAttribute('data-on', false); }
+      });
       const failed = error => { if (!signal.aborted && (!instead || line === peer)) forget(); onFail(error); };
-      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail: failed, onPeer: pc => { line = pc; },
+      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video: mine, signal, onFail: failed, onPeer: pc => { line = pc; },
         onMetrics: metrics => { if (line === peer || !peer) sample = { ...metrics, at: performance.now() }; },
         small, route: route ?? router.route, router, onRoute: change, instead })
         .then(async view => {
           await firstFrame(mine);
           if (signal.aborted) return;
           if (line !== peer && peer) sample = undefined;
-          playing = view.id; peer = line; root.toggleAttribute('data-on', true); listen();
+          video = mine; playing = view.id; peer = line; root.toggleAttribute('data-on', true); listen();
         }, error => { if (!signal.aborted && !instead) forget(); throw error; });
     },
     onState(state, error) {

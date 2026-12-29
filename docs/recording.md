@@ -18,7 +18,7 @@ ISEC 2026-12-26/
   Timeline 19-05-09.xml
 ```
 
-- **A new file every five minutes.** A file is complete only once it is closed, so if the browser or the computer crashes you lose at most the last five minutes. Two files overlap by about a second. A camera that reconnects or changes size also starts a new one.
+- **A new file every five minutes** when recording alone. With clips on, the recording also splits at clip boundaries. Scheduled files overlap by about a second. A camera that reconnects or changes size starts a new file.
 - **Format.** MP4 where the browser can make one, else WebM.
 - **Space.** About 0.9 GB per camera and hour at 480p, 1.8 GB at 720p. When the disk is full the page says so and stops.
 - **Keep the page open.** It keeps recording behind other windows. Closing it asks first.
@@ -52,7 +52,7 @@ ISEC 2026-12-26/
 
 - Moments that follow each other closely share one folder. A camera that reconnected or changed size has two files.
 - The last minute of each camera waits in the browser's memory, about 15 MB each at 480p. It is written only when there is a clip.
-- It can run together with **Record**. Each encodes every camera, so the load doubles.
+- With **Record** and **Clip reactions** on, each camera is encoded once. The match recording uses shorter files, usually about 30 seconds. The timeline joins them in order.
 - It has been tested with messages in Valve's format, not yet with the game itself. Keep **Clip now** at hand the first time.
 
 ## Edit

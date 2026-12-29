@@ -28,11 +28,11 @@ function memory(now) {
  * Records all the time, in files of half a minute, and keeps the last ones. `save` writes those around this moment into a folder of
  * their own, once the reaction to it is over. One that is about to end waits for that, so no file ends at the moment itself.
  */
-export function createClips({ folder, types, onProblem, onSaved, onTimelineFailure, Recorder = undefined, now = () => new Date(), timeline = timelineOf }) {
+export function createClips({ folder, types, pool = undefined, onProblem, onSaved, onTimelineFailure, Recorder = undefined, now = () => new Date(), timeline = timelineOf }) {
   const kept = memory(() => +now());
   let due, failed = false, stopping = false, queued = 0;
   const fail = why => { if (failed) return; failed = true; clearTimeout(due?.timer); recording.stop(); onProblem(why); };
-  const recording = createRecording({ folder: kept, types, Recorder, now, segmentMs: SEGMENT_MS, onProblem: fail });
+  const recording = createRecording({ folder: kept, types, pool, Recorder, now, segmentMs: SEGMENT_MS, onProblem: fail });
 
   async function capture(moment, last) {
     // Keep references to the pre-roll while the final chunks arrive.
