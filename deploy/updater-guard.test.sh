@@ -3,7 +3,9 @@
 set -uo pipefail
 [[ $EUID -eq 0 ]] || { echo "Run this test with sudo." >&2; exit 1; }
 command -v getfacl >/dev/null && command -v setfacl >/dev/null || { echo "This test needs the acl package." >&2; exit 1; }
-HERE=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d /opt/isec-camera-guard.XXXXXX); trap 'rm -rf "$T"' EXIT
+# Start with a trusted baseline even on CI hosts that default to group writes.
+umask 022
+HERE=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d /root/isec-camera-guard.XXXXXX); trap 'rm -rf "$T"' EXIT
 ROOT=$T/checkout; mkdir -p "$ROOT"/{.git,control,deploy,run/status}; touch "$ROOT"/{.env,docker-compose.yml} "$ROOT/.git/config" "$ROOT/deploy/updater.sh"
 install -d -o 1000 -g 1000 -m 700 "$ROOT/run/request"
 install -o 1000 -g 1000 -m 600 /dev/null "$ROOT/run/request/action"
