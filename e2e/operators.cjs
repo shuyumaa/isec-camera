@@ -12,14 +12,16 @@ async function run() {
     page.setDefaultTimeout(4500);
     page.on('pageerror', e => errors.push(e.message));
     let grid = 0, revision = 2, sent;
+    const match = {id:'m1',version:'v1',ready:true,players:[5,5],event:'Winter',stage:'Final',status:'upcoming',start:'2026-12-01T12:00:00Z',
+      a:{name:'Alpha',tag:'A'},b:{name:'Beta',tag:'B'},noPhoto:['Owen'],unconfirmed:[]};
+    const matches = [match, {...match,id:'m2',event:'Spring',status:'completed',score:[2,1],noPhoto:[]}];
     await page.route('**/*', route => {
       const u = new URL(route.request().url()), p = u.pathname;
       if (u.hostname !== 'fixture.invalid') return route.abort();
       if (p === '/pd/') return route.fulfill({ contentType:'text/html', body: pdPage().v });
       if (p === '/matches') return route.fulfill({ contentType:'text/html', body: matchesPage({csrf:'fixture',user:'admin'}).v });
-      if (p === '/api/matches') return route.fulfill({ json: {sync:{configured:true}, revisions: [revision,0,0,0,0,0,0,0,0], stations:[],
-        matches:[{id:'m1',version:'v1',ready:true,players:[5,5],event:'Winter',stage:'Final',status:'upcoming',start:'2026-12-01T12:00:00Z',
-          a:{name:'Alpha',tag:'A'},b:{name:'Beta',tag:'B'},noPhoto:['Owen'],unconfirmed:[]}] } });
+      if (p === '/api/matches') return route.fulfill({ json: {sync:{configured:true}, revisions: [revision,0,0,0,0,0,0,0,0], matches,
+        stations: matches.filter(m => m.station).map(m => ({n:m.station,match:m.id}))} });
       if (p === '/api/stations/1') { sent = route.request().postDataJSON(); return route.fulfill({ status:409, json:{error:'Station changed. Check again.'} }); }
       if (p === '/api/grid') {
         grid++;
@@ -55,17 +57,40 @@ async function run() {
     await download('#save');
     assert.equal(await page.isVisible('#wait'),false);
     await page.goto('https://fixture.invalid/matches');
-    await page.locator('#rows summary').tap();
+    const winter = page.locator('#rows tr').filter({hasText:'Winter'});
+    const warning = winter.locator('summary').first();
+    await warning.tap();
     assert.equal(await page.getByText('Owen').isVisible(),true);
-    await page.locator('#rows summary').tap();
-    await page.getByText('Put on station').click();
+    await warning.focus();
+    // A poll changes the order, the open warning's count and the station controls.
+    matches.unshift({...match,id:'m3',event:'Summer',noPhoto:['Jin']});
+    Object.assign(match,{station:1,revision, noPhoto:['Owen','Sam'],unconfirmed:['Kim']});
+    await page.clock.fastForward(6000);
+    await winter.getByText('Station 1').waitFor();
+    assert.equal(await winter.getByText('Owen, Sam').isVisible(),true);
+    assert.equal(await page.locator('#rows details[open]').count(),1);
+    assert.equal(await warning.evaluate(el => el === document.activeElement),true);
+    await page.fill('#search','Winter');
+    assert.equal(await page.locator('#rows tr').count(),1);
+    assert.equal(await page.locator('#search').evaluate(el => el === document.activeElement),true);
+    assert.equal(await winter.getByText('Owen, Sam').isVisible(),true);
+    await page.fill('#search','');
+    await page.getByText('Finished',{exact:true}).click();
+    assert.equal(await page.locator('#rows tr').count(),1);
+    assert.match(await page.locator('#rows').innerText(),/Spring/);
+    await page.getByText('Live and upcoming').click();
+    assert.equal(await winter.getByText('Owen, Sam').isVisible(),true);
+    assert.equal(await winter.getByText('Kim').isVisible(),false);
+    Object.assign(match,{station:null,revision:null});
+    await page.clock.fastForward(6000);
+    await winter.getByText('Put on station').click();
     revision++;
     await page.clock.fastForward(6000);
     await page.getByText('Station 1',{exact:true}).click();
     await page.getByText('Station changed. Check again.').waitFor();
     assert.deepEqual(sent,{action:'seat',match:'m1',revision:2,version:'v1'});
     assert.deepEqual(errors,[]);
-    console.log('Touch photo details, stale assignment, observer filename, malformed refresh and OBS re-export passed.');
+    console.log('Photo details, match filters, keyboard focus, station updates, stale assignment, observer filename, malformed refresh and OBS re-export passed.');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

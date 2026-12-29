@@ -2,10 +2,17 @@ import { missingIn, reportLine, stepOf } from './board-core.js';
 import { $, api, confirmAction, dialogs, every, h, menu, press, put, toast, versus, when } from './ui.js';
 // ISEC's matches, and which one is on which station.
 let data = null, filter = 'open', previous = '';
+const expanded = new Set();
 dialogs();
 
 function row(m) {
-  const missing = [...missingIn(m).map(([what, who]) => [what, who.join(', ')]), m.changed && ['Lineup changed'], !m.ready && !m.station && m.status !== 'completed' && ['Needs players on ISEC']].filter(Boolean).map(([what, who]) => who ? h('details', {}, h('summary', { class: 'badge', 'data-state': 'warn' }, what), h('small', {}, who)) : h('span', { class: 'badge', 'data-state': 'warn' }, what));
+  const badge = { class: 'badge', 'data-state': 'warn' };
+  const missing = missingIn(m).map(([what, who]) => {
+    const id = `photo-${who === m.noPhoto ? 'missing' : 'confirm'}-${m.id}`;
+    return h('details', { id, open: expanded.has(id) }, h('summary', badge, what), h('small', {}, who.join(', ')));
+  });
+  if (m.changed) missing.push(h('span', badge, 'Lineup changed'));
+  if (!m.ready && !m.station && m.status !== 'completed') missing.push(h('span', badge, 'Needs players on ISEC'));
   return h('tr', {},
     h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, m.players.join(' vs ') + ' active'), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ').replaceAll(' · ', ', ')), missing.length ? h('div', { class: 'badges' }, ...missing) : null),
     h('td', { class: 'start' }, when(m.start)),
@@ -56,8 +63,17 @@ function render() {
   const problem = !sync.configured ? 'ISEC isn’t connected. Set ISEC_SECRET in .env on the server.' : sync.error;
   $('stale').hidden = !problem; put($('stale'), problem ?? '');
   const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.id, m.a.name, m.b.name, m.a.tag, m.b.tag, m.event, m.stage].some(x => x.toLowerCase().includes(q)));
-  const key = JSON.stringify([shown, data.stations]);
-  if (key !== previous && !$('rows').querySelector('[aria-expanded=true],details[open]')) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
+  const key = JSON.stringify([shown, data.stations]), rows = $('rows');
+  if (key !== previous && !rows.querySelector('[aria-expanded=true]')) {
+    // Keep the same photo warning open as counts and row order change.
+    const focused = rows.querySelector('summary:focus')?.parentElement.id;
+    for (const d of rows.querySelectorAll('details')) {
+      if (d.open) expanded.add(d.id); else expanded.delete(d.id);
+    }
+    rows.replaceChildren(...shown.map(row));
+    previous = key;
+    if (focused) $(focused)?.querySelector('summary').focus({ preventScroll: true });
+  }
   $('matches').hidden = !shown.length; $('empty').hidden = !!shown.length;
   put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No finished matches');
 }
