@@ -22,14 +22,14 @@ async function until(fn, ms = 30000, what = 'condition') {
 }
 let step = 0; const ok = m => console.log(`ok ${++step} - ${m}`);
 /** One Binding request to the published port; resolves with the address STUN saw, or null. */
-const stunMapped = () => new Promise(resolve => {
+const stunMapped = port => new Promise(resolve => {
   const socket = dgram.createSocket('udp4'), id = crypto.randomBytes(12);
   const request = Buffer.concat([Buffer.from([0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42]), id]);
   const done = v => { clearTimeout(timer); socket.close(); resolve(v); };
   const timer = setTimeout(done, 1000, null);
   socket.on('message', m => done(m.readUInt16BE(0) === 0x0101 && m.subarray(8, 20).equals(id) && m.readUInt16BE(20) === 0x0020
     ? `${[...m.subarray(28, 32)].map((byte, i) => byte ^ request[4 + i]).join('.')}:${m.readUInt16BE(26) ^ 0x2112}` : null));
-  socket.send(request, 3478, '127.0.0.1');
+  socket.send(request, port, '127.0.0.1');
 });
 /** Ten more frames presented within 3 s: the picture is moving, not just on screen. */
 const advancing = page => page.bringToFront().then(() => page.evaluate(() => new Promise(resolve => {   // behind another tab, Chromium may report no frames
@@ -74,7 +74,14 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
     window.RTCPeerConnection = class extends Real {
       // `via`: this page's network allows no direct path, only the relay on this port.
       constructor(config) {
-        const { via } = window, turn = s => ({ ...s, urls: s.urls.filter(u => u.startsWith('turn') && u.endsWith(via)) });
+        const { via } = window;
+        const turn = s => {
+          const urls = s.urls.filter(u => u.startsWith('turn') && u.endsWith(via.allow || via));
+          // Offer UDP too, but route its packets to a socket that never answers.
+          if (via.silentUdp && s.urls.some(u => u.endsWith('?transport=udp')))
+            urls.unshift('turn:127.0.0.1:' + via.silentUdp + '?transport=udp');
+          return { ...s, urls };
+        };
         super(via ? { iceTransportPolicy: 'relay', iceServers: config.iceServers.map(turn).filter(s => s.urls.length) } : config);
         all.push(this);
       }
@@ -118,9 +125,13 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await until(async () => (await live(a.player.id))?.views === 0, 10000, 'admin sees the camera');
   ok('player goes live and sends nothing until somebody watches');
 
-  const mapped = await until(stunMapped, 10000, 'STUN reply');
-  assert.match(mapped, /^\d+\.\d+\.\d+\.\d+:[1-9]\d*$/);
-  ok('STUN answers a Binding request on UDP 3478');
+  for (const port of [3478, 443]) {
+    const mapped = await until(() => stunMapped(port), 10000, 'STUN reply on UDP ' + port);
+    assert.match(mapped, /^\d+\.\d+\.\d+\.\d+:[1-9]\d*$/);
+  }
+  const { relayChecks } = await import('../deploy/watch.mjs');
+  assert.deepEqual(await Promise.all(relayChecks('127.0.0.1')), ['', '', '']);
+  ok('STUN answers on UDP 3478 and 443, and the monitor verifies both ports and TCP');
 
   const vGrid = await access('PD-grid', a.player.stream);   // not everyone: it would also open the cameras added below
   const grid = await view(vGrid.token);
@@ -294,6 +305,35 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
   await strict.close(); await mobileCam.close();
   await api(`/api/players/${r.player.id}/revoke`, {});
   ok('when no direct path exists, the picture goes through the relay, still encrypted between the browsers');
+
+  // With UDP unavailable at both ends the sender uses plain TURN over TCP,
+  // and the receiver reaches the same relay over TLS on the shared web port.
+  const tcp = await api('/api/players', { name: 'TCP Player' });
+  let dropped = 0;
+  const silent = dgram.createSocket('udp4');
+  silent.on('message', () => dropped++);
+  await new Promise(resolve => silent.bind(0, '127.0.0.1', resolve));
+  const silentUdp = silent.address().port;
+  const tcpCam = await goLive(tcp.link, { allow: ':3478?transport=tcp', silentUdp });
+  const tlsView = await view(vAll.token, tcp.player.stream, { allow: ':443?transport=tcp', silentUdp });
+  await until(() => advancing(tlsView), 30000, 'video with both UDP ports unavailable');
+  silent.close();
+  assert.ok(dropped, 'the browser tried UDP');
+  for (const p of [tcpCam, tlsView]) {
+    const relay = await p.evaluate(async () => {
+      const stats = await window.connections()[0].getStats();
+      const transport = [...stats.values()].find(r => r.type === 'transport' && r.selectedCandidatePairId);
+      const pair = stats.get(transport.selectedCandidatePairId);
+      const local = stats.get(pair.localCandidateId);
+      return [local.candidateType, stats.get(pair.remoteCandidateId).candidateType, local.relayProtocol, !!transport.srtpCipher];
+    });
+    assert.deepEqual(relay.slice(0, 2), ['relay', 'relay']);
+    assert.ok(['tcp', 'tls'].includes(relay[2]), 'UDP must not carry this connection');
+    assert.equal(relay[3], true);
+  }
+  await tlsView.close(); await tcpCam.close();
+  await api(`/api/players/${tcp.player.id}/revoke`, {});
+  ok('the stream plays over TCP and TLS when both networks block UDP');
 
   // Hidden addresses: open views reconnect through the relay, and neither side is told where the other is.
   await api('/api/settings/addresses', { hide: true });
@@ -470,6 +510,8 @@ const advancing = page => page.bringToFront().then(() => page.evaluate(() => new
     assert.equal((await req.post(BASE + path, { headers: { origin: BASE, authorization: 'Bearer ' + vAll.token }, data: {} })).status(), 404, path);
   const published = execFileSync('docker', [...P, 'ps', '--format', 'json']).toString().trim().split('\n').flatMap(l => JSON.parse(l).Publishers ?? []).filter(p => p.PublishedPort).map(p => `${p.PublishedPort}/${p.Protocol}`);
   assert.deepEqual([...new Set(published)].sort(), ['3478/tcp', '3478/udp', '443/tcp', '443/udp', '80/tcp']);
+  const openFiles = execFileSync('docker', [...P, 'exec', '-T', 'front', 'sh', '-c', 'ulimit -n']).toString().trim();
+  assert.ok(Number(openFiles) > 8192, 'the proxy needs file descriptors for its 8192 worker connections and listeners');
   const visit = (path, ua) => execFileSync('curl', ['-sk', '-o', '/dev/null', '-w', '%{http_code}', '-A', ua, BASE + path]).toString();
   assert.deepEqual([visit('/', 'Mozilla/5.0 GPTBot/1.2'), visit('/login', 'sqlmap/1.8'), visit('/.env', 'Mozilla/5.0'), visit('/robots.txt', 'GPTBot/1.2'), visit('/', 'Mozilla/5.0 (iPhone) MicroMessenger/8.0')], ['403', '403', '404', '200', '200']);
   ok('named AI crawlers and scanners are turned away, WeChat isn’t');

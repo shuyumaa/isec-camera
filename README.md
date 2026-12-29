@@ -35,7 +35,7 @@ Read this before relying on it for a show.
 - **The relay also works on port 443,** for networks that block 3478. nginx (`front`) shares that port between the website and the relay.
 - **Each open view costs the player upload.** One full view uses about 1.2 Mbps at 480p and 2.5 Mbps at 720p. A small tile in a grid gets a small picture instead, up to 0.35 Mbps, and a full one when it grows. Recordings always get full ones, and so does anything in OBS taller than 270 lines. Every OBS source, grid and browser tab counts.
 - **Limits.** A player can feed 5 views at once, or 3 from a phone. One PD access can open 4 of those per player, so it can take every place of a phone. The OBS scenes use two: the camera itself and **Observed player**. If someone takes them all on purpose, revoke their access.
-- **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. It then uses the server's bandwidth, and nothing plays if port 3478 is blocked, so try it before a match day.
+- **IP addresses are visible unless you hide them.** On a direct connection, anyone with PD access to a player can find that player's IP address, and the player's device sees the viewer's. Someone who knows an address could try to flood it during a match. **Settings, Hide IP addresses** sends every picture through the relay instead, and the server takes both sides' addresses out of what the other is told. The video stays encrypted between the two browsers. Both sides need a working relay on 3478 or 443. Try it before match day.
 - **Lost packets are sent again.** Video travels as small encrypted packets over UDP. No network delivers every one, so the viewer asks again for those that went missing. On a network that loses 2% or more, it also shows the picture a quarter of a second later, which hides most gaps. That ends after a good minute. When movement needs more data than the quality allows, the player's page shrinks the picture for a moment rather than let it stutter.
 - **What the encryption covers.** Only the two browsers hold the keys, so nobody on the way can watch, including this server in normal running. The server does deliver the web pages and passes on the certificate fingerprints that the encryption relies on. Someone who took over the server could abuse that, so protect it.
 
@@ -55,11 +55,10 @@ Without video, a small server is enough. In a [pressure test](#latency-and-press
 ## Deploy
 
 1. **DNS.** Point `cam.isec.net.cn` at the server with an A record. Add an AAAA record only if you also turn on IPv6 with `echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.ipv6.yml' >> .env`. Otherwise all IPv6 visitors share one rate limit. On Docker older than 27, also set `"ip6tables": true` in `/etc/docker/daemon.json`.
-2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, and 443 and 3478 (both UDP and TCP). If the hosting provider has a firewall too, open the same ports there. **Without 3478 UDP, players outside the PD's own network usually can't connect directly.** To test it from a computer elsewhere:
+2. **Firewall.** Run `sudo deploy/ufw.sh`. It opens 22 (rate-limited), 80, and 443 and 3478 (both UDP and TCP). If the hosting provider has a firewall too, open the same ports there. Browsers use UDP on both ports to discover their public address. If both fail, a relay over TCP or TLS can still work unless Direct only is on. Once the stack is running, check from another network:
 
    ```sh
-   nc -vz cam.isec.net.cn 3478      # TCP: "succeeded"
-   perl -MIO::Socket::INET -e 'for (@ARGV) { my $s = IO::Socket::INET->new(PeerAddr => $_, Proto => "udp"); my $ok = 0; if ($s) { for (1..3) { $s->send(pack("nnN", 1, 0, 0x2112A442) . "abcdefghijkl"); my $r = ""; vec($r, fileno($s), 1) = 1; if (select($r, undef, undef, 1.5) > 0 && defined $s->recv(my $b, 500)) { $ok = 1; last } } } print "$_ ", $ok ? "works" : "no answer", "\n" }' cam.isec.net.cn:3478 cam.isec.net.cn:443   # UDP: "works" twice
+   SITE=cam.isec.net.cn TRIES=1 node deploy/watch.mjs   # HTTPS, certificate, UDP 3478 and 443, TCP 3478
    ```
 3. **Settings.** Run `deploy/init.sh`. It asks for the domain and the Let's Encrypt email, then writes `.env` with random secrets.
 4. **Certificate.** Let's Encrypt is automatic. To use your own, put `fullchain.pem` and `privkey.pem` in `./certs/` and set `TLS_FILE=tls.own.caddy` in `.env`.
@@ -293,6 +292,7 @@ Last result, on a 4-core test machine with 72 players and 3 PDs watching everyon
 ```sh
 (cd control && npm ci && npm run build && npm test)   # unit and integration tests
 e2e/run.sh                                            # the whole stack on https://localhost, with a fake camera
+node e2e/audio-stall.cjs                              # check recording and clip audio after a four-second stall
 deploy/updater.test.sh                                # the updater, with real git and a stand-in for Docker
 deploy/backup.test.sh                                 # backup and restore, after the build above
 node --test deploy/watch.test.mjs                     # the alerts

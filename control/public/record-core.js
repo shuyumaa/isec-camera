@@ -1,6 +1,7 @@
 // Records cameras into a folder on this computer. No DOM: unit-tested in Node.
 const TYPES = ['video/mp4;codecs=avc1.64001F,mp4a.40.2', 'video/mp4;codecs=avc1.64001F,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 const SEGMENT_MS = 5 * 60_000, OVERLAP_MS = 1000, CHUNK_MS = 2000, MAX_WAITING = 256 * 2 ** 20;
+const DRAIN_MS = 5000;
 
 /** The formats this browser can record, best first. MP4 opens in every editor. */
 export const pickTypes = (can = t => MediaRecorder.isTypeSupported(t)) => TYPES.filter(can);
@@ -66,23 +67,41 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
       last.catch(e => fail(problemOf(e)));
       if (waiting > maxWaiting) fail('slow');
     };
-    const done = new Promise(resolve => {
-      recorder.addEventListener('dataavailable', e => { if (e.data.size) write(e.data); });
-      recorder.addEventListener('error', () => { broken = true; });
-      recorder.addEventListener('stop', () => {
-        entry.to = +now();
-        // What was written before a failure is still worth keeping.
-        last.catch(() => {}).then(() => target?.out.close()).catch(e => fail(problemOf(e))).then(resolve);
-        if (over || cameras.get(id) !== camera || camera.take !== mine) return;
-        // Stopped by itself: this browser can't record that format after all, or the picture changed under it.
-        if (broken && !size) { if (types[format] === type && ++format >= types.length) { format--; return fail('format'); } }
-        camera.retries = size ? 0 : (camera.retries ?? 0) + 1;
-        if (camera.media.active !== false && camera.retries <= types.length) next(id, camera);
-      });
-    });
-    files.add(done); done.then(() => files.delete(done));
-    const mine = { stop() { if (recorder.state !== 'inactive') recorder.stop(); } };
+    const { promise: done, resolve } = Promise.withResolvers();
+    const events = new AbortController(), { signal } = events;
+    let timer, stopping = false;
+    function close() {
+      clearTimeout(timer); events.abort();
+      if (!stopping) entry.to = +now();
+      // What was written before a failure is still worth keeping.
+      last.catch(() => {}).then(() => target?.out.close()).catch(e => fail(problemOf(e))).then(resolve);
+      if (stopping) { if (broken) fail('format'); return; }
+      if (over || cameras.get(id) !== camera || camera.take !== mine) return;
+      // Stopped by itself: this browser can't record that format after all, or the picture changed under it.
+      if (broken && !size) { if (types[format] === type && ++format >= types.length) { format--; return fail('format'); } }
+      camera.retries = size ? 0 : (camera.retries ?? 0) + 1;
+      if (camera.media.active !== false && camera.retries <= types.length) next(id, camera);
+    }
+    function finish() {
+      clearTimeout(timer); recorder.removeEventListener('pause', finish);
+      timer = setTimeout(() => { broken = true; close(); }, DRAIN_MS);
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    const mine = { stop() {
+      if (stopping || signal.aborted) return;
+      stopping = true; entry.to = +now();
+      // Freeze capture now. Chromium can drop queued audio if stop() runs in
+      // the same task that held up the encoder callbacks.
+      if (recorder.state !== 'recording') return finish();
+      recorder.addEventListener('pause', finish, { signal });
+      timer = setTimeout(() => { broken = true; finish(); }, DRAIN_MS);
+      try { recorder.pause(); } catch { broken = true; finish(); }
+    } };
+    recorder.addEventListener('dataavailable', e => { if (e.data.size) write(e.data); }, { signal });
+    recorder.addEventListener('error', () => { broken = true; }, { signal });
+    recorder.addEventListener('stop', close, { signal });
     recorder.start(CHUNK_MS);
+    files.add(done); done.then(() => files.delete(done));
     return mine;
   }
   /** Starts the next file before the last one ends, so that nothing is missed. */

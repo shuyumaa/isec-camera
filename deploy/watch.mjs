@@ -28,22 +28,68 @@ export const checkCertificate = (host, port = 443, options = {}, ms = 10_000) =>
   socket.on('error', () => done('The certificate can’t be read.'));
 });
 
-/** One STUN question to the relay. An answer to it means that the relay runs and that the port is open. */
+/** Check the Binding success, its cookie and transaction ID, and coturn's XOR-MAPPED-ADDRESS. */
+function bindingReply(m, ask) {
+  if (m.length < 20 || m.length % 4 || m.readUInt16BE(0) !== 0x0101 ||
+      m.readUInt16BE(2) !== m.length - 20 || !m.subarray(4, 20).equals(ask.subarray(4))) return false;
+  let mapped = false;
+  for (let i = 20; i < m.length;) {
+    const size = m.readUInt16BE(i + 2);
+    if (i + 4 + size > m.length) return false;
+    if (m.readUInt16BE(i) === 0x0020) {
+      if (!(size === 8 && m[i + 5] === 1 || size === 20 && m[i + 5] === 2)) return false;
+      mapped = true;
+    }
+    i += 4 + Math.ceil(size / 4) * 4; // attributes are padded to four bytes
+  }
+  return mapped;
+}
+
+/** One STUN transaction per endpoint. UDP can retry within the same deadline. */
 export const checkRelay = (host, port = 3478, how = 'udp', ms = 3000) => new Promise(resolve => {
-  const id = randomBytes(12), ask = Buffer.concat([Buffer.from([0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42]), id]);
-  let close = () => {}, timer = 0;
-  const done = ok => { clearTimeout(timer); close(); resolve(ok ? '' : `The relay doesn’t answer over ${how.toUpperCase()}.`); };
-  const heard = m => { if (m.length >= 20 && m.readUInt16BE(0) === 0x0101 && m.subarray(8, 20).equals(id)) done(true); };
-  timer = setTimeout(done, ms, false);
-  if (how === 'udp') {
-    const s = createSocket('udp4'); close = () => { close = () => {}; s.close(); };
-    s.on('message', heard); s.on('error', () => done(false));
-    s.connect(port, host, () => { for (const at of [0, ms / 3, ms * 2 / 3]) setTimeout(() => { try { s.send(ask, () => {}); } catch { /* closed: an answer came */ } }, at); });   // packets get lost
+  const ask = Buffer.concat([Buffer.from([0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42]), randomBytes(12)]);
+  const udp = how === 'udp', s = udp ? createSocket('udp4') : tcp({ host, port }, () => s.write(ask));
+  let closed = false, sent = 0, retry, problem = 'timed out';
+  const done = reason => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer); clearTimeout(retry);
+    if (udp) s.close(); else s.destroy();
+    resolve(reason ? `The relay check failed on ${how.toUpperCase()} port ${port} (${reason}).` : '');
+  };
+  const timer = setTimeout(() => done(problem), ms);
+  const onError = e => {
+    if (!e) return;
+    problem = e.syscall === 'getaddrinfo' ? `DNS lookup failed, ${e.code}` : e.code || 'socket error';
+    if (!udp || !sent) done(problem); // Only a connected UDP socket can retry.
+  };
+  s.on('error', onError);
+  if (udp) {
+    const send = () => {
+      if (closed) return;
+      sent++;
+      s.send(ask, onError);
+      if (sent < 3) retry = setTimeout(send, ms / 3);
+    };
+    s.on('message', m => {
+      if (bindingReply(m, ask)) done();
+      else problem = 'invalid STUN reply';
+    });
+    s.connect(port, host, send);
   } else {
-    const s = tcp({ host, port }, () => s.write(ask)); close = () => s.destroy();
-    s.on('data', heard); s.on('error', () => done(false));
+    let reply = Buffer.alloc(0);
+    s.on('data', chunk => {
+      reply = Buffer.concat([reply, chunk]);
+      if (reply.length >= 20 && reply.length >= 20 + reply.readUInt16BE(2))
+        done(bindingReply(reply, ask) ? '' : 'invalid STUN reply');
+    });
+    s.on('end', () => done('incomplete STUN reply'));
   }
 });
+
+/** Each published STUN endpoint must answer, even if another route works. */
+export const relayChecks = (host, check = checkRelay) =>
+  [check(host, 3478, 'udp'), check(host, 443, 'udp'), check(host, 3478, 'tcp')];
 
 /** What to send, if anything. */
 export function news(problems, last, site) {
@@ -67,7 +113,7 @@ async function main({ SITE, ALERT_WEBHOOK, LAST = '', TRIES = '3', PAUSE_MS = '2
   // The internet hiccups. It counts only if it goes on.
   for (let i = 0; i < Number(TRIES); i++) {
     if (i) await sleep(Number(PAUSE_MS));
-    problems = (await Promise.all([checkPage(`https://${SITE}/`), checkCertificate(hostname, Number(port) || 443), checkRelay(hostname), checkRelay(hostname, 3478, 'tcp')])).filter(Boolean);
+    problems = (await Promise.all([checkPage(`https://${SITE}/`), checkCertificate(hostname, Number(port) || 443), ...relayChecks(hostname)])).filter(Boolean);
     if (!problems.length) break;
   }
   console.log(problems.join('\n') || 'All is well.');
