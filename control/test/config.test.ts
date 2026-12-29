@@ -9,8 +9,9 @@ describe('loadConfig', () => {
     expect(c.secureCookies).toBe(true);
   });
   it('advertises its own STUN responder unless told otherwise', () => {
-    expect(loadConfig(good).stun).toEqual(['stun:cam.isec.net.cn:3478']);
-    expect(loadConfig({ ...good, PUBLIC_ORIGIN: 'https://[2001:db8::1]', STUN_URLS: '' }).stun).toEqual(['stun:[2001:db8::1]:3478']);
+    expect(loadConfig(good).stun).toEqual(['stun:cam.isec.net.cn:3478', 'stun:cam.isec.net.cn:443']);
+    expect(loadConfig({ ...good, PUBLIC_ORIGIN: 'https://[2001:db8::1]', STUN_URLS: '' }).stun)
+      .toEqual(['stun:[2001:db8::1]:3478', 'stun:[2001:db8::1]:443']);
     expect(loadConfig({ ...good, STUN_URLS: 'stun:a.example:19302, stun:b.example,stun:[2001:db8::2]:3478' }).stun)
       .toEqual(['stun:a.example:19302', 'stun:b.example', 'stun:[2001:db8::2]:3478']);
     for (const bad of ['turn:a.example', 'a.example:3478', 'stun:', 'stun:a.example:99999', 'stun:a b', 'stun:a.example,', 'stun://a.example'])

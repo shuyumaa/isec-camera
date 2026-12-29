@@ -8,7 +8,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const origin = env.PUBLIC_ORIGIN ?? '';
   let u: URL | undefined; try { u = new URL(origin); } catch { /* handled below */ }
   if (!u || u.protocol !== 'https:' || u.origin !== origin) throw new Error('PUBLIC_ORIGIN must be an https origin like https://cam.isec.net.cn');
-  const stun = env.STUN_URLS ? env.STUN_URLS.split(',').map(s => s.trim()) : [`stun:${u.hostname}:3478`];
+  // Both published UDP ports reach coturn. A network may only permit 443.
+  const stun = env.STUN_URLS ? env.STUN_URLS.split(',').map(s => s.trim()) : [`stun:${u.hostname}:3478`, `stun:${u.hostname}:443`];
   if (!stun.every(s => { const m = /^stun:(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?$/.exec(s); return m && Number(m[1] ?? 3478) <= 65535; }))
     throw new Error('STUN_URLS must be a comma-separated list of stun:host[:port]');
   const isecOrigin = env.ISEC_ORIGIN || 'https://isec.net.cn';

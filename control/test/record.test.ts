@@ -24,6 +24,7 @@ class FakeRecorder extends EventTarget {
   state = 'inactive'; mimeType: string;
   constructor(public media: any, public options: any) { super(); this.mimeType = options.mimeType; FakeRecorder.all.push(this); }
   start() { this.state = 'recording'; if (FakeRecorder.broken.has(this.mimeType)) queueMicrotask(() => { this.dispatchEvent(new Event('error')); this.stop(); }); }
+  pause() { this.state = 'paused'; queueMicrotask(() => this.dispatchEvent(new Event('pause'))); }
   data(size: number) { this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob([new Uint8Array(size)]) })); }
   stop() { if (this.state === 'inactive') return; this.state = 'inactive'; queueMicrotask(() => { if (!FakeRecorder.broken.has(this.mimeType)) this.data(10); this.dispatchEvent(new Event('stop')); }); }
 }
@@ -70,6 +71,71 @@ describe('the chosen folder', () => {
 });
 
 describe('recording', () => {
+  it.each(['cut', 'remove', 'stop'])('keeps audio queued before %s without capturing later samples', async action => {
+    const d = disk(); let t = 0;
+    const { rec } = make(d.dir, { now: () => new Date(+NOW + t) });
+    rec.add('a', 'Ana', media(), 480);
+    const take = FakeRecorder.all[0]!;
+    take.data(5);
+    // Chromium drops encoder work still queued on the main thread at stop().
+    queueMicrotask(() => { if (take.state !== 'inactive') take.data(22); });
+    t = 9000;
+    const end = action === 'cut' ? rec.cut() : action === 'remove' ? rec.remove('a') : rec.stop();
+    if (take.state === 'recording') take.data(99);
+    t += 500;
+    await end;
+    expect(await rec.stop()).toBe('');
+    expect(d.files.get('Ana 19-05-09.mp4')?.map(b => b.size)).toEqual([5, 22, 10]);
+    expect(rec.clips()[0].to).toBe(+NOW + 9000);
+  });
+  it('finishes a muted camera once even if the source ends during the drain', async () => {
+    const d = disk(), { rec, problems } = make(d.dir);
+    const source = { active: true, muted: true };
+    rec.add('a', 'Ana', source, 480);
+    const take = FakeRecorder.all[0]!;
+    rec.remove('a');
+    source.active = false; take.stop();
+    expect(await rec.stop()).toBe('');
+    expect(d.files.get('Ana 19-05-09.mp4')?.map(b => b.size)).toEqual([10]);
+    expect(problems).toEqual([]);
+  });
+  it.each(['pause', 'stop'])('reports a missing %s event and ignores events after the file closed', async event => {
+    vi.useFakeTimers();
+    try {
+      class StuckRecorder extends FakeRecorder {
+        pause() { if (event === 'pause') this.state = 'paused'; else super.pause(); }
+        stop() { if (event === 'stop') this.state = 'inactive'; else super.stop(); }
+      }
+      const d = disk(), { rec } = make(d.dir, { Recorder: StuckRecorder });
+      rec.add('a', 'Ana', media(), 480);
+      const take = FakeRecorder.all[0]!;
+      take.data(5);
+      const results: string[] = [];
+      rec.stop().then((result: string) => results.push(result));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(results).toEqual(['format']);
+      take.dispatchEvent(new Event('pause')); take.data(99); take.dispatchEvent(new Event('stop'));
+      await vi.runAllTimersAsync();
+      expect(d.files.get('Ana 19-05-09.mp4')?.map(b => b.size)).toEqual(event === 'stop' ? [5] : [5, 10]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it('reports an encoder error at the end and still closes the partial file', async () => {
+    const d = disk(), { rec } = make(d.dir);
+    rec.add('a', 'Ana', media(), 480);
+    const take = FakeRecorder.all[0]!;
+    take.data(5);
+    queueMicrotask(() => take.dispatchEvent(new Event('error')));
+    expect(await rec.stop()).toBe('format');
+    expect(d.files.get('Ana 19-05-09.mp4')?.map(b => b.size)).toEqual([5, 10]);
+  });
+  it('does not wait for a stop event from an encoder that could not start', async () => {
+    class Refused extends FakeRecorder { start() { throw new DOMException('encoder unavailable', 'NotSupportedError'); } }
+    const { rec, problems } = make(disk().dir, { Recorder: Refused });
+    rec.add('a', 'Ana', media(), 480);
+    expect(await rec.stop()).toBe('format');
+    expect(problems).toEqual(['format']);
+  });
   it('writes one file for each camera, and each is complete once it stops', async () => {
     const d = disk(), { rec } = make(d.dir);
     rec.add('a', 'Ana', media(), 480); rec.add('b', 'Ben', media(), 720);

@@ -8,6 +8,7 @@ class FakeRecorder extends EventTarget {
   state = 'inactive'; timer: any; from = 0;
   constructor(public media: any, public options: any) { super(); }
   start(ms: number) { this.state = 'recording'; FakeRecorder.on++; this.from = Date.now(); this.timer = setInterval(() => this.data(), ms); }
+  pause() { this.state = 'paused'; clearInterval(this.timer); queueMicrotask(() => this.dispatchEvent(new Event('pause'))); }
   data() { this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob([`${this.media.id}:${(this.from - T0) / 1000}-${(Date.now() - T0) / 1000};`]) })); }
   stop() { if (this.state === 'inactive') return; this.state = 'inactive'; FakeRecorder.on--; clearInterval(this.timer); queueMicrotask(() => { this.data(); this.dispatchEvent(new Event('stop')); }); }
 }
@@ -20,7 +21,13 @@ function disk(room = Infinity) {
 /** From second to second, of each file in a folder. */
 const spans = async (files: Record<string, Blob[]>) => Object.fromEntries(await Promise.all(Object.entries(files).filter(([n]) => n.endsWith('.mp4')).map(async ([n, parts]) => { const all = (await new Blob(parts).text()).split(';').filter(Boolean).map(x => x.split(':')[1]!.split('-').map(Number)); return [n, [all[0]![0], all.at(-1)![1]]]; })));
 const media = (id: string) => ({ id, active: true });
-const make = (d = disk()) => { const problems: string[] = [], saved: string[] = [], lines: any[] = []; return { ...d, problems, saved, lines, clips: createClips({ folder: d.dir, types: ['video/mp4'], Recorder: FakeRecorder, onProblem: (p: string) => problems.push(p), onSaved: (t: string) => saved.push(t), timeline: ({ name, clips, marks }: any) => { lines.push([name, clips.map((c: any) => [c.camera, (c.from - T0) / 1000, (c.to - T0) / 1000]), marks.map((m: any) => [m.name, (m.at - T0) / 1000])]); return ''; } }) }; };
+const make = (d = disk(), Recorder = FakeRecorder) => { const problems: string[] = [], saved: string[] = [], lines: any[] = []; return { ...d, problems, saved, lines, clips: createClips({ folder: d.dir, types: ['video/mp4'], Recorder, onProblem: (p: string) => problems.push(p), onSaved: (t: string) => saved.push(t), timeline: ({ name, clips, marks }: any) => { lines.push([name, clips.map((c: any) => [c.camera, (c.from - T0) / 1000, (c.to - T0) / 1000]), marks.map((m: any) => [m.name, (m.at - T0) / 1000])]); return ''; } }) }; };
+function slowDisk() {
+  const d = disk(), open = d.dir.getDirectoryHandle;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  d.dir.getDirectoryHandle = async name => { await promise; return open(name); };
+  return { ...make(d), release: resolve };
+}
 const s = (n: number) => vi.advanceTimersByTimeAsync(n * 1000);
 
 describe('clips of a moment', () => {
@@ -45,6 +52,74 @@ describe('clips of a moment', () => {
     expect(writes).toEqual(['Player 19-05-00.mp4','Timeline.xml','Timeline.xml']);
     expect(saved).toHaveLength(1);
     await c.stop();
+  });
+  it('keeps the other camera without announcing a complete clip when one encoder fails at the cut', async () => {
+    class FailedCut extends FakeRecorder {
+      stop() { if (this.media.id === 'a') this.dispatchEvent(new Event('error')); super.stop(); }
+    }
+    const { clips, problems, saved, dirs } = make(disk(), FailedCut);
+    clips.add('a', 'Ana', media('a'), 480); clips.add('b', 'Ben', media('b'), 480);
+    await s(5); clips.save('clip'); await s(10);
+    await clips.stop();
+    expect(saved).toEqual([]);
+    expect(problems).toEqual(['format']);
+    expect(FakeRecorder.on).toBe(0);
+    expect(await spans(dirs['19-05-05 clip'] ?? {})).toMatchObject({ 'Ben 19-05-00.mp4': [0, 13] });
+  });
+  it('stops capture immediately while the previous clip is still saving', async () => {
+    const c = slowDisk();
+    c.clips.add('a', 'Ana', media('a'), 480);
+    await s(5); c.clips.save('first'); await s(9);
+    c.clips.save('second'); await s(1);
+    const stopped = c.clips.stop();
+    c.clips.save('late');
+    await s(4); c.release(); await stopped;
+    expect(Object.values(await spans(Object.values(c.dirs)[1]!))).toEqual([[0, 13], [13, 15]]);
+    expect(c.saved).toEqual(['19-05-05 first', '19-05-14 second']);
+  });
+  it('puts a mark during the cut into the next clip with its own reaction', async () => {
+    class Delayed extends FakeRecorder {
+      pause() { this.state = 'paused'; clearInterval(this.timer); setTimeout(() => this.dispatchEvent(new Event('pause')), 500); }
+    }
+    const c = make(disk(), Delayed);
+    c.clips.add('a', 'Ana', media('a'), 480);
+    await s(5); c.clips.save('first'); await s(8.2);
+    c.clips.save('second'); await s(9);
+    expect(c.lines).toEqual([
+      ['19-05-05 first', [['a', 0, 13]], [['first', 5]]],
+      ['19-05-13 second', [['a', 0, 13], ['a', 13, 21.2]], [['second', 13.2]]],
+    ]);
+    const stopped = c.clips.stop(); await s(1); await stopped;
+  });
+  it('cuts on time and keeps the pre-roll even if an older write outlasts the memory buffer', async () => {
+    const c = slowDisk();
+    c.clips.add('a', 'Ana', media('a'), 480);
+    await s(5); c.clips.save('first'); await s(9); c.clips.save('second');
+    await s(21); c.clips.resized('a', 720); await s(35); c.clips.resized('a', 480);
+    await s(1); c.release(); await s(1); await c.clips.stop();
+    expect(Object.values(await spans(c.dirs['19-05-14 second']!))).toEqual([[0, 13], [13, 22]]);
+  });
+  it('keeps available cameras if a delayed timer missed part of the pre-roll', async () => {
+    const c = make();
+    c.clips.add('a', 'Ana', media('a'), 480);
+    await s(5); c.clips.remove('a'); await s(1);
+    c.clips.add('b', 'Ben', media('b'), 480); c.clips.save('clip');
+    // Wall time passed while timers were suspended. A resize closes another file first.
+    vi.setSystemTime(T0 + 50_000); c.clips.resized('b', 720);
+    await s(9); await c.clips.stop();
+    expect(c.problems).toEqual(['format']);
+    expect(c.saved).toEqual([]);
+    expect(await spans(c.dirs['19-05-06 clip'] ?? {})).toMatchObject({ 'Ben 19-05-06.mp4': [6, 50] });
+  });
+  it('stops with a slow-folder error instead of queuing clips forever', async () => {
+    const c = slowDisk();
+    c.clips.add('a', 'Ana', media('a'), 480);
+    for (let i = 0; i < 10; i++) { c.clips.save('clip'); await s(9); }
+    expect(c.problems).toEqual(['slow']);
+    expect(FakeRecorder.on).toBe(0);
+    c.release(); await c.clips.stop();
+    expect(Object.keys(c.dirs['19-05-00 clip']!)).toContain('Timeline.xml');
+    expect(c.saved).toEqual([]);   // A late success must not overwrite the error.
   });
   it('show every camera before and after it, and nothing is written until then', async () => {
     const c = make(); c.clips.add('a', 'M1-A1 Kestrel', media('a'), 480); c.clips.add('b', 'M1-B1 Moss', media('b'), 480);
