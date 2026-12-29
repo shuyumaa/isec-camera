@@ -49,14 +49,130 @@ async function probeFolder(folder) {
   } catch (e) { return problemOf(e); } finally { if (created) await folder.removeEntry?.(name).catch(() => {}); }
 }
 
+// A grid can save a full match and reaction clips at once. Encode each
+// MediaStream once. Both outputs need a complete container, including its
+// header, so joining later or cutting a clip starts a new file for both.
+function capture(media, height, types, Recorder, now, pool) {
+  const outputs = new Set();
+  // Give simultaneous clip buffers different rollover times. Keep the
+  // one-second overlap, but avoid ten extra encoders in that same second.
+  const phase = ((pool?.size ?? 0) % 10) * (OVERLAP_MS + 100);
+  let current, previous, timer, retries = 0, format = 0;
+  const fail = () => { for (const output of [...outputs]) output.fail('format'); };
+  function begin() {
+    const type = types[format], at = now();
+    const recorder = new Recorder(media, { mimeType: type, videoBitsPerSecond: height >= 720 ? 4_000_000 : height >= 480 ? 2_000_000 : 1_200_000, audioBitsPerSecond: 96_000 });
+    const files = [];
+    const events = new AbortController(), { signal } = events;
+    let drain, elapsed, stopping = false, broken = false, written = false, joining = true;
+    function close() {
+      if (signal.aborted) return;
+      clearTimeout(drain); events.abort();
+      for (const file of files) file.close();
+      if (stopping) {
+        if (broken || (!written && elapsed >= CHUNK_MS)) {
+          for (const file of files) file.fail('format');
+        }
+        return;
+      }
+      if (current !== take || !outputs.size || media.active === false) return;
+      if (broken && !written && ++format >= types.length) return fail();
+      retries = written ? 0 : retries + 1;
+      if (retries <= types.length) rotate();
+      else fail();
+    }
+    function finish() {
+      clearTimeout(drain); recorder.removeEventListener('pause', finish);
+      drain = setTimeout(() => { broken = true; close(); }, DRAIN_MS);
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    const take = {
+      attach(output) {
+        if (!joining || written || stopping || signal.aborted) return false;
+        files.push(output.open(at, type));
+        return true;
+      },
+      stop() {
+        if (stopping || signal.aborted) return;
+        stopping = true;
+        elapsed = +now() - +at;
+        for (const file of files) file.end();
+        // Pause first so Chromium drains queued audio before stop().
+        if (recorder.state !== 'recording') return finish();
+        recorder.addEventListener('pause', finish, { signal });
+        drain = setTimeout(() => { broken = true; finish(); }, DRAIN_MS);
+        try { recorder.pause(); } catch { broken = true; finish(); }
+      },
+    };
+    recorder.addEventListener('dataavailable', e => {
+      if (!e.data.size) return;
+      written = true;
+      for (const file of files) file.write(e.data);
+    }, { signal });
+    recorder.addEventListener('error', () => { broken = true; }, { signal });
+    recorder.addEventListener('stop', close, { signal });
+    recorder.start(CHUNK_MS);
+    for (const output of outputs) take.attach(output);
+    // Only the two synchronous calls for the same frame can share a start.
+    queueMicrotask(() => { joining = false; });
+    return take;
+  }
+  function schedule(stagger = false) {
+    clearTimeout(timer);
+    const ms = Math.min(...Array.from(outputs, o => o.segmentMs));
+    function due() {
+      if ([...outputs].some(o => o.held())) timer = setTimeout(due, Math.min(OVERLAP_MS, ms));
+      else rotate(Math.min(OVERLAP_MS, ms));
+    }
+    const early = stagger && outputs.size > 1 ? Math.min(phase, ms / 3) : 0;
+    timer = setTimeout(due, ms - early);
+  }
+  function rotate(overlap = 0, joining = undefined) {
+    if (!outputs.size) return;
+    const old = current;
+    try { current = begin(); } catch {
+      // A new destination must not take down an existing recording.
+      if (!old || !joining) return fail();
+      outputs.delete(joining);
+      return joining.fail('format');
+    }
+    previous?.stop();
+    previous = old;
+    if (old) { if (overlap) setTimeout(old.stop, overlap); else old.stop(); }
+    schedule(!overlap);
+  }
+  return {
+    join(output) {
+      outputs.add(output);
+      if (current?.attach(output)) schedule(true);
+      else rotate(0, output);
+    },
+    leave(output) {
+      if (!outputs.delete(output)) return;
+      clearTimeout(timer);
+      previous?.stop(); current?.stop();
+      previous = current = undefined;
+      if (!outputs.size) pool?.delete(media);
+      // Stop, reconnect and resize can affect both outputs in one task.
+      // Avoid opening an empty replacement if the other output is leaving too.
+      else queueMicrotask(() => { if (!current) rotate(); });
+    },
+    resize(value) {
+      height = value ?? height;
+      rotate();
+    },
+    cut: () => rotate(),
+  };
+}
+
 /**
  * One file per camera, and a new one every few minutes: a file is only complete once it is closed, so a crash costs the last one.
  * `onProblem` gets 'full', 'blocked', 'slow' or 'format' once, when recording has stopped by itself.
  */
-export function createRecording({ folder, types, onProblem, Recorder = globalThis.MediaRecorder, now = () => new Date(), segmentMs = SEGMENT_MS, maxWaiting = MAX_WAITING }) {
-  const cameras = new Map(), files = new Set(), names = new Set();   // cameras: id → { name, media, height, take, timer }
+export function createRecording({ folder, types, onProblem, Recorder = globalThis.MediaRecorder, now = () => new Date(), segmentMs = SEGMENT_MS, maxWaiting = MAX_WAITING, pool = undefined }) {
+  const cameras = new Map(), files = new Set(), names = new Set();
   const made = [];   // { camera, file, from, to }, `to` once it has ended
-  let over = false, held = false, waiting = 0, format = 0;
+  let over = false, held = false, waiting = 0;
 
   let failure = '';
   function fail(why) { failure ||= why; if (!over) { halt(); onProblem(why); } }
@@ -73,16 +189,14 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     }
   }
 
-  function take(id, camera) {
-    const type = types[format], high = camera.height >= 720, at = now();
-    const recorder = new Recorder(camera.media, { mimeType: type, videoBitsPerSecond: high ? 4_000_000 : camera.height >= 480 ? 2_000_000 : 1_200_000, audioBitsPerSecond: 96_000 });
+  function open(id, name, at, type) {
     const entry = { camera: id, file: '', from: +at, to: 0 };
-    let target, size = 0, broken = false, last = Promise.resolve();
+    let target, last = Promise.resolve();
     const write = blob => {
-      waiting += blob.size; size += blob.size;
+      waiting += blob.size;
       last = last.then(async () => {
         if (!target) {
-          target = await folderIO(newFile(camera.name, at, type), late => late.out.abort?.());
+          target = await folderIO(newFile(name, at, type), late => late.out.abort?.());
           entry.file = target.file;
           made.push(entry);
         }
@@ -92,11 +206,9 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
       if (waiting > maxWaiting) fail('slow');
     };
     const { promise: done, resolve } = Promise.withResolvers();
-    const events = new AbortController(), { signal } = events;
-    let timer, stopping = false;
+    files.add(done); done.then(() => files.delete(done));
     function close() {
-      clearTimeout(timer); events.abort();
-      if (!stopping) entry.to = +now();
+      entry.to ||= +now();
       // What was written before a failure is still worth keeping.
       last.catch(e => {
         if (e === stalled && target) {
@@ -105,50 +217,14 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
           target = undefined;
         }
       }).then(() => target && folderIO(target.out.close())).catch(e => fail(problemOf(e))).then(resolve);
-      if (stopping) { if (broken) fail('format'); return; }
-      if (over || cameras.get(id) !== camera || camera.take !== mine) return;
-      // Stopped by itself: this browser can't record that format after all, or the picture changed under it.
-      if (broken && !size) { if (types[format] === type && ++format >= types.length) { format--; return fail('format'); } }
-      camera.retries = size ? 0 : (camera.retries ?? 0) + 1;
-      if (camera.media.active !== false && camera.retries <= types.length) next(id, camera);
     }
-    function finish() {
-      clearTimeout(timer); recorder.removeEventListener('pause', finish);
-      timer = setTimeout(() => { broken = true; close(); }, DRAIN_MS);
-      if (recorder.state !== 'inactive') recorder.stop();
-    }
-    const mine = { stop() {
-      if (stopping || signal.aborted) return;
-      stopping = true; entry.to = +now();
-      // Freeze capture now. Chromium can drop queued audio if stop() runs in
-      // the same task that held up the encoder callbacks.
-      if (recorder.state !== 'recording') return finish();
-      recorder.addEventListener('pause', finish, { signal });
-      timer = setTimeout(() => { broken = true; finish(); }, DRAIN_MS);
-      try { recorder.pause(); } catch { broken = true; finish(); }
-    } };
-    recorder.addEventListener('dataavailable', e => { if (e.data.size) write(e.data); }, { signal });
-    recorder.addEventListener('error', () => { broken = true; }, { signal });
-    recorder.addEventListener('stop', close, { signal });
-    recorder.start(CHUNK_MS);
-    files.add(done); done.then(() => files.delete(done));
-    return mine;
+    return { write, close, end: () => { entry.to = +now(); }, fail };
   }
-  /** Starts the next file before the last one ends, so that nothing is missed. */
-  function next(id, camera, overlap = 0) {
-    if (over) return;
-    clearTimeout(camera.timer);
-    camera.old?.stop();
-    const old = camera.old = camera.take;
-    try { camera.take = take(id, camera); } catch { return fail('format'); }
-    if (old) { if (overlap) setTimeout(() => old.stop(), overlap); else old.stop(); }
-    camera.timer = setTimeout(due, segmentMs, id, camera);
-  }
-  function due(id, camera) { if (held) camera.timer = setTimeout(due, Math.min(OVERLAP_MS, segmentMs), id, camera); else next(id, camera, Math.min(OVERLAP_MS, segmentMs)); }
   function remove(id) {
     const camera = cameras.get(id);
     if (!camera) return;
-    cameras.delete(id); clearTimeout(camera.timer); camera.old?.stop(); camera.take?.stop();
+    cameras.delete(id);
+    camera.source.leave(camera.output);
   }
   function halt() { over = true; for (const id of [...cameras.keys()]) remove(id); }
 
@@ -157,11 +233,14 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     add(id, name, media, height) {
       if (over || cameras.get(id)?.media === media) return;
       remove(id);
-      const camera = { name, media, height };
-      cameras.set(id, camera); next(id, camera);
+      const source = pool?.get(media) ?? capture(media, height, types, Recorder, now, pool);
+      pool?.set(media, source);
+      const output = { open: (at, type) => open(id, name, at, type), segmentMs, held: () => held, fail };
+      cameras.set(id, { media, source, output });
+      source.join(output);
     },
     /** An MP4 can't change size halfway. */
-    resized(id, height) { const c = cameras.get(id); if (c) { c.height = height ?? c.height; next(id, c); } },
+    resized(id, height) { cameras.get(id)?.source.resize(height); },
     remove,
     count: () => cameras.size,
     /** Every file there is so far, and which part of the time it holds. */
@@ -169,7 +248,7 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     /** While held, no file ends because of its length. */
     hold(on) { held = on; },
     /** Ends every file here and goes on in new ones. Resolves when those that ended are complete. */
-    async cut() { const ending = [...files]; for (const [id, camera] of cameras) next(id, camera); await Promise.all(ending); },
+    async cut() { const ending = [...files]; for (const camera of cameras.values()) camera.source.cut(); await Promise.all(ending); },
     /** Resolves when every file is complete. */
     async stop() { halt(); while (files.size) await Promise.all(files); return failure; },
   };

@@ -6,7 +6,10 @@ const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 
-async function record(map) {
+// --shared exercises the grid's single encoder per feed with both outputs on.
+const shared = process.argv.includes('--shared');
+
+async function record({ map, shared }) {
   const { createRecording } = await import('/record-core.js');
   const { createClips } = await import('/clips-core.js');
   const audio = new AudioContext({ sampleRate: 48000 });
@@ -14,7 +17,8 @@ async function record(map) {
   const root = await navigator.storage.getDirectory();
   const folder = await root.getDirectoryHandle('map' + map, { create: true });
   const problems = [];
-  const options = { folder, types: ['video/webm;codecs=vp8,opus'], onProblem: why => problems.push(why) };
+  const pool = shared ? new Map() : undefined;
+  const options = { folder, pool, types: ['video/webm;codecs=vp8,opus'], onProblem: why => problems.push(why) };
   const main = createRecording(options);
   let moment;
   const clips = createClips({ ...options, onSaved: name => { moment = name; } });
@@ -61,19 +65,23 @@ async function record(map) {
     await sleep(1000);
     add(1);
   } else await sleep(1000);
-  await sleep(6000);
+  // Leave enough time to measure sync in the file after the shared clip cut.
+  await sleep(shared ? 8500 : 6000);
   const ms = Math.round(performance.now() - started);
   const frames = drawn;
   const [failure] = await Promise.all([main.stop(), clips.stop()]);
   for (const close of cameras.values()) close();
   await audio.close();
   if (failure || problems.length || !moment) throw new Error('Recorder failed ' + (failure || problems[0] || 'clip'));
+  if (pool?.size) throw new Error('A recorder is still attached');
+  const timeline = main.clips();
   const files = [];
   for (const [kind, dir] of [['full', folder], ['clip', await folder.getDirectoryHandle(moment)]]) {
     for await (const handle of dir.values()) {
       if (!handle.name.endsWith('.webm')) continue;
       const file = await handle.getFile();
-      files.push({ kind, camera: Number(/^Camera(\d+)/.exec(file.name)[1]), bytes: file.size,
+      const span = kind === 'full' && timeline.find(c => c.file === file.name);
+      files.push({ kind, camera: Number(/^Camera(\d+)/.exec(file.name)[1]), bytes: file.size, ms: span && span.to - span.from,
         data: new Uint8Array(await file.arrayBuffer()).toBase64() });
     }
   }
@@ -89,6 +97,10 @@ function inspect(file) {
   const pixels = run('ffmpeg', ['-an', '-vf', 'crop=16:16:0:0,scale=1:1,format=gray', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-']);
   const pcm = run('ffmpeg', ['-vn', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']);
   assert.equal(pixels.length, video.length);
+  if (file.kind === 'full') {
+    assert(video[0] < 500 && file.ms - video.at(-1) < 500, 'Incomplete video');
+    assert(Math.abs(file.ms - pcm.length / 96) < 500, 'Incomplete audio');
+  }
   const loud = [];
   let silentMs = 0;
   for (let offset = 0; offset + 960 <= pcm.length; offset += 960) {
@@ -138,14 +150,15 @@ async function run() {
     const base = await sample();
     const timer = setInterval(() => sample().catch(() => {}), 1000);
     try {
-      for (const map of [1, 2, 3]) series.push(await page.evaluate(record, map));
+      for (const map of [1, 2, 3]) series.push(await page.evaluate(record, { map, shared }));
     } finally { clearInterval(timer); }
     console.log(JSON.stringify({ browser: browser.version(), peakRSSKiB, browserCPUSeconds: (await sample()) - base }));
   } finally { clearTimeout(timeout); await browser.close(); }
   for (const { map, ms, frames, files } of series) {
     for (const kind of ['full', 'clip']) {
       const group = files.filter(f => f.kind === kind);
-      assert.equal(group.length, map === 2 ? 11 : 10);
+      const segments = shared && kind === 'full' ? 2 : 1;
+      assert.equal(group.length, 10 * segments + (map === 2 ? 1 : 0));
       assert.equal(new Set(group.map(f => f.camera)).size, 10);
       const rows = group.map(inspect);
       const worst = key => Math.max(...rows.map(r => r[key]));
@@ -156,7 +169,7 @@ async function run() {
       for (const camera of new Set(group.map(f => f.camera))) {
         const lengths = rows.filter((_, i) => group[i].camera === camera).map(r => r.audioMs);
         const interrupted = map === 2 && camera === 1;
-        assert.equal(lengths.length, interrupted ? 2 : 1);
+        assert.equal(lengths.length, segments + (interrupted ? 1 : 0));
         const expected = (kind === 'full' ? ms : 10_500) - (interrupted ? 1000 : 0);
         assert(Math.abs(lengths.reduce((n, d) => n + d, 0) - expected) < 500, 'Wrong audio length');
       }

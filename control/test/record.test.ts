@@ -254,3 +254,127 @@ it('reports a stalled folder check before starting any cameras', async () => {
     expect(result).toHaveBeenCalledWith('slow');
   } finally { vi.useRealTimers(); }
 });
+
+describe('one capture per PD and camera', () => {
+  it('keeps a healthy recording if a late join cannot start', async () => {
+    class Busy extends FakeRecorder {
+      start() {
+        if (FakeRecorder.all.length > 1) throw new Error('busy');
+        super.start();
+      }
+    }
+    const pool = new Map(), a = make(disk().dir, { pool, Recorder: Busy }), b = make(disk().dir, { pool, Recorder: Busy });
+    const stream = media();
+    a.rec.add('a', 'Ana', stream, 480);
+    const original = FakeRecorder.all[0]!;
+    original.data(21);
+    b.rec.add('a', 'Ana', stream, 480);
+    expect(b.problems).toEqual(['format']);
+    expect(original.state).toBe('recording');
+    expect(a.rec.count()).toBe(1);
+    original.data(32);
+    expect(await a.rec.stop()).toBe('');
+    expect(pool.size).toBe(0);
+  });
+  it('excludes time spent draining a short empty take from the missing data check', async () => {
+    class Delayed extends FakeRecorder {
+      pause() { this.state = 'paused'; }
+      data(size: number) { super.data(this === FakeRecorder.all[0] ? 0 : size); }
+    }
+    let ms = 0;
+    const { rec, problems } = make(disk().dir, { Recorder: Delayed, now: () => new Date(+NOW + ms) });
+    rec.add('a', 'Ana', media(), 480);
+    ms = 70;
+    rec.resized('a', 720);
+    ms += 2500;
+    FakeRecorder.all[0]!.dispatchEvent(new Event('pause'));
+    await settle();
+    const remaining = rec.count(), done = rec.stop();
+    FakeRecorder.all[1]!.dispatchEvent(new Event('pause'));
+    expect(await done).toBe('');
+    expect(problems).toEqual([]);
+    expect(remaining).toBe(1);
+  });
+  function pair(room = Infinity) {
+    const pool = new Map(), diskA = disk({ room }), diskB = disk();
+    const a = make(diskA.dir, { pool }), b = make(diskB.dir, { pool });
+    return { a: a.rec, b: b.rec, pool, diskA, diskB };
+  }
+  it('fans ten encoders out to twenty independent files and cuts both at a decodable boundary', async () => {
+    const { a, b, pool, diskA, diskB } = pair();
+    for (let i = 0; i < 10; i++) {
+      const stream = media();
+      for (const tape of [a,b]) tape.add(String(i), 'Seat' + i, stream, 480);
+    }
+    expect(FakeRecorder.all).toHaveLength(10);
+    for (const r of FakeRecorder.all) r.data(32);
+    await b.cut();
+    expect(FakeRecorder.all.filter(r => r.state === 'recording')).toHaveLength(10);
+    await Promise.all([a.stop(), b.stop()]);
+    expect(pool.size).toBe(0);
+    expect(FakeRecorder.all).toHaveLength(20);
+    expect(diskA.files.size).toBe(20);
+    expect(diskB.files).toEqual(diskA.files);
+    for (const blobs of diskA.files.values()) expect(blobs?.at(-1)?.size).toBe(10);
+  });
+  it('never shares earlier bytes with a later joiner and keeps recording after one output stops', async () => {
+    const { a,b,pool,diskA,diskB } = pair();
+    const m = media();
+    a.add('a','Ana',m,480);
+    FakeRecorder.all[0]!.data(42);
+    await settle();
+    b.add('a','Ana',m,480);
+    FakeRecorder.all.at(-1)!.data(23);
+    await b.stop();
+    expect(FakeRecorder.all.filter(r=>r.state === 'recording')).toHaveLength(1);
+    FakeRecorder.all.at(-1)!.data(15);
+    await a.stop();
+    const sizes = (d: ReturnType<typeof disk>) => [...d.files.values()].flatMap(parts=>parts!.map(b=>b.size));
+    expect(sizes(diskA)).toEqual([42,10,23,10,15,10]);
+    expect(sizes(diskB)).toEqual([23,10]);
+    expect(pool.size).toBe(0);
+  });
+  it('keeps the second destination going when one disk fills', async () => {
+    const { a,b,pool,diskB } = pair(1);
+    const m = media();
+    for (const tape of [a,b]) tape.add('a','Ana',m,480);
+    FakeRecorder.all[0]!.data(22);
+    await settle();
+    expect(await a.stop()).toBe('full');
+    expect(FakeRecorder.all.at(-1)!.state).toBe('recording');
+    expect(await b.stop()).toBe('');
+    expect([...diskB.files.values()][0]?.[0]?.size).toBe(22);
+    expect(pool.size).toBe(0);
+  });
+});
+
+it('reports a native encoder that returns only empty chunks after several seconds', async () => {
+  class Empty extends FakeRecorder {
+    data() { super.data(0); }
+  }
+  let ms = 0;
+  const { rec } = make(disk().dir, { Recorder: Empty, now: () => new Date(+NOW + ms) });
+  rec.add('a','Ana',media(),480);
+  ms = 8000;
+  expect(await rec.stop()).toBe('format');
+});
+
+it('spreads the automatic clip rollovers instead of starting ten extra encoders at once', async () => {
+  vi.useFakeTimers({ now: NOW });
+  try {
+    const pool = new Map(), a = make(disk().dir, { pool }), b = make(disk().dir, { pool, segmentMs: 30_000 });
+    for (let i = 0; i < 10; i++) {
+      const m = media();
+      for (const tape of [a.rec,b.rec]) tape.add(String(i),'Test'+i,m,480);
+    }
+    let peak = 0;
+    for (let i=0;i<320;i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      peak = Math.max(peak, FakeRecorder.all.filter(r=>r.state==='recording').length);
+    }
+    expect(FakeRecorder.all).toHaveLength(20);
+    await Promise.all([a.rec.stop(),b.rec.stop()]);
+    expect(peak).toBe(11);
+    expect(pool.size).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
