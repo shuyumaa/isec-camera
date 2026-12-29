@@ -20,9 +20,10 @@ export const GET: APIRoute = async ({ locals, params }) => {
 export const POST: APIRoute = async ({ locals, params, request }) => {
   if (locals.user?.role !== "admin") return new Response("Not found", { status: 404 });
   const n = station(params.station);
-  const id = (await request.json().catch(() => null))?.match;
+  const { match: id, revision } = await request.json().catch(() => null) ?? {};
+  if (!Number.isSafeInteger(revision)) return Response.json({ error: "Check station first" }, { status: 409 });
   const match = typeof id === "string" ? getMatches().find((m) => m.id === id) : undefined;
   if (!n || !match) return Response.json({ error: "Pick a station 1–9 and an existing match" }, { status: 400 });
-  try { return Response.json(await sendMatchToStation(match, n), { headers: { "Cache-Control": "no-store" } }); }
+  try { return Response.json(await sendMatchToStation(match, n, revision), { headers: { "Cache-Control": "no-store" } }); }
   catch { return Response.json({ error: "Camera server unreachable" }, { status: 502 }); }
 };

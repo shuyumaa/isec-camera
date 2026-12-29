@@ -5,7 +5,7 @@ export const STRINGS = {
   idle: 'Not live', live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', unavailable: 'Unavailable', revokedBadge: 'Link revoked',
   checking: 'Checking your link…', camera: 'Camera', lens: 'Camera', front: 'Front', back: 'Back', quality: 'Quality',
   'q-low': '360p', 'q-ld': '480p', 'q-sd': '720p', retry: 'Try again',
-  test: 'Test my setup', 'test-again': 'Test again', go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Bitrate', codec: 'Codec',
+  test: 'Test my setup', 'test-again': 'Test again', go: 'Go live', stop: 'Stop', res: 'Resolution', fps: 'Frame rate', br: 'Total upload', codec: 'Codec',
   allow: 'Allow the camera and mic when your browser asks.',
   noLink: 'Open this page from your camera link or QR code.',
   badLink: 'This link no longer works. Ask an admin for a new one.',
@@ -45,6 +45,6 @@ export const STRINGS = {
   'su-taken': 'You’re checked in on another device', 'su-taken-p': 'Go live there, or message an admin to switch.',
   'su-wait': 'An admin is taking a look', 'su-wait-p': 'Keep this page open.',
   'su-refused': 'An admin said no', 'su-refused-p': 'Message an admin.',
-  'su-ready': 'You’re all set', 'su-ready-p': 'You may be heard and recorded.', 'su-ready-go': 'Go live', 'su-view': 'Check my picture',
+  'su-ready': 'Camera preview', 'su-ready-p': 'You may be heard and recorded.', 'su-ready-go': 'Go live', 'su-view': 'Check my picture',
   'su-over': 'Match over. Your camera is off.', 'su-back': 'The match continues',
 };

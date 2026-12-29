@@ -10,6 +10,27 @@ import { cropAround, FRAME, retake } from '../src/face-math.js';
 import { netKey } from '../src/ratelimit.js';
 
 const device = () => newToken().token;
+it('expires consent, pending decisions and passes with their reference photo or age prompt', async () => {
+  const m = await matchday([result(.9)]), token = await m.token('M1-A1'), d = device();
+  const feed = m.isec.state.feed, person = feed.teams[0].players[0];
+  const refresh = async () => { feed.version += 'x'; await m.ctx.isec.sync(); };
+  const { id } = (await m.post('/api/player/check/begin', { token, device: d, consent: m.consent(token) })).json();
+  person.under14 = true;
+  await refresh();
+  expect((await m.shoot(token, d, id)).statusCode).not.toBe(200);
+  expect(m.asked).toHaveLength(0);
+  await m.ask(token, d);
+  const check = m.ctx.faces.pending()[0]!;
+  person.photo = feed.teams[0].players[2].photo;
+  await refresh();
+  expect(m.ctx.faces.pending()).toHaveLength(0);
+  expect(m.ctx.faces.decide(check.id, 'approve')).toBe(false);
+  expect((await m.check(token, d)).json().state).toBe('passed');
+  person.photoByTeam = true;
+  await refresh();
+  expect((await status(m, token, d)).state).toBe('needed');
+});
+
 const status = async (m: Awaited<ReturnType<typeof matchday>>, token: string, d: string) => (await m.post('/api/player/session', { token, device: d })).json().check;
 
 describe('checking that it’s the player', () => {

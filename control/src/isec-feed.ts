@@ -8,7 +8,7 @@ import { createGate } from './ratelimit.js';
  * Reads teams, rosters, events, matches and player photos from isec.net.cn (GET /api/camera/v1/…), signed with the same
  * HMAC as ISEC's own requests to us. The last good copy is kept in the database, so an outage of ISEC changes nothing here.
  */
-export interface FeedPlayer { slug: string; nickname: string; name: string; role: string; benched: boolean; under14: boolean; photo: string | null; photoByTeam: boolean }
+export interface FeedPlayer { slug: string; nickname: string; name: string; role: string; benched: boolean; under14: boolean | null; photo: string | null; photoByTeam: boolean }
 export interface FeedTeam { slug: string; name: string; tag: string; school: string; coach: string; players: FeedPlayer[] }
 export interface FeedEvent { slug: string; name: string; startDate: string; endDate: string }
 export type MatchStatus = 'live' | 'upcoming' | 'completed';
@@ -33,7 +33,7 @@ export function parseFeed(raw: string): Feed {
     teams: list(b.teams).slice(0, 2000).map(t => ({
       slug: slug(t.slug), name: text(t.name), tag: text(t.tag, 8), school: text(t.school), coach: text(t.coach),
       players: list(t.players).slice(0, 50).map(p => ({
-        slug: slug(p.slug), nickname: text(p.nickname, 40), name: text(p.name), role: text(p.role, 16), benched: p.benched === true, under14: p.under14 === true,
+        slug: slug(p.slug), nickname: text(p.nickname, 40), name: text(p.name), role: text(p.role, 16), benched: p.benched === true, under14: typeof p.under14 === 'boolean' ? p.under14 : null,
         photo: typeof p.photo === 'string' && PHOTO.test(p.photo) ? p.photo : null, photoByTeam: p.photoByTeam !== false,
       })).filter(p => p.slug && p.nickname),
     })).filter(t => t.slug && t.name),
@@ -53,6 +53,7 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
   const get = o.fetch ?? fetch;
   let feed = EMPTY, etag = '';
   try { if (o.saved) feed = parseFeed(o.saved); } catch { /* fetched again below */ }
+  let pending: Promise<boolean> | undefined;
   const state: SyncState = { at: null, error: null };
   const images = new Map<string, { at: number; body: Buffer }>(), loading = new Map<string, Promise<Buffer | undefined>>();
   const failed = new Map<string, number>();
@@ -85,22 +86,27 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
     /** What an admin should know: one missed sync isn't worth a warning, the next one is seconds away. */
     problem: (now = Date.now()) => state.error && (state.at === null || now - state.at > STALE_MS) ? state.error : null,
     /** True when something changed. */
-    async sync(): Promise<boolean> {
-      try {
-        const r = await read('feed', MAX_FEED, etag ? { 'if-none-match': etag } : {});
-        if (r.status !== 200 && r.status !== 304) throw new Error(why(r.status));
-        if (r.status === 200) {
-          const raw = r.body.toString('utf8');
-          feed = parseFeed(raw); etag = r.etag;
-          o.save(raw);
+    sync(): Promise<boolean> {
+      if (pending) return pending;
+      pending = (async () => {
+        try {
+          const r = await read('feed', MAX_FEED, etag ? { 'if-none-match': etag } : {});
+          if (r.status !== 200 && !(r.status === 304 && etag)) throw new Error(why(r.status));
+          if (r.status === 200) {
+            const raw = r.body.toString('utf8');
+            const next = parseFeed(raw);
+            o.save(raw);
+            feed = next; etag = r.etag;
+          }
+          state.at = Date.now(); state.error = null;
+          return r.status === 200;
+        } catch (e) {
+          if (!state.error) console.error(`ISEC sync: ${(e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message}`);
+          state.error = e instanceof TypeError || (e as Error).name === 'TimeoutError' ? 'Couldn’t reach isec.net.cn.' : (e as Error).message;
+          return false;
         }
-        state.at = Date.now(); state.error = null;
-        return r.status === 200;
-      } catch (e) {
-        if (!state.error) console.error(`ISEC sync: ${(e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message}`);
-        state.error = e instanceof TypeError || (e as Error).name === 'TimeoutError' ? 'Couldn’t reach isec.net.cn.' : (e as Error).message;
-        return false;
-      }
+      })().finally(() => { pending = undefined; });
+      return pending;
     },
     /** Fetches the photos that aren't here yet, a few at a time, so that nobody waits for them. Forgets the ones ISEC no longer shows. */
     async warm(now = Date.now()): Promise<void> {
@@ -142,13 +148,21 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
 }
 export type Isec = ReturnType<typeof createIsec>;
 
+// Retry station reconciliation even when the feed itself returned 304.
+export async function syncStations(ctx: Ctx) {
+  await ctx.isec.sync();
+  if (ctx.isec.state.error) return;
+  try { followMatches(ctx); followPlayers(ctx); }
+  catch { ctx.isec.state.error = 'Station sync failed. Retry.'; }
+}
+
 /** Keeps the copy fresh: every 10 s, and every 20 s while ISEC can't be reached. */
 export function startSync(ctx: Ctx) {
   if (!ctx.isec.configured) return () => {};
   let timer: NodeJS.Timeout, stopped = false, warming = false;
   const warm = async () => { if (warming) return; warming = true; try { await ctx.isec.warm(); } finally { warming = false; } };
   const run = async () => {
-    try { if (await ctx.isec.sync()) { followMatches(ctx); followPlayers(ctx); } if (!ctx.isec.state.error) void warm(); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
+    try { await syncStations(ctx); if (!ctx.isec.state.error) void warm(); } catch (e) { console.error(`sync failed: ${(e as Error).message}`); }
     if (!stopped) timer = setTimeout(run, ctx.isec.state.error ? 20_000 : 10_000);
   };
   void run();

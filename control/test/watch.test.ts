@@ -6,7 +6,7 @@ import { createSharer, DEAD_MS, GRACE_MS } from '../public/direct.js';
 // @ts-ignore browser module (plain JS)
 import { iceGathered } from '../public/player-core.js';
 // @ts-ignore browser module (plain JS)
-import { createMemory, createRouter, WINDOW_MS } from '../public/route.js';
+import { createMemory, createRouter, waysFor, WINDOW_MS } from '../public/route.js';
 import { createDirect } from '../src/direct.js';
 
 const ICE = [{ urls: ['stun:cam.test:3478'] }, { urls: ['turn:cam.test:3478'], username: 'u', credential: 'c' }];
@@ -22,7 +22,7 @@ class FakePC {
   transceivers: any[] = [];
   constructor(public config: unknown) { pcs.push(this); }
   addTransceiver(kind: unknown, init: { direction: string }) {
-    const t = { direction: init.direction, setCodecPreferences: vi.fn(), sender: sender(), receiver: { transport: { state: 'connected' }, getStats: async () => new Map([['v', { type: 'inbound-rtp', kind: 'video', framesDecoded: this.frames, packetsReceived: this.packets, nackCount: this.missing }]]) } };
+    const t = { direction: init.direction, setCodecPreferences: vi.fn(), sender: sender(), receiver: { transport: { state: 'connected' }, getStats: async () => new Map([['v', { type: 'inbound-rtp', kind: 'video', framesDecoded: this.frames, packetsReceived: this.packets, packetsLost: this.missing, nackCount: 0 }]]) } };
     this.transceivers.push(t);
     return t;
   }
@@ -172,6 +172,64 @@ describe('watch', () => {
     return { p, el, onFail };
   };
 
+  it.each([404, 503, 504])('preserves HTTP %i after offer cleanup', async status => {
+    serve(() => answer(status));
+    await expect(start().p).rejects.toMatchObject({ status });
+    expect(pcs[0]!.connectionState).toBe('closed');
+    expect(deletes).toEqual([]);
+  });
+  it('identifies a genuine cancellation separately', async () => {
+    serve(() => new Promise(() => {}));
+    const stop = new AbortController(), { p } = start({ signal: stop.signal });
+    await flush(); stop.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+  });
+  it('forgets a failed preference and limits retries to the current policy', async () => {
+    const router = createRouter(['', 'tcp'], 'tcp');
+    serve(() => answer(504));
+    await expect(start({ route: router.route, router, ice: ICE.slice(1) }).p).rejects.toThrow();
+    expect(router.route).toBe('');
+    expect(waysFor(ICE.slice(0, 1))).toEqual(['']);
+    expect(waysFor(ICE.slice(1))).not.toContain('relay');
+    router.reset('relay');
+    expect(router.route).toBe('');
+  });
+  it('never negotiates a relay with STUN only, even for a stale TCP route', async () => {
+    serve(() => ({ ...answer(), text: async () => 'v=0\r\na=candidate:1 1 UDP 1 192.0.2.1 1234 typ relay\r\n' }));
+    const { p } = start({ ice: ICE.slice(0, 1), route: 'tcp' });
+    await flush();
+    expect(pcs[0]!.config).toEqual({ iceServers: ICE.slice(0, 1), iceTransportPolicy: 'all' });
+    expect(posts[0][0]).toBe(url);
+    await expect(p).rejects.toMatchObject({ name: 'DirectPathError' });
+    expect(deletes).toEqual([session]);
+  });
+  it('counts a decoded frame and decoded audio samples on the same view, and expires stale media', async () => {
+    serve(answer);
+    const samples: any[] = [], { p } = start({ onMetrics: (v: unknown) => samples.push(v) });
+    await flush();
+    const pc = pcs[0]!, rx = pc.transceivers[0].receiver;
+    let video = 1, audio = 0;
+    rx.getStats = async () => new Map(Object.entries({
+      v: { type: 'inbound-rtp', kind: 'video', framesDecoded: video, packetsReceived: 100 + video * 90, packetsLost: video * 10, nackCount: 0 },
+      a: { type: 'inbound-rtp', kind: 'audio', totalSamplesReceived: audio, concealedSamples: 10, packetsReceived: 30 },
+      t: { type: 'transport', selectedCandidatePairId: 'selected', packetsReceived: 100 + video * 90 },
+      selected: { type: 'candidate-pair', id: 'selected', localCandidateId: 'l', remoteCandidateId: 'r' },
+      l: { candidateType: 'host', address: 'do not retain' }, r: { candidateType: 'srflx' }
+    }));
+    pc.connectionState = 'connected';
+    await vi.advanceTimersByTimeAsync(500);
+    expect(samples.at(-1)).toMatchObject({ route: 'Direct', firstFrameMs: 500, ready: false });
+    video++; audio = 10;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(samples.at(-1)).toMatchObject({ ready: false, loss: .1 });
+    video++; audio = 30;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(samples.at(-1)).toMatchObject({ ready: true, stalls: 0, firstFrameMs: 500 });
+    expect(JSON.stringify(samples)).not.toContain('do not retain');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(samples.at(-1)).toMatchObject({ ready: false, stalls: 1 });
+    (await p).close();
+  });
   it('holds the picture back only while packets go missing', async () => {
     serve(answer);
     const { p } = start();

@@ -1,6 +1,6 @@
 # Hub (prototype)
 
-Every page and OBS source that shows a camera is another upload for the player. The hub is a small program for the PD's computer. It receives each camera once and shares it with everything on that computer: OBS, the grid, recording and clips.
+Separate viewers can create multiple uploads for one player. The hub runs on the PD's computer and shares one upload per camera and PD access across the grid and OBS sources. Recordings and clips reuse the grid's media.
 
 **It is a prototype.** Try it in a rehearsal, not on a match day. It hasn't run on Windows, in OBS, or with a phone or a real network yet.
 
@@ -16,7 +16,7 @@ cd hub && GOOS=windows GOARCH=amd64 go build -o isec-hub.exe .
 2. Open the PD link with `http://localhost:8787` in place of `https://cam.isec.net.cn`.
 3. Copy the OBS scenes and the links from that page. They go through the hub while it runs.
 
-If it stops, those sources stop too. The ordinary links still work, so keep the ordinary scenes in OBS as well.
+Keep a second scene with the ordinary site links. During rehearsal, stop the hub and switch to that scene. Check for fresh video and audio. The switch is manual and a backup scene kept open in the background can add another upload.
 
 ## How it works
 
@@ -25,6 +25,7 @@ It serves the site on `localhost` and answers for it only when a page asks to wa
 - It listens on this computer only and needs no admin sign-in. It passes on no cookies.
 - A view is shared only within one PD access, so the site still decides about each. Revoking the access or hiding a camera ends it here as well.
 - The player sends the small picture while that is enough for every page, else the full one.
+- The player-to-hub connection follows the site setting. Auto can use a relay. Direct only rejects relays. Hide IP requires one. The local browser-to-hub connection stays direct in every mode, so the grid cannot certify the upstream path. Check it on the player.
 
 ## Measured
 

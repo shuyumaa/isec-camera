@@ -5,7 +5,7 @@ import { FRAME_BYTES, PHOTO_BYTES } from '../face-math.js';
 import { bearer, hashToken, isToken } from '../tokens.js';
 import { vpnOn } from '../vpn.js';
 import { cameraName, parseReport } from '../rehearsal.js';
-import { iceServers } from '../turn.js';
+import { directOnly, iceServers } from '../turn.js';
 import { hasEnded, stationOf } from '../stations.js';
 import { requireAdmin } from './auth.js';
 
@@ -55,10 +55,11 @@ export function faceRoutes(ctx: Ctx) {
       return w.p;
     };
     // The page sends its picture to itself through the relay, so that is all it gets.
-    app.post('/api/player/test/begin', async (req, reply) => { const p = tester(req, reply); return p ? { ice: iceServers(ctx.cfg, p.id).slice(1) } : reply; });
+    app.post('/api/player/test/begin', async (req, reply) => { const p = tester(req, reply); return !p ? reply : directOnly(ctx) ? { directOnly: true, ice: [] } : { ice: iceServers(ctx.cfg, p.id).slice(1) }; });
     app.post('/api/player/test', async (req, reply) => {
       const p = tester(req, reply);
       if (!p) return reply;
+      if (directOnly(ctx)) return reply.code(409).send({ error: 'Relay test disabled.' });
       const report = parseReport((req.body as Record<string, unknown>).report);
       if (!report) return reply.code(400).send({ error: 'bad request' });
       ctx.db.saveTest(p.id, JSON.stringify(report));

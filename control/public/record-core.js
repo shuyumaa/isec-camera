@@ -16,12 +16,17 @@ export const problemOf = e => e?.name === 'QuotaExceededError' ? 'full' : 'block
 
 /** '' if files can be written there, else 'full' or 'blocked'. */
 export async function testFolder(folder) {
-  const name = 'ISEC test.tmp';
+  const name = `ISEC ${crypto.randomUUID()}.tmp`;
+  let created = false;
   try {
-    const file = await (await folder.getFileHandle(name, { create: true })).createWritable();
+    const exists = await folder.getFileHandle(name).then(() => true, e => { if (e.name === 'NotFoundError') return false; throw e; });
+    if (exists) return 'blocked';
+    const handle = await folder.getFileHandle(name, { create: true });
+    created = true;
+    const file = await handle.createWritable();
     await file.write(new Blob(['ISEC'])); await file.close();
     return '';
-  } catch (e) { return problemOf(e); } finally { await folder.removeEntry?.(name).catch(() => {}); }
+  } catch (e) { return problemOf(e); } finally { if (created) await folder.removeEntry?.(name).catch(() => {}); }
 }
 
 /**
@@ -33,7 +38,8 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
   const made = [];   // { camera, file, from, to }, `to` once it has ended
   let over = false, held = false, waiting = 0, format = 0;
 
-  function fail(why) { if (!over) { halt(); onProblem(why); } }
+  let failure = '';
+  function fail(why) { failure ||= why; if (!over) { halt(); onProblem(why); } }
 
   /** Reserves a name nobody uses, here or in the folder. */
   async function newFile(name, at, type) {
@@ -116,6 +122,6 @@ export function createRecording({ folder, types, onProblem, Recorder = globalThi
     /** Ends every file here and goes on in new ones. Resolves when those that ended are complete. */
     async cut() { const ending = [...files]; for (const [id, camera] of cameras) next(id, camera); await Promise.all(ending); },
     /** Resolves when every file is complete. */
-    async stop() { halt(); while (files.size) await Promise.all(files); },
+    async stop() { halt(); while (files.size) await Promise.all(files); return failure; },
   };
 }

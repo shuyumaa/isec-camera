@@ -3,7 +3,7 @@ import type { Ctx } from '../app.js';
 import { DirectError, type Wish } from '../direct.js';
 import { bearer, hashToken, isToken, isStreamId } from '../tokens.js';
 import { hideAddresses, isCameraSdp } from '../sdp.js';
-import { hidesIps, iceFor } from '../turn.js';
+import { directOnly, hidesIps, iceFor } from '../turn.js';
 import { vpnOn } from '../vpn.js';
 import { endsIn, hasEnded, stationOf } from '../stations.js';
 
@@ -27,6 +27,10 @@ export function disconnected(reply: FastifyReply): AbortSignal {
 
 /** Signalling for direct views: viewers make a WHEP-shaped request, the player page answers it through a long poll. */
 export function directRoutes(ctx: Ctx) {
+  // Reject incompatible offers, including restarts from a page still holding an old policy.
+  const blocked = (sdp: string, query: unknown = {}) => directOnly(ctx) && (
+    !!wishOf(query).route || !/^a=candidate:/im.test(sdp) || sdp.split(/\r?\n/).some(line =>
+      /^a=(?:remote-)?candidate/i.test(line) && (!/^a=candidate:\S+ \d+ (udp|tcp) \d+ \S+ \d+ typ (host|srflx|prflx)(?: |$)/i.test(line) || /\btyp\s+relay\b/i.test(line))));
   const shown = (sdp: string) => hidesIps(ctx) ? hideAddresses(sdp) : sdp;
   return async (app: FastifyInstance) => {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); });
@@ -84,7 +88,7 @@ export function directRoutes(ctx: Ctx) {
       if (over()) return ended();
       if (!mayShow()) { ctx.direct.leave(p.stream, tab); return unchecked(); }
       if (state === 'replaced') return reply.code(409).send({ error: 'This link went live somewhere else.' });
-      return reply.send({ ...state, muted: still.muted, ice: iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
+      return reply.send({ ...state, muted: still.muted, ...iceFor(ctx, p.id), endsIn: endsIn(stationOf(ctx, p)) });
     });
 
     app.post('/api/player/direct/answer', { bodyLimit: BODY }, async (req, reply) => {
@@ -95,6 +99,7 @@ export function directRoutes(ctx: Ctx) {
       const sdp = b.refuse === true ? null : b.sdp;
       const rev = b.rev ?? 0;
       if (!isId(b.id) || typeof rev !== 'number' || (sdp !== null && !isCameraSdp(sdp))) return reply.code(400).send({ error: 'bad request' });
+      if (sdp && blocked(sdp)) return reply.code(422).send();
       return reply.code(ctx.direct.answer(p.stream, p.id, b.id, sdp && shown(sdp), rev) ? 204 : 404).send();
     });
 
@@ -117,6 +122,7 @@ export function directRoutes(ctx: Ctx) {
         if (!known || !allowed()) return reply.code(403).send();
         if (ctx.db.isHidden(stream)) return reply.code(404).send();
         if (!isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
+        if (blocked(req.body, req.query)) return reply.code(422).send();
         const signal = disconnected(reply);
         try {
           const { id, sdp } = await ctx.direct.offer(stream, hash!, shown(req.body), signal, wishOf(req.query));
@@ -137,6 +143,7 @@ export function directRoutes(ctx: Ctx) {
         const allowed = () => isStreamId(stream) && ctx.db.viewerAllows(hash!, stream);
         if (!known || !allowed()) return reply.code(403).send();
         if (!isId(id) || !isCameraSdp(req.body)) return reply.code(400).send({ error: 'bad request' });
+        if (blocked(req.body, req.query)) return reply.code(422).send();
         try {
           const wish = wishOf(req.query), before = ctx.direct.small(stream, id);
           const { sdp } = await ctx.direct.renew(stream, id, hash!, shown(req.body), wish, disconnected(reply));

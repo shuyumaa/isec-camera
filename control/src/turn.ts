@@ -23,5 +23,9 @@ export function iceServers(cfg: Config, owner: string, now = Date.now()) {
 export const HIDE_IPS = 'hide-ips';
 /** Whether players and viewers may only meet at the relay, so that neither learns the other's address. */
 export const hidesIps = (ctx: Ctx) => ctx.db.setting(HIDE_IPS) === 'on';
-/** Without a STUN server in the list, the pages use the relay alone. */
-export const iceFor = (ctx: Ctx, owner: string) => iceServers(ctx.cfg, owner).slice(hidesIps(ctx) ? 1 : 0);
+export const DIRECT_ONLY = 'direct-only';
+export const directOnly = (ctx: Ctx) => !hidesIps(ctx) && ctx.db.setting(DIRECT_ONLY) === 'on';
+/** Older clients also enforce these boundaries via the server list. Never issue TURN credentials in direct mode. */
+export const iceFor = (ctx: Ctx, owner: string) => directOnly(ctx)
+  ? { directOnly: true, ice: [{ urls: ctx.cfg.stun }] }
+  : { ice: iceServers(ctx.cfg, owner).slice(hidesIps(ctx) ? 1 : 0) };

@@ -51,6 +51,17 @@ describe('file names', () => {
 });
 
 describe('the chosen folder', () => {
+  it('keeps an existing folder probe intact', async () => {
+    const d = disk(), original = [new Blob(['mine'])];
+    d.files.set('ISEC test.tmp', original);
+    expect(await testFolder(d.dir)).toBe('');
+    expect(d.files.get('ISEC test.tmp')).toBe(original);
+  });
+  it('reports a failed final chunk even after stop', async () => {
+    const { rec } = make(disk({ room: 0 }).dir);
+    rec.add('1', 'Player', media(), 720);
+    expect(await rec.stop()).toBe('full');
+  });
   it('is tried out first, and left as it was', async () => { const d = disk(); expect(await testFolder(d.dir)).toBe(''); expect(d.files.size).toBe(0); });
   it('says when it’s full or can’t be written', async () => {
     expect(await testFolder(disk({ room: 0 }).dir)).toBe('full');

@@ -1,5 +1,5 @@
 // The player's side of direct views: a long poll that brings offers and says which views are still permitted.
-import { connection, iceGathered, limitVoice, post, ways, zone } from './player-core.js';
+import { checkedSdp, connection, iceGathered, isDirectOnly, limitVoice, post, ways, zone } from './player-core.js';
 
 export const GRACE_MS = 60_000, DEAD_MS = 10_000;
 const BLOCKED_MS = 5000, POLL_MS = 15_000;   // the server holds a poll for up to 10 s
@@ -56,7 +56,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
       if (view.up) { view.at = undefined; view.shown = true; }
       count();
     });
-    await pc.setRemoteDescription({ type: 'offer', sdp });
+    await pc.setRemoteDescription({ type: 'offer', sdp: checkedSdp(ice, sdp) });
     const [transceiver, mic] = pc.getTransceivers(), together = globalThis.MediaStream && new MediaStream();
     transceiver.direction = 'sendonly';
     // From here a camera switch reaches this view too, so it must start with the current track.
@@ -74,7 +74,7 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     await tune(view.sender, view.small);   // some browsers have no encodings to limit before this point
     if (view.voice) await view.voice.setParameters(limitVoice(view.voice.getParameters())).catch(() => {});
     await iceGathered(pc);
-    return pc.localDescription.sdp;
+    return checkedSdp(ice, pc.localDescription.sdp);
   }
 
   /** The viewer of a view that is up wants it by another way, or in another size. It goes on meanwhile. */
@@ -86,11 +86,11 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     try {
       try { pc.setConfiguration(ways(ice, route)); } catch { /* It keeps the ways it has. The viewer's side decides. */ }
       const before = pc.remoteDescription?.sdp;
-      await pc.setRemoteDescription({ type: 'offer', sdp });
+      await pc.setRemoteDescription({ type: 'offer', sdp: checkedSdp(ice, sdp) });
       await pc.setLocalDescription();
       if (small !== view.small) { view.small = small; await tune(view.sender, small); }
       await iceGathered(pc, ufrag(before) !== ufrag(sdp));
-      reply = { sdp: pc.localDescription.sdp };
+      reply = { sdp: checkedSdp(ice, pc.localDescription.sdp) };
     } catch { /* refused */ }
     if (views.get(id) === view && view.rev === rev) await post('/api/player/direct/answer', { token, id, rev, ...reply }).catch(() => {});
   }
@@ -120,6 +120,8 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     if (!r?.ok || !r.body) return;
     clearTimeout(grace);
     grace = setTimeout(closeAll, GRACE_MS);   // permission can no longer be checked
+    if (r.body.directOnly && !isDirectOnly(r.body.ice)) { closeAll(); return; }
+    if (views.size && (isDirectOnly(ice) !== isDirectOnly(r.body.ice) || ways(ice).iceTransportPolicy !== ways(r.body.ice).iceTransportPolicy)) closeAll();
     ice = r.body.ice;
     const keep = new Set(r.body.keep);
     for (const id of [...views.keys()]) if (!keep.has(id)) lost(id, BLOCKED_MS);

@@ -11,7 +11,7 @@ async function mk() {
   const pass = (ms: number) => { for (const end = now + ms; now < end;) { now += 1000; m.ctx.reports.tick(now); } };
   m.ctx.reports.tick(now);
   return { ...m, kid, other, live, pass, off: (p = kid) => m.ctx.direct.leave(p.stream, 't'),
-    sent: (over: object = {}, p = kid) => m.ctx.reports.sent(p, { width: 1280, height: 720, fps: 30, kbps: 2400, ...over }) };
+    sent: (over: object = {}, p = kid) => m.ctx.reports.sent(p, { width: 1280, height: 720, fps: 30, kbps: 2400, relay: false, ...over }) };
 }
 const report = async (m: M, id = 'm1') => (await m.admin('GET', `/api/matches/${id}/report`)).json().players as any[];
 

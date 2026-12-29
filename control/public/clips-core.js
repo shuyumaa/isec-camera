@@ -27,7 +27,7 @@ function memory(now) {
  * Records all the time, in files of half a minute, and keeps the last ones. `save` writes those around this moment into a folder of
  * their own, once the reaction to it is over. One that is about to end waits for that, so no file ends at the moment itself.
  */
-export function createClips({ folder, types, onProblem, onSaved, Recorder = undefined, now = () => new Date(), timeline = timelineOf }) {
+export function createClips({ folder, types, onProblem, onSaved, onTimelineFailure, Recorder = undefined, now = () => new Date(), timeline = timelineOf }) {
   const kept = memory(() => +now());
   let due, over = false;
   const fail = why => { if (over) return; over = true; clearTimeout(due?.timer); recording.stop(); onProblem(why); };
@@ -39,12 +39,22 @@ export function createClips({ folder, types, onProblem, onSaved, Recorder = unde
     if (!files.length) return;
     try {
       const dir = await folder.getDirectoryHandle(name, { create: true });
-      await Promise.all(files.map(async ([n, f]) => { const out = await (await dir.getFileHandle(n, { create: true })).createWritable(); await out.write(new Blob(f.parts)); await out.close(); }));
-      await writeText(dir, 'Timeline.xml', timeline({ name, clips: recording.clips().filter(c => files.some(([n]) => n === c.file)), marks }));
-      onSaved(name);
+      const outcomes = await Promise.allSettled(files.map(async ([n, f]) => { const out = await (await dir.getFileHandle(n, { create: true })).createWritable(); await out.write(new Blob(f.parts)); await out.close(); }));
+      for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
+      const xml = timeline({ name, clips: recording.clips().filter(c => files.some(([n]) => n === c.file)), marks });
+      const saveXML = async () => {
+        try { await writeText(dir, 'Timeline.xml', xml); }
+        catch (e) { if (!onTimelineFailure) throw e; return false; }
+        onSaved(name);
+        return true;
+      };
+      if (!await saveXML()) onTimelineFailure(saveXML);
     } catch (e) { fail(problemOf(e)); }
   }
-  async function finish() { await recording.cut(); recording.hold(false); if (due) await write(); }
+  let pending = Promise.resolve();
+  function finish() {
+    pending = pending.then(async () => { await recording.cut(); recording.hold(false); if (due) await write(); });
+  }
 
   return {
     add: recording.add, resized: recording.resized, remove: recording.remove, count: recording.count,
@@ -56,7 +66,7 @@ export function createClips({ folder, types, onProblem, onSaved, Recorder = unde
       due = { at: now(), titles: new Set([title]), marks: [{ at: +now(), name: title }], timer: setTimeout(finish, AFTER_MS) };
     },
     /** Resolves once the clip that is due, if any, is written. */
-    async stop() { if (over) return; clearTimeout(due?.timer); await recording.stop(); if (due) await write(); over = true; },
+    async stop() { clearTimeout(due?.timer); await pending; const problem = await recording.stop(); if (problem) fail(problem); if (!over && due) await write(); over = true; },
     kept: () => kept.files.size,
   };
 }

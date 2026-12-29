@@ -34,10 +34,13 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx) {
       if (station?.player !== p.id) return { ...p, live: null };
       const sent = rep && now - rep.at < 10_000 && rep.at >= station.since ? rep : undefined;
       return { ...p, live: { since: station.since, views: station.views, kbps: sent?.kbps ?? 0,
+        ...(sent && (sent.relay !== undefined || sent.loss !== undefined) ? {
+          route: sent.relay === undefined ? 'Unknown' : sent.relay ? 'Relayed' : 'Direct', upload: sent.kbps ?? null, loss: sent.loss ?? null,
+        } : {}),
         ...(sent ? { width: sent.width, height: sent.height, fps: sent.fps, why: sent.why, camera: sent.camera, tools: sent.tools } : {}) } };
     });
     return reply.headers(noStore).send({ players, viewers: ctx.db.listViewers(), checks: ctx.faces.pending(), face: ctx.faces.mode(),
-      stations: ctx.db.stations().map(s => ({ n: s.n, endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)), practice: s.match === PRACTICE })), origin: ctx.cfg.publicOrigin, now });
+      stations: ctx.db.stations().map(s => ({ n: s.n, revision: ctx.db.stationRevision(s.n), endsIn: endsIn(s, now), keep: s.keep, match: matchInfo(ctx, ctx.isec.match(s.match)), practice: s.match === PRACTICE })), origin: ctx.cfg.publicOrigin, now });
   });
 
   app.get<{ Querystring: { before?: string } }>('/api/history', { preHandler: api }, async (req, reply) => {

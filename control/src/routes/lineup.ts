@@ -21,7 +21,7 @@ export function registerLineup(app: FastifyInstance, ctx: Ctx) {
     reply.header('Cache-Control', 'private, no-store');
     const hash = bearer(req), scope = hash && ctx.db.viewerScope(hash);
     if (!hash || scope === undefined) return reply.code(403).send();
-    return reply.send({ ice: iceFor(ctx, hash), feeds: ctx.db.lineup(scope).map(p => (
+    return reply.send({ ...iceFor(ctx, hash), feeds: ctx.db.lineup(scope).map(p => (
       { stream: p.stream, name: nickname(p), seat: p.seat, team: p.team, muted: p.muted, hidden: p.hidden, live: !p.hidden && ctx.direct.online(p.stream)?.player === p.id, version: version(p), endsIn: endsIn(stationOf(ctx, p)), photo: photo(p) })) });
   });
 

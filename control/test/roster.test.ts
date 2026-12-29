@@ -44,7 +44,7 @@ describe('teams with Chinese names', () => {
   });
   it('takes a match that ISEC sends with them', async () => {
     const m = await matchday(), url = '/api/isec/v1/stations/2', ts = String(Math.floor(Date.now() / 1000)), nonce = randomBytes(16).toString('base64url');
-    const body = JSON.stringify({ match: '42', teams: { A: { name: '甲队' }, B: { name: 'Beta' } }, players: [{ ref: '甲乙', name: '甲乙', side: 'A', order: 1 }, { ref: 'b1', name: 'B1', side: 'B', order: 1 }] });
+    const body = JSON.stringify({ revision: 0, match: '42', teams: { A: { name: '甲队' }, B: { name: 'Beta' } }, players: [{ ref: '甲乙', name: '甲乙', side: 'A', order: 1 }, { ref: 'b1', name: 'B1', side: 'B', order: 1 }] });
     const sig = createHmac('sha256', SECRET).update(['PUT', url, ts, nonce, createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex');
     const r = await m.app.inject({ method: 'PUT', url, payload: body, headers: { 'content-type': 'application/json', 'x-isec-timestamp': ts, 'x-isec-nonce': nonce, 'x-isec-signature': sig } });
     expect(r.statusCode).toBe(200);

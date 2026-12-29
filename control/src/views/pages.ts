@@ -104,7 +104,7 @@ export function matchesPage(o: Signed): Safe {
 </main>
 <dialog id="seat" aria-labelledby="seat-title"><header><h2 id="seat-title"></h2>${closeButton}</header><div class="seats" id="seats"></div></dialog>
 <dialog id="report" aria-labelledby="report-title"><header><h2 id="report-title"></h2>${closeButton}</header>
-<table><thead><tr><th scope="col">Player</th><th scope="col">On air</th><th scope="col">Off air</th><th scope="col">Picture</th><th scope="col">Speed</th><th scope="col">Connection</th></tr></thead><tbody id="report-rows"></tbody></table></dialog>
+<table><thead><tr><th scope="col">Player</th><th scope="col">Connected</th><th scope="col">Disconnected</th><th scope="col">Picture</th><th scope="col">Speed</th><th scope="col">Connection</th></tr></thead><tbody id="report-rows"></tbody></table></dialog>
 ${common}`, { ...o, at: '/matches', styles: ['admin'], scripts: ['matches.js'] });
 }
 
@@ -130,6 +130,7 @@ export function settingsPage(o: Signed): Safe {
 <label class="choice"><input type="radio" name="mode" value="manual">By hand</label>
 <label class="choice"><input type="radio" name="mode" value="off">Off</label></div></div>
 <div class="group"><h3>Connection</h3>
+<label class="field">Video route<select id="video-route" disabled><option value="auto">Auto</option><option value="direct">Direct only (approved networks)</option><option value="private" disabled>Relay only (IP addresses hidden)</option></select></label>
 <label class="choice"><input type="checkbox" id="vpn">Block VPNs</label><p class="muted"><span id="own"></span></p></div>
 <div class="group"><h3>Privacy</h3>
 <label class="choice"><input type="checkbox" id="hide-ips">Hide IP addresses from players and PDs</label>

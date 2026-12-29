@@ -27,6 +27,25 @@ describe('clips of a moment', () => {
   beforeEach(() => { vi.useFakeTimers({ now: T0 }); FakeRecorder.on = 0; });
   afterEach(() => { vi.useRealTimers(); });
 
+  it('allows a failed XML close to be retried without rewriting the video', async () => {
+    const writes: string[] = [], saved: string[] = [];
+    let fail = true, retry: (() => Promise<boolean>) | undefined;
+    const dir = { getFileHandle: (name: string) => ({ createWritable: () => ({
+      write() {}, close() { writes.push(name); if (name === 'Timeline.xml' && fail) throw new Error('closed'); }
+    }) }) };
+    const c = createClips({ folder: { getDirectoryHandle: () => dir }, types: ['video/mp4'], Recorder: FakeRecorder,
+      onProblem: () => { throw new Error('unexpected recorder error'); }, onSaved: (name: string) => saved.push(name),
+      onTimelineFailure: (again: () => Promise<boolean>) => { retry = again; } });
+    c.add('a', 'Player', media('a'), 480);
+    await s(5); c.save('clip'); await s(10);
+    expect(saved).toEqual([]);
+    expect(retry).toBeTypeOf('function');
+    fail = false;
+    expect(await retry!()).toBe(true);
+    expect(writes).toEqual(['Player 19-05-00.mp4','Timeline.xml','Timeline.xml']);
+    expect(saved).toHaveLength(1);
+    await c.stop();
+  });
   it('show every camera before and after it, and nothing is written until then', async () => {
     const c = make(); c.clips.add('a', 'M1-A1 Kestrel', media('a'), 480); c.clips.add('b', 'M1-B1 Moss', media('b'), 480);
     await s(25); expect(c.dirs).toEqual({});

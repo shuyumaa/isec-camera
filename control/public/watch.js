@@ -1,5 +1,6 @@
 // Plays one camera over WebRTC, straight from the player's browser.
-import { connection, iceGathered, preferCodecs, ways } from './player-core.js';
+import { packetDelta, selectedPath } from './transport.js';
+import { checkedSdp, isDirectOnly, connection, iceGathered, preferCodecs, ways } from './player-core.js';
 
 // GAP_MS without a single packet means that the way is broken. A camera sends some thirty a second or more.
 const FIRST_FRAME_MS = 15_000, STALL_MS = 5000, LOST_MS = 3000, GAP_MS = 1200, HEAL_MS = 9000, RENEW_MS = 7000;
@@ -45,7 +46,8 @@ export function createHold() {
   return ({ received, missing, at }) => {
     from ??= { received, missing, at };
     if (at - from.at < LOOK_MS) return ms;
-    const share = (missing - from.missing) / Math.max(received - from.received, 100);
+    const lost = Math.max(0, missing - from.missing);
+    const share = lost / Math.max(received - from.received + lost, 100);
     good = share < .01 ? good + at - from.at : 0;
     from = { received, missing, at };
     if (share >= .02) ms = HOLD_MS; else if (good >= GOOD_MS) ms = 0;
@@ -67,13 +69,16 @@ export const firstFrame = video => /** @type {Promise<void>} */ (new Promise(res
  * `route` is the way to take, `router` judges it, and `onRoute` gets the way it wants instead. A browser doesn't leave a way that still
  * works a little, so that takes a new connection, which names the `id` of the old one as `instead`.
  */
-export function watch({ url, token, ice, video, signal, onFail = undefined, onPeer = undefined, small = () => false, route = '', router = undefined, onRoute = undefined, instead = undefined }) {
+export function watch({ url, token, ice, video, signal, onFail = undefined, onPeer = undefined, onMetrics = undefined, small = () => false, route = '', router = undefined, onRoute = undefined, instead = undefined }) {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error('aborted'));
+    const started = performance.now(), cancel = () => new DOMException('aborted', 'AbortError');
+    if (signal?.aborted) return reject(cancel());
+    if (isDirectOnly(ice)) route = '';
     const pc = connection(ice, route), request = new AbortController();
     onPeer?.(pc);
     let media, session, closed = false, playing = false, frames = 0, lost = 0, moved = performance.now(), held = 0;
     let size = small(), busy = false, packets = 0, heard = 0, healing = 0, renews = true, asked = -STALL_MS;
+    let previous, arrived = 0, missed = 0, audio = 0, audible = -Infinity, firstFrameMs, stalled = false, stalls = 0, checked = -1;
     const hold = createHold();
 
     /** Gives the place back. */
@@ -85,18 +90,19 @@ export function watch({ url, token, ice, video, signal, onFail = undefined, onPe
       request.abort();   // an offer nobody has answered yet gives its place back
       if (session) endSession(session, token);
     }
-    function close() {
+    function cleanup() {
       end();
       signal?.removeEventListener('abort', close);
       if (media && video.srcObject === media) video.srcObject = null;
-      reject(new Error('aborted'));   // nothing, once it has played
     }
+    function close() { cleanup(); if (!playing) reject(cancel()); }
     /** `held`: the network's doing, so the last frame may stay up until this is aborted. */
     function fail(error, held = false) {
       if (closed) return;
-      if (!playing) { close(); return reject(error); }
-      if (held) end(); else close();
-      onFail?.(Object.assign(new Error('no picture'), { held }));
+      if (!instead) router?.reset('');
+      if (!playing) { cleanup(); return reject(error); }
+      if (held) end(); else cleanup();
+      onFail?.(Object.assign(error, { held }));
     }
 
     /** Agrees on the view again while it plays. False if that didn't work, which changes nothing. */
@@ -108,9 +114,9 @@ export function watch({ url, token, ice, video, signal, onFail = undefined, onPe
         if (restart) { pc.setConfiguration(ways(ice)); pc.restartIce(); }
         await pc.setLocalDescription();
         await iceGathered(pc, restart);
-        const sdp = await renewSession(session, token, pc.localDescription.sdp, AbortSignal.any([request.signal, AbortSignal.timeout(RENEW_MS)]), query);
+        const sdp = await renewSession(session, token, checkedSdp(ice, pc.localDescription.sdp), AbortSignal.any([request.signal, AbortSignal.timeout(RENEW_MS)]), query);
         if (closed) return false;
-        await pc.setRemoteDescription({ type: 'answer', sdp });
+        await pc.setRemoteDescription({ type: 'answer', sdp: checkedSdp(ice, sdp) });
         size = want;
         return true;
       } catch (e) {
@@ -126,32 +132,50 @@ export function watch({ url, token, ice, video, signal, onFail = undefined, onPe
     }
 
     async function check() {
-      const receiver = pc.getTransceivers()[0]?.receiver, stats = await receiver?.getStats().catch(() => null);
-      if (closed) return;
+      const at = performance.now(), receiver = pc.getTransceivers()[0]?.receiver;
+      const stats = await (pc.getStats ? pc.getStats() : receiver?.getStats())?.catch(() => null);
+      if (closed || at <= checked) return;
+      checked = at;
       // When the other side hangs up, only the transport says so at once.
       const state = receiver?.transport?.state === 'closed' ? 'closed' : pc.connectionState;
       const now = performance.now();
-      let decoded = frames, got = packets, missing = 0, rtt, chosen, any;
-      stats?.forEach(r => { if (r.type === 'transport') { chosen = r.selectedCandidatePairId; any = r.packetsReceived; } });
+      const { route: path, rtt } = selectedPath(stats);
+      if (isDirectOnly(ice) && path === 'Relayed') return fail(Object.assign(new Error('Relay blocked'), { name: 'DirectPathError' }));
+      let decoded = frames, got = 0, any, loss = null;
       stats?.forEach(r => {
-        if (r.type === 'candidate-pair' && (r.id === chosen || (!chosen && r.nominated && r.state === 'succeeded'))) rtt = r.currentRoundTripTime;
+        if (r.type === 'transport' && Number.isFinite(r.packetsReceived)) any = (any ?? 0) + r.packetsReceived;
         if (r.type !== 'inbound-rtp') return;
-        decoded = r.framesDecoded ?? 0; got = r.packetsReceived ?? 0; missing = r.nackCount ?? 0;
-        const ms = hold({ received: r.packetsReceived ?? 0, missing: r.nackCount ?? 0, at: now });
-        if (ms !== held) { held = ms; receiver.jitterBufferTarget = ms || null; receiver.playoutDelayHint = ms ? ms / 1000 : null; }   // the second is for an older OBS
+        got += r.packetsReceived ?? 0;
+        if (r.kind === 'audio') {
+          const samples = Math.max(0, (r.totalSamplesReceived ?? 0) - (r.concealedSamples ?? 0));
+          if (samples > audio && r.packetsReceived > 0) audible = now;
+          audio = samples;
+          return;
+        }
+        if (r.framesDecoded === undefined) return;
+        decoded = r.framesDecoded;
+        const delta = packetDelta(previous, r);
+        previous = { ssrc: r.ssrc, id: r.id, packetsReceived: r.packetsReceived, packetsLost: r.packetsLost };
+        if (delta) { arrived += delta.received; missed += delta.missing; loss = delta.loss; }
+        const ms = hold({ received: arrived, missing: missed, at: now });
+        if (ms !== held) { held = ms; receiver.jitterBufferTarget = ms || null; receiver.playoutDelayHint = ms ? ms / 1000 : null; }
       });
       any ??= got;   // with the sound's: a camera that a phone has paused is no broken connection
       if (any !== packets || !heard) { packets = any; heard = now; }
-      if (decoded !== frames) {
-        frames = decoded; moved = now; if (now - healing > 1000) healing = 0;
-        if (!playing) { playing = true; resolve({ close, id: session.split('/').at(-1) }); }
+      if (decoded > 0 && decoded !== frames && session) {
+        frames = decoded; moved = now; stalled = false; if (now - healing > 1000) healing = 0;
+        if (!playing) { firstFrameMs = Math.round(now - started); playing = true; resolve({ close, id: session.split('/').at(-1) }); }
       }
+      if (playing && !stalled && now - moved >= GAP_MS) { stalled = true; stalls++; }
+      const sound = now - audible < GAP_MS, picture = playing && !stalled;
+      onMetrics?.({ route: path, firstFrameMs, stalls, loss, sound, picture,
+        ready: state === 'connected' && path !== 'Unknown' && picture && sound });
       lost = state === 'disconnected' ? lost || now : 0;
       if (state === 'closed') return fail(new Error('no picture'));
       if (playing && !healing && !busy && renews && (state === 'failed' || now - heard >= GAP_MS) && now - moved < STALL_MS && now - asked > STALL_MS) heal(now);
-      if (healing ? now - moved >= HEAL_MS : state === 'failed' || (lost && now - lost >= LOST_MS) || now - moved >= (playing ? STALL_MS : FIRST_FRAME_MS)) return fail(new Error('no picture'), true);
+      if (healing ? now - moved >= HEAL_MS : state === 'failed' || (lost && now - lost >= LOST_MS) || now - moved >= (playing ? STALL_MS : FIRST_FRAME_MS)) return fail(!playing && !session ? new DOMException('Offer timed out', 'TimeoutError') : new Error('no picture'), true);
       if (!playing || busy || healing) return;
-      const to = router?.look({ received: got, missing, rtt, at: now });
+      const to = router?.look({ received: arrived, missing: missed, rtt, at: now });
       if (to !== undefined) onRoute(to); else if (small() !== size && now - asked > STALL_MS) renew(false);
     }
     const timer = setInterval(check, 500);
@@ -167,11 +191,11 @@ export function watch({ url, token, ice, video, signal, onFail = undefined, onPe
       if (closed) return;
       moved = performance.now();   // the server gives up first, and says why
       const query = new URLSearchParams({ ...(route ? { route } : {}), ...(size ? { small: '1' } : {}), ...(instead ? { instead } : {}) });
-      const answer = await openSession(url, token, pc.localDescription.sdp, request.signal, `${query}`);
+      const answer = await openSession(url, token, checkedSdp(ice, pc.localDescription.sdp), request.signal, `${query}`);
       if (closed) return endSession(answer.session, token);
       session = answer.session;
       moved = performance.now();   // connecting gets its full time however long the player took
-      await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+      await pc.setRemoteDescription({ type: 'answer', sdp: checkedSdp(ice, answer.sdp) });
     })().catch(fail);
   });
 }

@@ -22,9 +22,9 @@ describe('what admins did', () => {
     await m.admin('POST', '/api/stations/1', { action: 'clear' });
     const all = await lines(m);
     expect(all.every(e => e.who === 'sean' && Math.abs(Date.now() - e.at) < 10_000)).toBe(true);
-    expect(all.map(e => e.text)).toEqual(['Cleared station 1', 'Stopped the cameras on station 1', 'Allowed VPNs for everyone', 'Removed Guest', 'Replaced the camera link of Guest',
+    expect(all.map(e => e.text)).toEqual(['Cleared station 1 (m1)', 'Stopped the cameras on station 1', 'Allowed VPNs for everyone', 'Removed Guest', 'Replaced the camera link of Guest',
       'Hid the camera of M1-A1 A1', 'Muted M1-A1 A1, Guest', 'Allowed a VPN for M1-A1 A1', 'Asked M1-A1 A1 to check in again', 'Skipped the check of M1-A1 A1', 'Added Guest',
-      'Put alpha High vs beta High on station 1', 'Signed in']);
+      'Put alpha High vs beta High on station 1 (empty to m1)', 'Signed in']);
   });
   it('keeps the answer to a check', async () => {
     const m = await matchday([result(.1), result(.1)]), token = await m.token('M1-A1'), d = newToken().token;

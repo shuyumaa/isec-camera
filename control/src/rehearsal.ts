@@ -1,3 +1,4 @@
+import { directOnly } from './turn.js';
 import type { Ctx } from './app.js';
 import type { Player } from './db.js';
 import { cleanName } from './routes/admin.js';
@@ -23,6 +24,7 @@ export function parseReport(v: unknown): Report | null {
 }
 /** The last test, for the board. */
 export function lastTest(ctx: Ctx, p: Player, now = Date.now()): (Report & { at: number }) | null {
+  if (directOnly(ctx)) return null;
   const t = ctx.db.test(p.id);
   return t && now - t.at < VALID_MS ? { ...JSON.parse(t.report) as Report, at: t.at } : null;
 }

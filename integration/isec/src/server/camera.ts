@@ -18,7 +18,7 @@ export function camerasConfigured() {
 
 export interface CameraSeat { seat: string; ref: string; name: string; team: string; link: string | null; qr: string | null; stream: string }
 /** A PD's view link for a seat: viewBase with `<viewer-token>` replaced by the PD access token, then seat.stream. */
-export interface CameraStation { station: number; viewBase: string; seats: CameraSeat[] }
+export interface CameraStation { station: number; revision: number; match: string | null; viewBase: string; seats: CameraSeat[] }
 
 async function signed(method: "GET" | "PUT", path: string, body = ""): Promise<CameraStation> {
   const secret = process.env.CAMERA_SECRET;
@@ -39,13 +39,13 @@ export function lineup(teamSlug: string): Player[] {
 }
 
 /** Put a match on camera station 1–9: team A takes seats A1–A6, team B seats B1–B6. Idempotent. */
-export function sendMatchToStation(match: Match, station: number): Promise<CameraStation> {
+export function sendMatchToStation(match: Match, station: number, revision: number): Promise<CameraStation> {
   if (!Number.isInteger(station) || station < 1 || station > 9) throw new Error("Invalid station");
   const a = lineup(match.teamA), b = lineup(match.teamB);
   if (match.teamA === match.teamB || !a.length || !b.length) throw new Error("Missing roster");
   const side = (players: Player[], s: "A" | "B") => players.map((p, i) => ({ ref: p.slug, name: p.nickname, side: s, order: i + 1 }));
   const body = JSON.stringify({
-    match: match.id,
+    match: match.id, revision,
     teams: { A: { slug: match.teamA, name: team(match.teamA).name }, B: { slug: match.teamB, name: team(match.teamB).name } },
     players: [...side(a, "A"), ...side(b, "B")],
   });

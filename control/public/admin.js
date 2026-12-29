@@ -65,7 +65,9 @@ function updateRow(row, p, status) {
   const more = warningsOf(p);
   const place = rosterText(p.roster), key = [place, ...more].join();
   if (row.more !== key) { row.more = key; row.badges.replaceChildren(row.label, ...(place ? [h('span', { class: 'badge', 'data-state': 'roster' }, place)] : []), ...more.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))); }
-  put(row.picture, live ? pictureOf(live) : p.test ? status.done ? testedAt(p.test.at) : `Tested ${testedAt(p.test.at)}` : '');
+  put(row.picture, live ? [
+    pictureOf(live), live.route, live.views ? `${live.views} view${live.views === 1 ? '' : 's'}` : 'No viewers',
+    live.loss != null ? `${(live.loss * 100).toFixed(1)}% loss` : ''].filter(Boolean).join(', ') : p.test ? status.done ? testedAt(p.test.at) : `Tested ${testedAt(p.test.at)}` : status.label === 'Offline' ? 'Untested' : '');
   row.label.dataset.state = status.warn ? 'warn' : status.done ? 'done' : { live: 'live', issue: 'warn' }[status.kind] ?? '';
   if (row.root.dataset.kind !== status.kind) row.root.dataset.kind = status.kind;
   row.qr.title = `Camera link for ${p.name}`;
@@ -214,14 +216,14 @@ function renderPart(part, s, several) {
   const over = s.endsIn === 0, ending = s.endsIn > 0, { ok, of } = testedOf(state.players, s.n), live = s.match?.status === 'live';
   put(part.title, s.practice ? 'Practice' : s.match ? versus(s.match) : `Station ${s.n}`);
   const warn = ending ? `Cameras stop in ${inTime(s.endsIn)}` : s.match || s.practice ? '' : 'Match no longer on ISEC';
-  const text = [s.match || s.practice ? `Station ${s.n}` : '', over ? 'match over, cameras off' : live ? s.match.score.join(' to ') : s.match?.status === 'completed' ? 'match over' : s.match && of ? `${ok} of ${of} tested` : ''].filter(Boolean).join(', ');
+  const text = [s.match || s.practice ? `Station ${s.n}` : '', over ? 'Cameras off' : live ? s.match.score.join(' to ') : s.match?.status === 'completed' ? 'match over' : s.match && of ? `${ok} of ${of} tested` : ''].filter(Boolean).join(', ');
   const key = JSON.stringify([text, warn, live]);
   if (key !== part.key) { part.key = key; part.line.replaceChildren(...[live && !warn && h('span', { class: 'badge', 'data-state': 'live' }, 'Live'), warn && h('span', { class: 'badge', 'data-state': 'warn' }, warn), text].filter(Boolean)); }
-  if (part.phase === `${over} ${ending}`) return;
-  part.phase = `${over} ${ending}`;
-  const act = (label, done) => press(h('button', { class: 'btn secondary' }, label), async () => { await api('POST', `/api/stations/${s.n}`, { action: 'keep' }); await refresh(); toast(done); });
+  if (part.phase === `${over} ${ending} ${s.revision}`) return;
+  part.phase = `${over} ${ending} ${s.revision}`;
+  const act = (label, done) => press(h('button', { class: 'btn secondary' }, label), async () => { await api('POST', `/api/stations/${s.n}`, { action: 'keep', revision: s.revision }); await refresh(); toast(done); });
   const cards = press(h('button', {}, 'Save all cards'), () => saveCards(state.players.filter(p => p.seat?.startsWith(`M${s.n}-`)), `station ${s.n}`)), end = h('button', { class: 'destructive' }, 'Stop cameras');
-  confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end' }); await refresh(); });
+  confirmAction(end, 'Stop these cameras?', async () => { await api('POST', `/api/stations/${s.n}`, { action: 'end', revision: s.revision }); await refresh(); });
   part.acts.replaceChildren(...[over ? act('Turn cameras back on', 'Cameras can go live again') : ending ? act('Keep cameras on', 'Cameras stay on') : null, menu(`More for station ${s.n}`, ...[cards, over ? null : end].filter(Boolean))].filter(Boolean));
 }
 
