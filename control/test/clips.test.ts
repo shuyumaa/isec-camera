@@ -34,6 +34,36 @@ describe('clips of a moment', () => {
   beforeEach(() => { vi.useFakeTimers({ now: T0 }); FakeRecorder.on = 0; });
   afterEach(() => { vi.useRealTimers(); });
 
+  it('finishes Stop if a clip folder never responds and never writes a late clip', async () => {
+    const c = slowDisk();
+    c.clips.add('a', 'Ana', media('a'), 480);
+    await s(5); c.clips.save('clip'); await s(9);
+    const done = c.clips.stop();
+    await s(91); await done;
+    expect(c.problems).toEqual(['slow']);
+    c.release(); await s(1);
+    expect(c.saved).toEqual([]);
+    expect(Object.values(c.dirs)).toEqual([{}]);
+    expect(FakeRecorder.on).toBe(0);
+  });
+  it('keeps the other nine files when one of ten cameras hits the storage quota', async () => {
+    const d = disk(), open = d.dir.getDirectoryHandle;
+    d.dir.getDirectoryHandle = async name => {
+      const folder = await open(name), original = folder.getFileHandle;
+      folder.getFileHandle = async file => {
+        if (file.startsWith('Player0 ')) throw new DOMException('full', 'QuotaExceededError');
+        return original(file);
+      };
+      return folder;
+    };
+    const c = make(d);
+    for (let i = 0; i < 10; i++) c.clips.add(String(i), 'Player' + i, media(String(i)), 480);
+    await s(10); c.clips.save('clip'); await s(9); await c.clips.stop();
+    expect(c.problems).toEqual(['full']);
+    expect(c.saved).toEqual([]);
+    expect(Object.keys(Object.values(c.dirs)[0]!)).toHaveLength(9);
+    expect(FakeRecorder.on).toBe(0);
+  });
   it('allows a failed XML close to be retried without rewriting the video', async () => {
     const writes: string[] = [], saved: string[] = [];
     let fail = true, retry: (() => Promise<boolean>) | undefined;

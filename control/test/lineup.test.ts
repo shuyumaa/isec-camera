@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashToken, newToken } from '../src/tokens.js';
-import { ORIGIN, login, setup } from './helpers.js';
+import { ORIGIN, login, sdp, setup } from './helpers.js';
 import { feedStatus, filterPlayers, fiveOf, covers, liveUrl, pdUrl, teamsOf, teamStreams } from '../public/board-core.js';
 import { parseLink } from '../public/watch.js';
 import { acquire } from '../public/player-core.js';
@@ -33,6 +33,53 @@ describe('PD access', () => {
       expect((await grid()).statusCode).toBe(403);
       expect(db.viewerTokenEnc(viewer.id)).toBeUndefined();
     }
+  });
+
+  it('gives player and team links independent server-enforced access', async () => {
+    const { app, db } = await setup(), parentToken = newToken(), expiresAt = Date.now() + 3600_000;
+    const parent = db.createViewer('Main PD', parentToken.hash, null, expiresAt, app.ctx.box.seal(parentToken.token));
+    const one = db.createSeatPlayer({ seat: 'M2-A1', name: 'M2-A1 · Solo', team: 'Solo', ref: null, tokenHash: newToken().hash, tokenEnc: 'private' });
+    const team = Array.from({ length: 6 }, (_, i) => db.createSeatPlayer({
+      seat: `M1-A${i + 1}`, name: `M1-A${i + 1} · P${i + 1}`, team: 'Lions', ref: null, tokenHash: newToken().hash, tokenEnc: 'private',
+    }));
+    const outside = db.createPlayer('Outside', newToken().hash);
+    const derive = (streams: string[], bearer = parentToken.token) => app.inject({ method: 'POST', url: '/api/grid/link',
+      headers: { origin: ORIGIN, authorization: 'Bearer ' + bearer }, payload: { streams } });
+    const grid = (token: string) => app.inject({ url: '/api/grid', headers: { authorization: 'Bearer ' + token } });
+
+    const oneResponse = await derive([one.stream]);
+    expect(oneResponse.statusCode).toBe(201);
+    const oneToken = oneResponse.json().token;
+    const stripped = parseLink('#' + oneToken)!;   // the selector was removed from the shared player URL
+    expect((await grid(stripped.token)).json().feeds.map((f: any) => f.stream)).toEqual([one.stream]);
+    expect((await grid(parentToken.token)).json().feeds).toHaveLength(8);
+    expect(db.viewerAllows(hashToken(oneToken), one.stream)).toBe(true);
+    expect(db.viewerAllows(hashToken(oneToken), outside.stream)).toBe(false);
+    expect((await app.inject({ url: `/api/grid/${outside.stream}/photo`, headers: { authorization: 'Bearer ' + oneToken } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/direct/${outside.stream}`, headers: {
+      origin: ORIGIN, authorization: 'Bearer ' + oneToken, 'content-type': 'application/sdp',
+    }, payload: sdp() })).statusCode).toBe(403);
+    const stored = db.raw.prepare('SELECT parent_id,expires_at,stream FROM viewers WHERE token_hash=?').get(hashToken(oneToken)) as any;
+    expect(stored).toEqual({ parent_id: parent.id, expires_at: expiresAt, stream: 'scoped' });
+    expect((await derive([one.stream], oneToken)).statusCode).toBe(403);
+
+    const teamResponse = await derive(team.map(p => p.stream));
+    expect(teamResponse.statusCode).toBe(201);
+    const teamToken = teamResponse.json().token;
+    expect(teamToken).not.toBe(oneToken);
+    expect((await grid(teamToken)).json().feeds.map((f: any) => f.stream)).toEqual(team.slice(0, 5).map(p => p.stream));
+    expect(db.viewerAllows(hashToken(teamToken), team[5]!.stream)).toBe(false);
+    db.setAir(team[0]!.id, 'hidden', true);
+    expect((await grid(teamToken)).json().feeds.map((f: any) => f.stream)).toEqual(team.slice(1).map(p => p.stream));
+    expect(db.viewerAllows(hashToken(teamToken), team[0]!.stream)).toBe(false);
+    expect(db.viewerAllows(hashToken(teamToken), team[5]!.stream)).toBe(true);
+
+    db.revokePlayer(one.id);
+    const replacement = db.createSeatPlayer({ seat: one.seat!, name: 'M2-A1 · Next', team: 'Solo', ref: null, tokenHash: newToken().hash, tokenEnc: 'private' });
+    expect(replacement.stream).toBe(one.stream);
+    expect((await grid(oneToken)).statusCode).toBe(403);
+    db.revokeViewer(parent.id);
+    expect((await grid(teamToken)).statusCode).toBe(403);
   });
 
   it('turns mics and cameras off for everyone, for signed-in admins only', async () => {

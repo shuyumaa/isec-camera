@@ -11,7 +11,7 @@ export class DirectError extends Error {
 type Answer = { id: string; sdp: string };
 /**
  * What a viewer asks for: a way through the network (none: whatever connects), and a small picture for a small tile. `instead`:
- * the viewer's own view that this one takes over from. It may play on beside it for a moment, whatever the limits.
+ * the viewer's own view that this one takes over from. It may play on beside it for a moment when there is capacity.
  */
 export interface Wish { route?: 'relay' | 'tcp' | undefined; small?: boolean | undefined; instead?: string | undefined }
 /** `rev` counts the times a view that is already up was agreed on again. */
@@ -133,14 +133,17 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       if (!st || signal?.aborted) throw new DirectError(404);
       const id = randomBytes(16).toString('base64url');
       if (wish.instead) {
-        // One successor at a time, and the old one goes soon even if nobody ends it, so this is no way around the limits.
+        // One successor at a time, and only from a view belonging to this viewer.
         const from = st.views.get(wish.instead);
         if (!from || from.hash !== viewerHash) throw new DirectError(404);
         if (!st.renews || from.settle || from.leaving || st.views.has(from.from ?? '')) throw new DirectError(409);
+      }
+      // Leaving predecessors still consume a peer and encoder until the player drops them.
+      const views = [...st.views.values()];
+      if (views.length >= MAX_VIEWS || views.filter(v => v.hash === viewerHash).length >= MAX_VIEWS_PER_TOKEN) throw new DirectError(503);
+      if (wish.instead) {
+        const from = st.views.get(wish.instead)!;
         from.leaving = setTimeout(() => { remove(st, wish.instead!); st.held?.(); }, leaveMs);
-      } else {
-        const staying = [...st.views.values()].filter(v => !v.leaving);
-        if (staying.length >= MAX_VIEWS || staying.filter(v => v.hash === viewerHash).length >= MAX_VIEWS_PER_TOKEN) throw new DirectError(503);
       }
       return ask(st, id, { hash: viewerHash, sdp, wish, rev: 0, from: wish.instead }, code => { remove(st, id, code); st.held?.(); }, signal);
     },
@@ -168,15 +171,11 @@ export function createDirect({ holdMs = HOLD_MS, answerMs = ANSWER_MS, ttlMs = S
       return true;
     },
     end(id: string, viewerHash: string, stream?: string): boolean {
-      for (const [s, st] of stations) {
-        const v = st.views.get(id);
-        if (!v || (stream !== undefined && s !== stream)) continue;
-        if (v.hash !== viewerHash) return false;
-        remove(st, id);
-        st.held?.();
-        return true;
-      }
-      return false;
+      const st = stream === undefined ? [...stations.values()].find(s => s.views.has(id)) : stations.get(stream);
+      if (!st || st.views.get(id)?.hash !== viewerHash) return false;
+      remove(st, id);
+      st.held?.();
+      return true;
     },
     leave(stream: string, tab: string) { if (stations.get(stream)?.tab === tab) drop(stream); },
     online(stream: string, now = Date.now()) {

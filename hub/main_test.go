@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,10 +14,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+	"github.com/pion/turn/v5"
 	"github.com/pion/webrtc/v4"
 )
+
+// Keep the fixture on this machine, even with multiple network adapters or no LAN.
+func loopbackAPI() *webrtc.API {
+	var set webrtc.SettingEngine
+	set.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	set.SetIncludeLoopbackCandidate(true)
+	set.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	set.SetIPFilter(net.IP.IsLoopback)
+	set.SetRemoteIPFilter(net.IP.IsLoopback)
+	return webrtc.NewAPI(webrtc.WithSettingEngine(set))
+}
+
+func localHub(site *url.URL) *hub {
+	h := newHub(site)
+	h.api = loopbackAPI()
+	return h
+}
 
 // The site and one player behind it: answers every view and sends a numbered packet every 10 ms.
 type site struct {
@@ -26,18 +46,18 @@ type site struct {
 	small                               []bool
 	slow                                time.Duration
 	auth, origins, agents               map[string]bool
-	sdp                                 string
+	sdp, grid                           string
 	cams                                []*webrtc.PeerConnection
 }
 
 func newSite(t *testing.T) *site {
-	s := &site{auth: map[string]bool{}, origins: map[string]bool{}, agents: map[string]bool{}}
+	s := &site{grid: `{"feeds":[],"ice":[]}`, auth: map[string]bool{}, origins: map[string]bool{}, agents: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {
 		case r.URL.Path == "/api/grid":
-			fmt.Fprint(w, `{"feeds":[],"ice":[]}`)
+			fmt.Fprint(w, s.grid)
 		case r.Method == "DELETE":
 			s.ended++
 			w.WriteHeader(204)
@@ -73,7 +93,7 @@ func newSite(t *testing.T) *site {
 }
 
 func (s *site) camera(t *testing.T) *webrtc.PeerConnection {
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	pc, err := loopbackAPI().NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +158,7 @@ func until(t *testing.T, what string, ok func() bool) {
 
 func run(t *testing.T, s *site) *httptest.Server {
 	u, _ := url.Parse(s.URL)
-	h := newHub(u)
+	h := localHub(u)
 	h.linger = 200 * time.Millisecond
 	l := httptest.NewServer(h)
 	t.Cleanup(l.Close)
@@ -171,9 +191,13 @@ func send(t *testing.T, method, url, token, body string) *http.Response {
 }
 
 func watch(t *testing.T, base, token, query string) *page {
+	return watchStream(t, base, token, "abcdefghijkl", query)
+}
+
+func watchStream(t *testing.T, base, token, stream, query string) *page {
 	t.Helper()
 	p := &page{}
-	p.pc, _ = webrtc.NewPeerConnection(webrtc.Configuration{})
+	p.pc, _ = loopbackAPI().NewPeerConnection(webrtc.Configuration{})
 	t.Cleanup(func() { p.pc.Close() })
 	p.pc.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
 		for {
@@ -192,7 +216,7 @@ func watch(t *testing.T, base, token, query string) *page {
 	done := webrtc.GatheringCompletePromise(p.pc)
 	p.pc.SetLocalDescription(o)
 	<-done
-	r := send(t, "POST", base+"/api/direct/abcdefghijkl"+query, token, p.pc.LocalDescription().SDP)
+	r := send(t, "POST", base+"/api/direct/"+stream+query, token, p.pc.LocalDescription().SDP)
 	defer r.Body.Close()
 	p.status, p.at = r.StatusCode, r.Header.Get("Location")
 	if r.StatusCode == 201 {
@@ -432,7 +456,7 @@ func TestDirectOnlyReturnsRejectedPlayerView(t *testing.T) {
 	}))
 	defer s.Close()
 	u, _ := url.Parse(s.URL)
-	l := httptest.NewServer(newHub(u))
+	l := httptest.NewServer(localHub(u))
 	defer l.Close()
 	p := watch(t, l.URL, "one", "")
 	if p.status != http.StatusUnprocessableEntity {
@@ -445,5 +469,92 @@ func TestDirectOnlyReturnsRejectedPlayerView(t *testing.T) {
 		}
 	default:
 		t.Error("player still sending")
+	}
+}
+
+func loopbackTURN(t *testing.T) string {
+	// The local viewer still connects directly. Only the player's upstream
+	// connection must use a relay. The UDP socket never answers a request.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	addr := listener.Addr().String()
+	silent, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { silent.Close() })
+	const realm = "loopback.test"
+	key := turn.GenerateAuthKey("fixture", realm, "temporary")
+	server, err := turn.NewServer(turn.ServerConfig{
+		Realm: realm,
+		AuthHandler: func(a *turn.RequestAttributes) (string, []byte, bool) {
+			return a.Username, key, a.Username == "fixture"
+		},
+		ListenerConfigs: []turn.ListenerConfig{{
+			Listener:          listener,
+			PermissionHandler: func(_ net.Addr, ip net.IP) bool { return ip.IsLoopback() },
+			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{
+				RelayAddress: net.IPv4(127, 0, 0, 1), Address: "127.0.0.1",
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Close() })
+	return fmt.Sprintf(`{"ice":[{"urls":["turn:%s?transport=udp","turn:%s?transport=tcp"],"username":"fixture","credential":"temporary"}]}`, addr, addr)
+}
+
+func TestTenCameraLineup(t *testing.T) {
+	for _, route := range []string{"direct", "turn-tcp"} {
+		t.Run(route, func(t *testing.T) {
+			s := newSite(t)
+			if route == "turn-tcp" {
+				s.grid = loopbackTURN(t)
+			}
+			l := run(t, s)
+			// Distinct PD credentials need independent upstream feeds.
+			var pages []*page
+			for _, token := range []string{"first", "second"} {
+				started := time.Now()
+				var next [10]*page
+				var all sync.WaitGroup
+				for i := range next {
+					all.Go(func() { next[i] = watchStream(t, l.URL, token, fmt.Sprintf("camera%06d", i), "") })
+				}
+				all.Wait()
+				pages = append(pages, next[:]...)
+				before := make([]int, len(pages))
+				for i, p := range pages {
+					if p == nil || p.status != http.StatusCreated {
+						t.Fatal("camera unavailable")
+					}
+					before[i] = p.got()
+				}
+				until(t, "fresh video on every feed", func() bool {
+					for i, p := range pages {
+						if p.got() < before[i]+50 {
+							return false
+						}
+					}
+					return true
+				})
+				if !s.seen(func() bool { return s.offers == len(pages) && relayed.MatchString(s.sdp) == (route == "turn-tcp") })() {
+					t.Fatal("wrong upstream count or route")
+				}
+				t.Logf("%d active feeds with fresh packets after %v", len(pages), time.Since(started))
+			}
+			for i, p := range pages {
+				token := "first"
+				if i >= 10 {
+					token = "second"
+				}
+				send(t, "DELETE", l.URL+p.at, token, "").Body.Close()
+			}
+			until(t, "release of both lineups", s.seen(func() bool { return s.ended == len(pages) }))
+		})
 	}
 }

@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 // @ts-expect-error plain JS
-import { timeline, timelineQueue } from '../public/timeline-core.js';
+import { timeline, timelineQueue, writeText } from '../public/timeline-core.js';
 
 it('serializes checkpoint and final export, then retries failed XML', async () => {
   const finished: number[] = [];
@@ -38,3 +38,20 @@ it('puts every camera on its own track, where it was at that moment, with the ro
   expect(xml).not.toContain('before');
 });
 it('is empty without a file', () => { expect(timeline({ name: 'x', clips: [], marks: [] })).toBe(''); });
+
+it('allows a final export after a stalled checkpoint, even if abort hangs', async () => {
+  vi.useFakeTimers();
+  try {
+    const stuck = new Promise<void>(() => {});
+    const abort = vi.fn(() => stuck);
+    const write = vi.fn().mockReturnValueOnce(stuck).mockResolvedValue(undefined);
+    const close = vi.fn(async () => {});
+    const folder = { getFileHandle: async () => ({ createWritable: async () => ({ write, close, abort }) }) };
+    const save = timelineQueue(() => writeText(folder, 'Timeline.xml', 'body'));
+    const result = Promise.all([save(), save()]);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await result).toEqual([false, true]);
+    expect(abort).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});

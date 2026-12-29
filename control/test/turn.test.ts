@@ -10,12 +10,12 @@ const cfg = testConfig();
 
 describe('relay login', () => {
   const now = Date.UTC(2026, 11, 25, 9, 30), at = (owner: string, t = now) => iceServers(cfg, owner, t)[1]! as { urls: string[]; username: string; credential: string };
-  it('is what coturn expects, and runs out within 13 hours', () => {
+  it('is what coturn expects, and runs out within five minutes', () => {
     const { username, credential, urls } = at('p1');
     expect(urls).toEqual(['turn:cam.example.test:3478?transport=udp', 'turn:cam.example.test:3478?transport=tcp']);
     expect(credential).toBe(createHmac('sha1', turnSecret(cfg)).update(username).digest('base64'));
     const left = Number(username.split(':')[0]) - now / 1000;
-    expect(left).toBeGreaterThan(12 * 3600); expect(left).toBeLessThanOrEqual(13 * 3600);
+    expect(left).toBeGreaterThan(4 * 60); expect(left).toBeLessThanOrEqual(5 * 60);
   });
   it('differs per owner without naming them', () => {
     expect(at('player-id').username).not.toBe(at('other').username);

@@ -54,6 +54,7 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
   let feed = EMPTY, etag = '';
   try { if (o.saved) feed = parseFeed(o.saved); } catch { /* fetched again below */ }
   let pending: Promise<boolean> | undefined;
+  const requesters = new Set<() => boolean>();
   const state: SyncState = { at: null, error: null };
   const images = new Map<string, { at: number; body: Buffer }>(), loading = new Map<string, Promise<Buffer | undefined>>();
   const failed = new Map<string, number>();
@@ -86,11 +87,14 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
     /** What an admin should know: one missed sync isn't worth a warning, the next one is seconds away. */
     problem: (now = Date.now()) => state.error && (state.at === null || now - state.at > STALE_MS) ? state.error : null,
     /** True when something changed. */
-    sync(): Promise<boolean> {
+    sync(authorized: () => boolean = () => true): Promise<boolean> {
+      requesters.add(authorized);
       if (pending) return pending;
       pending = (async () => {
         try {
           const r = await read('feed', MAX_FEED, etag ? { 'if-none-match': etag } : {});
+          // The background timer may share this request with a signed-out admin.
+          if (![...requesters].some(active => active())) return false;
           if (r.status !== 200 && !(r.status === 304 && etag)) throw new Error(why(r.status));
           if (r.status === 200) {
             const raw = r.body.toString('utf8');
@@ -105,7 +109,7 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
           state.error = e instanceof TypeError || (e as Error).name === 'TimeoutError' ? 'Couldn’t reach isec.net.cn.' : (e as Error).message;
           return false;
         }
-      })().finally(() => { pending = undefined; });
+      })().finally(() => { pending = undefined; requesters.clear(); });
       return pending;
     },
     /** Fetches the photos that aren't here yet, a few at a time, so that nobody waits for them. Forgets the ones ISEC no longer shows. */
@@ -149,9 +153,9 @@ export function createIsec(o: { origin: string; secret: string | undefined; save
 export type Isec = ReturnType<typeof createIsec>;
 
 // Retry station reconciliation even when the feed itself returned 304.
-export async function syncStations(ctx: Ctx) {
-  await ctx.isec.sync();
-  if (ctx.isec.state.error) return;
+export async function syncStations(ctx: Ctx, authorized: () => boolean = () => true) {
+  await ctx.isec.sync(authorized);
+  if (!authorized() || ctx.isec.state.error) return;
   try { followMatches(ctx); followPlayers(ctx); }
   catch { ctx.isec.state.error = 'Station sync failed. Retry.'; }
 }

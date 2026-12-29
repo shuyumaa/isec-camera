@@ -195,6 +195,35 @@ describe('recording', () => {
     expect(FakeRecorder.all.every(r => r.state === 'inactive')).toBe(true);
     rec.add('c', 'Cy', media(), 480); expect(FakeRecorder.all).toHaveLength(2);
   });
+  it.each(['open', 'write', 'close'])('reports one slow-folder error if %s hangs and lets Stop finish', async stage => {
+    vi.useFakeTimers();
+    try {
+      const d = disk();
+      const stuck = Promise.withResolvers<void>();
+      const abort = vi.fn(async () => {});
+      const writer = { write: vi.fn(async () => { if (stage === 'write') await stuck.promise; }),
+        close: vi.fn(async () => { if (stage === 'close') await stuck.promise; }), abort };
+      const folder = { getFileHandle: async (name: string, opts?: { create?: boolean }) => {
+        if (!name.startsWith('Slow ') || !opts?.create) return d.dir.getFileHandle(name, opts);
+        return { createWritable: async () => { if (stage === 'open') await stuck.promise; return writer; } };
+      } };
+      const { rec, problems } = make(folder);
+      rec.add('1', 'Slow', media(), 480);
+      rec.add('2', 'Healthy', media(), 480);
+      FakeRecorder.all[0]!.data(50);
+      rec.remove('1');
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(problems).toEqual(['slow']);
+      expect(await rec.stop()).toBe('slow');
+      expect(d.files.get('Healthy 19-05-09.mp4')?.length).toBe(1);
+      stuck.resolve();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(problems).toEqual(['slow']);
+      if (stage !== 'close') expect(abort).toHaveBeenCalledOnce();
+      if (stage === 'open') expect(writer.write).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
   it('says when the folder can’t keep up', async () => {
     const d = disk(), slow = { ...d.dir, getFileHandle: async (name: string, o?: { create?: boolean }) => (o?.create || await d.dir.getFileHandle(name)) && ({ createWritable: async () => ({ write: () => new Promise(() => {}), close: async () => {}, abort: async () => {} }) }) };
     const { rec, problems } = make(slow, { maxWaiting: 150 });
@@ -214,4 +243,14 @@ describe('files that others decide on', () => {
     rec.hold(false); await new Promise(r => setTimeout(r, 90)); expect(FakeRecorder.all.length).toBeGreaterThan(2);
     await rec.stop();
   });
+});
+
+it('reports a stalled folder check before starting any cameras', async () => {
+  vi.useFakeTimers();
+  try {
+    const result = vi.fn();
+    void testFolder({ getFileHandle: () => new Promise(() => {}) }).then(result);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(result).toHaveBeenCalledWith('slow');
+  } finally { vi.useRealTimers(); }
 });

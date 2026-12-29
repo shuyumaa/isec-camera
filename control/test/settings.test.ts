@@ -59,12 +59,12 @@ describe('names of removed players', () => {
   it('stay unless an admin sets a time, and then go with everything that names them', async () => {
     const m = await mk(), url = '/api/settings/forget', now = Date.now();
     const kept = m.db.createPlayer('Kept', 'h1'), gone = m.db.createPlayer('Gone', 'h2', null, { ref: 'gone', team: null }), late = m.db.createPlayer('Late', 'h3');
-    for (const p of [kept, gone, late]) m.db.saveConsent({ player: p.id, name: p.name, ref: p.ref, match: '', who: 'self', to: 'face', wording: '1', at: now - 200 * DAY }, 'd');
-    for (const [id, who] of [['s1', kept.id], ['s2', 'gone'], ['s3', late.id]] as const) m.db.setSteamPlayer(id, who);
     const old = m.db.createViewer('Old PD', 'v1', null, now - 100 * DAY), current = m.db.createViewer('PD', 'v2', null, null);
+    for (const p of [kept, gone, late]) m.db.saveConsent({ player: p.id, name: p.name, ref: p.ref, match: '', who: 'self', to: 'face', wording: '1', at: now - 200 * DAY }, 'd');
+    for (const [id, who] of [['s1', kept.id], ['s2', 'gone'], ['s3', late.id]] as const) m.db.setSteamPlayer(current.id, id, who);
     m.db.revokePlayer(gone.id); m.db.revokePlayer(late.id);
     m.db.raw.prepare('UPDATE players SET revoked_at=? WHERE id=?').run(now - 100 * DAY, gone.id);
-    const names = () => [(m.db.raw.prepare('SELECT name FROM players ORDER BY name').all() as any[]).map(r => r.name), m.db.consents().map(c => c.name).sort(), ['s1', 's2', 's3'].filter(s => m.db.steamPlayer(s)),
+    const names = () => [(m.db.raw.prepare('SELECT name FROM players ORDER BY name').all() as any[]).map(r => r.name), m.db.consents().map(c => c.name).sort(), ['s1', 's2', 's3'].filter(s => m.db.steamPlayer(current.id, s)),
       (m.db.raw.prepare('SELECT id FROM viewers').all() as any[]).map(r => r.id)];
     const all = names();
     m.ctx.history.sweep(now + 2 * 3600_000);

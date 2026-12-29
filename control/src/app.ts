@@ -61,6 +61,10 @@ const makeLimits = () => ({
   end: createSplitLimiter(240, 60_000), endStream: createLimiter(40, 60_000),
   // CS2 reports at most ten times a second, and each view asks again after every change.
   observer: createSplitLimiter(1200, 60_000), photo: createSplitLimiter(600, 60_000),   // every source in OBS gets its own
+  grid: createSplitLimiter(1200, 60_000),   // a refresh every 4 s per source, separate from signalling
+  // A PD assigns players at human speed; a changed assignment writes SQLite and wakes every waiting view.
+  observerPlayer: createSplitLimiter(30, 60_000),
+  link: createLimiter(120, 60_000),   // enough for one full OBS export, without unbounded derived-token writes
   // A check costs a second of processor time and most of a megabyte.
   check: createSplitLimiter(12, 60_000), test: createSplitLimiter(12, 60_000), join: createLimiter(10, 60_000), code: createLimiter(10, 15 * 60_000),
 });

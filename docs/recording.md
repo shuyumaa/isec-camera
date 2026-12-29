@@ -24,6 +24,16 @@ ISEC 2026-12-26/
 - **Keep the page open.** It keeps recording behind other windows. Closing it asks first.
 - **Load.** Each camera is encoded again. In a test, ten at 480p took about one extra processor core, so record on another computer if the one with OBS is busy.
 
+### Optional local recording check
+
+After pressing **Record**, run this on the PD computer with Node 22.18 or newer. Use the actual day folder and station. The last two numbers mean five seats per side and a warning below 20 GiB free.
+
+```sh
+node deploy/recording-health.mjs --active "/Volumes/Video/ISEC 2026-12-26" M1 5 20
+```
+
+Keep the terminal visible and press **Ctrl+C** when recording stops. Every 30 seconds it checks free space and looks for a nonempty MP4 or WebM from each expected seat within the last six minutes. That allows one extra minute for each five-minute file to close. It reports changes locally without printing names or paths. Use it for continuous recordings with numbered seats. It cannot check picture or sound quality.
+
 ## Clips
 
 **Clip reactions** saves every camera whenever somebody aces or wins a clutch (the last one standing against two or more), from at least 15 seconds before, if it was on by then, until 8 seconds after. **Clip now** does the same at any moment.

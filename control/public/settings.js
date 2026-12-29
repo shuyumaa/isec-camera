@@ -104,7 +104,7 @@ function render() {
   if (Date.now() - asked > 6000) put($('server-state'), !s.installed ? 'Run this once on the server:'
     : !s.alive ? 'No answer from the updater'
       : s.message || (s.changes.length ? `${s.changes.length} change${s.changes.length > 1 ? 's' : ''} ready` : 'Up to date'));
-  if (!s.installed) { $('log').hidden = false; put($('log'), 'cd ~/isec-camera && git pull && sudo deploy/install-updater.sh'); }
+  if (!s.installed) { $('log').hidden = false; put($('log'), 'cd /opt/isec-camera && sudo git pull && sudo deploy/install-updater.sh'); }
   if (document.activeElement !== $('auto')) $('auto').checked = s.auto;
 }
 const refresh = every(3000, async current => {

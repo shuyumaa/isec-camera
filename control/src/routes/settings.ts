@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Ctx } from '../app.js';
-import { requireAdmin } from './auth.js';
+import { requireAdmin, stillSignedIn } from './auth.js';
 import { hashPassword, newTotpSecret, verifyPassword, verifyTotp } from '../auth.js';
 import { ACTIONS, type Action } from '../ops.js';
 import { hashToken, isToken, newToken } from '../tokens.js';
@@ -147,12 +147,19 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     let right: boolean, hash = '';
     // The password first, so that a wrong one doesn't use up the code.
     try { right = await ctx.loginKnown.run(() => verifyPassword(typeof password === 'string' ? password.slice(0, 256) : '', a.pwHash)); } catch { return reply.code(503).send({ error: BUSY }); }
+    const current = () => stillSignedIn(ctx, req) && me(req)?.pwHash === a.pwHash;
+    if (!current()) return reply.code(401).send({ error: 'unauthorized' });
     if (!right) return reply.code(403).send({ error: 'That isn’t your current password.' });
     const wrong = code(req);
     if (wrong) return reply.code(403).send({ error: wrong });
     try { hash = await ctx.loginKnown.run(() => hashPassword(next)); } catch { return reply.code(503).send({ error: BUSY }); }
-    ctx.db.setPassword(a.id, hash, (req as any).session.idHash);
-    ctx.history.by(req, 'Changed their password');
+    const saved = ctx.db.tx(() => {
+      if (!current()) return false;
+      ctx.db.setPassword(a.id, hash, (req as any).session.idHash);
+      ctx.history.by(req, 'Changed their password');
+      return true;
+    });
+    if (!saved) return reply.code(401).send({ error: 'unauthorized' });
     return { ok: true };
   });
 

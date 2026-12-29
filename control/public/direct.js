@@ -95,9 +95,9 @@ export function createSharer({ token, device, limit, track, voice = () => null, 
     if (views.get(id) === view && view.rev === rev) await post('/api/player/direct/answer', { token, id, rev, ...reply }).catch(() => {});
   }
 
-  async function answer({ id, sdp, route, small = false, instead }) {
-    // One that takes over from another only plays beside it for a moment.
-    const view = { small }, full = !views.get(instead)?.pc && [...views.values()].filter(v => v.pc).length >= limit;
+  async function answer({ id, sdp, route, small = false }) {
+    // A predecessor still consumes an encoder until it is closed, including during a handoff.
+    const view = { small }, full = [...views.values()].filter(v => v.pc).length >= limit;
     views.set(id, view);   // before anything is awaited: the next poll must list it, or the offer comes again
     /** @type {{ refuse?: boolean, sdp?: string }} */
     let reply = { refuse: true };

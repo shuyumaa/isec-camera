@@ -39,7 +39,7 @@ export function createObserver(ctx: () => Ctx) {
   };
   const wake = (waiters: Set<() => void>) => { for (const go of [...waiters]) go(); };
   type Finder = (x: Seen) => Named | undefined;
-  const finder = (players: Named[]): Finder => x => { const who = ctx().db.steamPlayer(x.steamid); return one(players.filter(p => p.who === who)) ?? byName(players, x.name); };
+  const finder = (viewer: string, players: Named[]): Finder => x => { const who = ctx().db.steamPlayer(viewer, x.steamid); return one(players.filter(p => p.who === who)) ?? byName(players, x.name); };
   return {
     /** Goes into the file for CS2. It can only say who is watched, and ends with the PD's access. */
     key: (viewer: string) => `${viewer}.${mac(viewer)}`,
@@ -74,12 +74,12 @@ export function createObserver(ctx: () => Ctx) {
     look(viewer: string, players: Named[], now = Date.now()) {
       const s = states.get(viewer), on = !!s && now - s.at < SILENT_MS;
       if (!s || !on) return { on, name: null, stream: null, unknown: [] as Seen[] };
-      const find = finder(players), last = s.moments.at(-1);
+      const find = finder(viewer, players), last = s.moments.at(-1);
       return { on, round: s.round, /** Who has just had an ace or a clutch. */ best: (last && now - last.id < PLAY_MS && find(last)?.stream) || null, name: s.now?.name ?? null, stream: (s.now && find(s.now)?.stream) ?? null, unknown: [...s.seen].map(([steamid, name]) => ({ steamid, name })).filter(x => !find(x)) };
     },
     /** Aces and clutches since the one with the id `after`, or with none only where to go on from. `on`: CS2 reports the rounds. `rounds`: when they began, too. */
     moments(viewer: string, players: Named[], after: number | undefined, rounds = false, now = Date.now()) {
-      const s = states.get(viewer), find = finder(players), starts = rounds && after !== undefined ? (s?.starts ?? []).filter(r => r.id > after).map(({ id, n }) => ({ id, kind: 'round', n, ago: now - id })) : [];
+      const s = states.get(viewer), find = finder(viewer, players), starts = rounds && after !== undefined ? (s?.starts ?? []).filter(r => r.id > after).map(({ id, n }) => ({ id, kind: 'round', n, ago: now - id })) : [];
       return { on: !!s && now - s.rounds < SILENT_MS, last: Math.max(s?.moments.at(-1)?.id ?? 0, s?.starts.at(-1)?.id ?? 0) || (after ?? now - 1),
         moments: after === undefined ? [] : [...(s?.moments ?? []).filter(m => m.id > after).map(({ id, kind, versus, steamid, name }) => { const p = find({ steamid, name }); return { id, kind, versus, name: p?.name ?? name, stream: p?.stream ?? null, ago: now - id }; }), ...starts].sort((a, b) => a.id - b.id) };
     },

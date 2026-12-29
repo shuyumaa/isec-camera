@@ -528,16 +528,17 @@ describe('sharer', () => {
     await last().reply(200, { ...state(), offers: [{ id: 'gone', sdp: 'v=0', rev: 3 }], keep: ['a'] });   // a view this page doesn't have
     expect(pcs).toHaveLength(1);
   });
-  it('lets one view take over from another past the limit, but not from one it doesn’t have', async () => {
-    const s = make(1);
+  it('keeps replacement offers within the encoder limit', async () => {
+    const s = make(2);
     s.start(); await flush();
     await last().reply(200, state(['a']));
-    const offer = (id: string, instead: string) => ({ ...state(), offers: [{ id, sdp: 'v=0 ' + id, route: 'relay', instead }], keep: ['a', id] });
-    await last().reply(200, offer('x', 'nope'));
-    expect(answers.at(-1)).toEqual({ token: TOKEN, id: 'x', refuse: true });
-    await last().reply(200, offer('b', 'a'));
+    const offer = (id: string, instead: string, keep: string[]) => ({ ...state(), offers: [{ id, sdp: 'v=0 ' + id, route: 'relay', instead }], keep });
+    await last().reply(200, offer('b', 'a', ['a', 'b']));
     expect(answers.at(-1)).toMatchObject({ id: 'b', sdp: 'v=0 local' });
     expect(pcs.at(-1)!.config).toEqual({ iceServers: ICE, iceTransportPolicy: 'relay' });
+    expect(s.senders()).toHaveLength(2);
+    await last().reply(200, offer('c', 'b', ['a', 'b', 'c']));
+    expect(answers.at(-1)).toEqual({ token: TOKEN, id: 'c', refuse: true });
     expect(s.senders()).toHaveLength(2);
   });
   it('refuses past the limit and what it cannot negotiate', async () => {

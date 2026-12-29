@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { setTimeout as sleep } from 'node:timers/promises';
 import http from 'node:http';
 import { startSweep, sweep } from '../src/sweep.js';
@@ -535,4 +535,76 @@ describe('enforcement', () => {
     expect((await renew({ origin: 'https://evil.test' })).statusCode).toBe(403);
     expect((await m.poll({ have: [id + ':1:2'], renews: true })).statusCode).toBe(400);
   });
+});
+
+it('releases a renewal when access ends and counts no repair for it', async () => {
+  const m = await mk(2000), { id } = await connect(m);
+  const repaired: string[] = [];
+  m.ctx.reports.repaired = stream => { repaired.push(stream); };
+  await m.poll({ have: [id, 'x'], renews: true });
+  const held = m.poll({ have: [id], renews: true });
+  const res = m.app.inject({ method: 'PATCH', url: `/api/direct/${m.p.stream}/${id}`,
+    headers: { origin: ORIGIN, authorization: 'Bearer ' + m.viewer.token, 'content-type': 'application/sdp' }, payload: SDP });
+  const { rev } = (await held).json().offers[0];
+  m.db.revokeViewer(m.viewer.viewer.id);
+  await m.answer({ id, sdp: ANSWER, rev });
+  expect((await res).statusCode).toBe(403);
+  expect(m.ctx.direct.online(m.p.stream)?.views).toBe(0);
+  expect(repaired).toEqual([]);
+});
+
+it('returns a retry delay when the viewer slots are full, keeping the existing calls', async () => {
+  const m = await mk();
+  await m.poll({ start: true });
+  const pending = Array.from({ length: 4 }, () => m.ctx.direct.offer(m.p.stream, m.viewer.hash, SDP).catch(e => e.code));
+  try {
+    const res = await m.offer();
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('2');
+    expect(m.ctx.direct.online(m.p.stream)?.views).toBe(4);
+  } finally { m.ctx.direct.close(); await Promise.all(pending); }
+});
+
+it('keeps ten cameras connected to two station PDs across simultaneous signalling retries', async () => {
+  const m = await mk(2000), viewers = [m.pd('M1'), m.pd('M1')];
+  const cameras = Array.from({ length: 10 }, (_, i) => {
+    const seat = 'M1-' + (i < 5 ? 'A' : 'B') + (i % 5 + 1), token = newToken();
+    const p = m.db.createSeatPlayer({ seat, name: seat, team: 'team', ref: seat, tokenHash: token.hash, tokenEnc: 'x' });
+    return { ...p, token: token.token, have: [] as string[] };
+  });
+  m.ctx.faces.setMode('off');
+  const poll = (camera: typeof cameras[number], start = false) => m.post('/api/player/direct', {
+    token: camera.token, tab: 'tab', start, renews: true, have: start ? ['start'] : camera.have,
+  });
+  const calls = cameras.flatMap(camera => viewers.map(pd => ({
+    url: '/api/direct/' + camera.stream,
+    headers: { origin: ORIGIN, authorization: 'Bearer ' + pd.token, 'content-type': 'application/sdp' },
+  })));
+  try {
+    await Promise.all(cameras.map(camera => poll(camera, true)));
+    const offered = vi.spyOn(m.ctx.direct, 'offer'), renewed = vi.spyOn(m.ctx.direct, 'renew');
+    for (let wave = 0; wave < 10; wave++) {
+      const replies = Promise.all(calls.map(({ url, headers }) => m.app.inject({
+        method: wave ? 'PATCH' : 'POST', url, headers, payload: SDP,
+      })));
+      await vi.waitFor(() => expect(wave ? renewed : offered).toHaveBeenCalledTimes((wave || 1) * calls.length), { interval: 2 });
+      await Promise.all(cameras.map(async camera => {
+        const { offers, keep } = (await poll(camera)).json();
+        expect(keep).toHaveLength(2);
+        expect(offers).toHaveLength(2);
+        camera.have = keep;
+        for (const { id, rev } of offers) {
+          const res = await m.post('/api/player/direct/answer', { token: camera.token, id, rev, sdp: ANSWER });
+          expect(res.statusCode).toBe(204);
+        }
+      }));
+      (await replies).forEach((r, i) => {
+        expect(r.statusCode).toBe(wave ? 200 : 201);
+        if (!wave) calls[i]!.url = String(r.headers.location);
+      });
+    }
+    m.db.revokeViewer(viewers[0]!.viewer.id);
+    sweep(m.ctx);
+    for (const camera of cameras) expect(m.ctx.direct.online(camera.stream)?.views).toBe(1);
+  } finally { await m.app.close(); }
 });
