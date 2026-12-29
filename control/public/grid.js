@@ -3,12 +3,13 @@ import { fiveOf } from './board-core.js';
 import { createDirector } from './director-core.js';
 import { createFeed } from './feed.js';
 import { createSpeech, level } from './speech.js';
+import { isDirectOnly } from './player-core.js';
 import { createMemory, createRouter, waysFor } from './route.js';
 import { headCentre } from './avatar-core.js';
 import { firstFrame, parseLink, watch } from './watch.js';
 import { createClips, titleOf } from './clips-core.js';
 import { createRecording, dayFolder, pickTypes, testFolder, time } from './record-core.js';
-import { timeline, writeText } from './timeline-core.js';
+import { timeline, timelineQueue, writeText } from './timeline-core.js';
 
 const KEY = 'grid-access', GRACE_MS = 60_000, AWAY_MS = 5 * 60_000;
 // The observer often comes back to somebody they just left, so that picture stays large for a while.
@@ -16,7 +17,10 @@ const LINGER_MS = 10_000;
 const onAir = Boolean(window.obsstudio);
 // A tile this low is fine with a small picture, unless it's recorded. What goes on air gets one only where it loses no detail.
 const SMALL_PX = onAir ? 270 : 360;
-const memory = createMemory(localStorage);
+let store;
+try { store = localStorage; } catch { /* Storage is optional. */ }
+const memory = createMemory(store);
+let hub = false;
 const grid = document.querySelector('main'), notice = document.getElementById('notice');
 const tiles = new Map();
 let hash = location.hash, blocked = 'Open a view link from PD access.';
@@ -51,12 +55,31 @@ const el = (tag, ...children) => { const e = document.createElement(tag); e.appe
 const button = (text, run) => Object.assign(el('button', text), { type: 'button', onclick: run });
 
 // ---- recording and clips: every camera shown here, into a folder on this computer ----
-let recording = null, clips = null, since = 0, clock = 0, line = async () => {}, lined = [], listening = false, heardOf = null;
+let recording = null, clips = null, since = 0, clock = 0, line = async () => true, lined = [], listening = false, heardOf = null;
 const bar = el('div'), said = () => Object.assign(el('p'), { role: 'status' });
 const record = button('Record', () => recording ? stopRecording() : startRecording()), told = said();
 const clip = button('Clip reactions', () => clips ? stopClips() : startClips()), clipNow = button('Clip now', () => { clips?.save('Clip'); note(clipping, 'Saving…'); }), clipping = said();
+let saving = 0;
+const retries = new Map();
+function retryTimeline(status, save) {
+  const btn = button('Retry timeline', async () => {
+    btn.disabled = true;
+    try {
+      if (await save()) {
+        retries.delete(btn);
+        btn.remove();
+        if (!recording && status === told) note(told, 'Saved');
+      }
+    } finally { btn.disabled = false; }
+  });
+  retries.set(btn, save);
+  status.after(btn);
+  note(status, 'Video saved. Timeline failed.', true);
+}
+const elapsed = el('span');
+elapsed.setAttribute('aria-hidden', 'true');
 bar.id = 'bar'; clipNow.hidden = true;
-for (const group of [[record, told], [clip, clipNow, clipping]]) { const row = el('div'); row.append(...group); bar.append(row); }
+for (const group of [[record, elapsed, told], [clip, clipNow, clipping]]) { const row = el('div'); row.append(...group); bar.append(row); }
 const PROBLEMS = {
   full: 'The disk is full.', slow: 'That folder is too slow.',
   blocked: 'Can’t write to that folder. Choose another one.', format: 'This browser can’t record these cameras. Use the latest Chrome or Edge.',
@@ -79,30 +102,39 @@ async function startRecording() {
   const to = await choose(told);
   record.disabled = false;
   if (!to) return;
-  recording = createRecording({ folder: to.day, types: pickTypes(), onProblem: why => { ended(); line(); note(told, PROBLEMS[why], true); } });
+  recording = createRecording({ folder: to.day, types: pickTypes(), onProblem: () => { void stopRecording(); } });
   const mine = recording, name = `Timeline ${time(new Date())}`, marks = lined = [];
   // Written again every minute, so that a crash leaves one that is nearly complete.
-  line = () => writeText(to.day, `${name}.xml`, timeline({ name, clips: mine.clips(), marks })).catch(() => {});
+  line = timelineQueue(() => writeText(to.day, `${name}.xml`, timeline({ name, clips: mine.clips(), marks })));
+  note(told, `Recording to ${to.name}`);
   events();
   let saved = since = Date.now(); clock = setInterval(tick, 1000);
   record.textContent = 'Stop recording'; document.body.toggleAttribute('data-recording', true); document.title = `Recording – ${TITLE}`;
   for (const t of tiles.values()) t.taped();
-  tick();
-  function tick() { if (Date.now() - saved >= 60_000) { saved = Date.now(); line(); } const s = Math.floor((Date.now() - since) / 1000), n = recording.count(); note(told, `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${n} camera${n === 1 ? '' : 's'}, saved to ${to.name}`); }
+  if (recording === mine) tick();
+  function tick() { if (Date.now() - saved >= 60_000) { saved = Date.now(); line().then(ok => { if (recording === mine) note(told, ok ? `Recording to ${to.name}` : 'Timeline pending', !ok); }); } const s = Math.floor((Date.now() - since) / 1000), n = recording.count(); elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}, ${n} camera${n === 1 ? '' : 's'}`; }
 }
-function ended() { clearInterval(clock); recording = null; record.textContent = 'Record'; document.body.toggleAttribute('data-recording', false); document.title = TITLE; }
+function ended() { clearInterval(clock); elapsed.textContent = ''; recording = null; record.textContent = 'Record'; document.body.toggleAttribute('data-recording', false); document.title = TITLE; }
 async function stopRecording() {
   const last = recording, write = line;
   ended(); record.disabled = true; note(told, 'Saving…');
-  await last.stop(); await write();
-  record.disabled = false; if (!told.hasAttribute('data-wrong')) note(told, 'Saved.');
+  saving++;
+  try {
+    const problem = await last.stop();
+    const ok = await write();
+    if (problem) note(told, PROBLEMS[problem], true);
+    else if (!last.clips().length) note(told, 'No video recorded', true);
+    else if (!ok) retryTimeline(told, write);
+    else note(told, 'Saved');
+  } catch { note(told, 'Save failed', true); }
+  finally { saving--; record.disabled = false; }
 }
 async function startClips() {
   clip.disabled = true;
   const to = await choose(clipping);
   clip.disabled = false;
   if (!to) return;
-  clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onSaved: name => note(clipping, `Saved ${name}`) });
+  clips = createClips({ folder: to.day, types: pickTypes(), onProblem: why => { clipsOff(); note(clipping, PROBLEMS[why], true); }, onTimelineFailure: again => retryTimeline(clipping, again), onSaved: name => note(clipping, `Saved ${name}`) });
   clip.textContent = 'Stop clips'; clipNow.hidden = false;
   for (const t of tiles.values()) t.taped();
   note(clipping, 'Waiting for CS2'); heardOf = () => note(clipping, `Saving clips to ${to.name}`);
@@ -118,17 +150,43 @@ async function events() {
     if (r.on && clips) { heardOf?.(); heardOf = null; }
     after = r.last;
     for (const m of r.moments) {
-      lined.push({ at: Date.now() - m.ago, name: m.kind === 'round' ? `Round ${m.n}` : titleOf(m) });
+      if (recording) lined.push({ at: Date.now() - m.ago, name: m.kind === 'round' ? `Round ${m.n}` : titleOf(m) });
       if (clips && m.kind !== 'round') { clips.save(titleOf(m)); note(clipping, 'Saving…'); }
     }
   }
   listening = false;
 }
 function clipsOff() { clips = null; clip.textContent = 'Clip reactions'; clipNow.hidden = true; }
-async function stopClips() { const last = clips; clipsOff(); note(clipping, ''); await last.stop(); }
-addEventListener('beforeunload', e => { if (recording) e.preventDefault(); });
+async function stopClips() {
+  const last = clips; clipsOff(); note(clipping, ''); saving++; clip.disabled = true;
+  try { await last.stop(); } finally { saving--; clip.disabled = false; }
+}
+addEventListener('beforeunload', e => { if (recording || clips || saving || retries.size) { e.preventDefault(); e.returnValue = true; } });
 // The controls show while the mouse moves, and never in OBS.
-if (!clean && !onAir) document.body.append(bar);
+if (!clean && !onAir) {
+  // This reads the PD's existing connections. No extra upload, recording, report, or broadcast overlay.
+  const panel = el('section'), summary = said(), list = el('ul');
+  const check = button('Check paths', () => {
+    panel.hidden = !panel.hidden;
+    check.setAttribute('aria-expanded', String(!panel.hidden));
+    check.textContent = panel.hidden ? 'Check paths' : 'Close check';
+    render();
+  });
+  panel.id = 'paths'; panel.hidden = true;
+  check.setAttribute('aria-controls', panel.id); check.setAttribute('aria-expanded', 'false');
+  panel.setAttribute('aria-label', 'Private camera check'); panel.tabIndex = 0;
+  panel.append(summary, list); bar.append(check, panel); document.body.append(bar);
+  function render() {
+    if (panel.hidden) return;
+    const results = [...tiles.values()].map(t => t.result());
+    const count = results.filter(r => r.ready).length;
+    const status = `${count} of ${results.length} ready on this computer`;
+    if (summary.textContent !== status) summary.textContent = status;
+    list.replaceChildren(...results.map(r => el('li', el('strong', r.name), el('span', r.text))));
+  }
+  setInterval(render, 500);
+  addEventListener('keydown', e => { if (!panel.hidden && e.key === 'Escape') { check.click(); check.focus(); } });
+}
 let still = 0;
 const awake = () => { document.body.toggleAttribute('data-awake', true); clearTimeout(still); still = setTimeout(() => document.body.toggleAttribute('data-awake', false), 3000); };
 if (!onAir) for (const type of ['pointermove', 'pointerdown', 'keydown']) addEventListener(type, awake);
@@ -136,11 +194,14 @@ if (!onAir) for (const type of ['pointermove', 'pointerdown', 'keydown']) addEve
 /** Why there is no picture, in words for the PD. */
 const REASONS = {
   404: 'Offline',
+  422: 'Direct path unavailable. Check the network.',
+  429: 'Too many requests. Retrying…',
   503: 'This camera already has all the views it can send. Close one to watch here.',
   504: 'The player’s page isn’t answering. Retrying…',
 };
 // An error with neither a status nor a network fault is a connection between the two browsers that never opened.
-const because = e => REASONS[e.status] ?? (e.status || e instanceof TypeError ? 'Connecting…' : 'Can’t connect to this player’s network. Retrying…');
+const because = (e, ice) => REASONS[e.status] ?? (e.name === 'TimeoutError' ? 'Connection timed out. Retrying…' :
+  e.status || e instanceof TypeError ? 'Connecting…' : isDirectOnly(ice) ? REASONS[422] : 'Can’t connect to this player’s network. Retrying…');
 
 function tile(stream) {
   const name = el('span'), message = el('p'), sound = button('Turn sound on', () => { loud = !(loud && !video.muted); listen(); });
@@ -167,7 +228,7 @@ function tile(stream) {
     } catch { if (face === photo) face = undefined; }   // the next refresh tries again
   }
   const videos = [], speech = createSpeech();   // two videos while one takes over from another
-  let ice, over = false, muted = false, called = '', video, peer, router, ways, playing, loud = clean, shown = !watched, left = -LINGER_MS;   // for the broadcast, so the mic is on
+  let context, sample, ice, over = false, muted = false, called = '', video, peer, router, ways, playing, loud = clean, shown = !watched, left = -LINGER_MS;   // for the broadcast, so the mic is on
   sound.className = 'sound'; sound.hidden = true;
   /** Browsers start a page silent until somebody clicks in it. OBS doesn't. */
   function listen() {
@@ -183,31 +244,49 @@ function tile(stream) {
   /** Tries another way to this camera, and keeps it once it shows the picture. */
   function change(to) {
     feed.swap({ route: to, instead: playing }, worked => {
-      if (worked) { router.moved(to); memory.set(stream, to); return; }
+      if (worked) { router.moved(to); memory.set(stream, to, context); return; }
       const other = router.stuck(to, performance.now());
       if (other !== undefined) change(other);
     });
   }
-  /** An admin hid the addresses or showed them again: a picture that came up with the old servers moves to the new ones. */
-  function renew() { if (feed.playing() && ways !== `${waysFor(ice)}`) feed.swap({ instead: playing }, worked => { if (!worked) ways = undefined; }); }
+  function forget() { memory.set(stream, ''); router?.reset(''); }
   const feed = createFeed({
     open({ signal, onFail, route, instead }) {
-      if (ways !== `${waysFor(ice)}`) { ways = `${waysFor(ice)}`; router = createRouter(waysFor(ice), memory.get(stream)); } else if (route === undefined) router.reset(router.route);
+      if (ways !== context) { ways = context; router = createRouter(waysFor(ice), memory.get(stream, context)); }
+      else if (route === undefined) router.reset(router.route);
       const mine = video = el('video');
       video.muted = video.playsInline = video.autoplay = true;
       video.onresize = () => { if (video === mine) for (const t of tapes()) t.resized(stream, mine.videoHeight); };
       let line; videos.push(mine); root.insertBefore(video, caption);
       signal.addEventListener('abort', () => { mine.remove(); videos.splice(videos.indexOf(mine), 1); if (video === mine) { for (const t of tapes()) t.remove(stream); video = videos.at(-1); say(); } if (!videos.length) { peer = undefined; root.toggleAttribute('data-on', false); } });
-      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail, onPeer: pc => { line = pc; }, small, route: route ?? router.route, router, onRoute: change, instead })
-        .then(async view => { await firstFrame(mine); playing = view.id; peer = line; root.toggleAttribute('data-on', true); listen(); });
+      const failed = error => { if (!signal.aborted && (!instead || line === peer)) forget(); onFail(error); };
+      return watch({ url: `/api/direct/${stream}`, token: link.token, ice, video, signal, onFail: failed, onPeer: pc => { line = pc; },
+        onMetrics: metrics => { if (line === peer || !peer) sample = { ...metrics, at: performance.now() }; },
+        small, route: route ?? router.route, router, onRoute: change, instead })
+        .then(async view => {
+          await firstFrame(mine);
+          if (signal.aborted) return;
+          if (line !== peer && peer) sample = undefined;
+          playing = view.id; peer = line; root.toggleAttribute('data-on', true); listen();
+        }, error => { if (!signal.aborted && !instead) forget(); throw error; });
     },
     onState(state, error) {
-      message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error) : 'Connecting…';
+      message.textContent = state === 'playing' ? '' : state === 'offline' ? over ? 'Match over' : 'Offline' : error ? because(error, ice) : 'Connecting…';
       if (state === 'playing') { notice.textContent = ''; taped(); }
     },
   });
   return {
-    root, stop: feed.stop, playing: feed.playing, taped,
+    root, stop: feed.stop, playing: feed.playing, taped, forget,
+    result() {
+      const m = sample;
+      if (!feed.playing() || !m || performance.now() - m.at > 1500)
+        return { name: called, ready: false, text: message.textContent || 'Unavailable' };
+      const ready = m.ready && !muted && !hub;
+      const status = ready ? 'Ready' : !m.picture ? 'Video stalled' : muted ? 'Muted' : !m.sound ? 'Waiting for audio' : 'Checking path';
+      const path = hub ? 'Hub, upstream unknown' : m.route;
+      const loss = m.loss === null ? 'loss unknown' : `${(100 * m.loss).toFixed(1)}% loss`;
+      return { name: called, ready, text: `${status}. ${path}. First frame ${m.firstFrameMs} ms, ${m.stalls} stalls, ${loss}.` };
+    },
     /** A page that a browser started silent. */
     unblock() { if (loud && !muted && shown && video?.muted) listen(); },
     /** The one the observer watches, or not. Its connection is up already, so this is a cut. */
@@ -218,7 +297,11 @@ function tile(stream) {
       dress(player.photo);
       called = [player.seat, player.name].filter(Boolean).join(' '); name.textContent = clean ? player.name : called;
       if (muted !== player.muted) { muted = player.muted; listen(); }
-      sound.setAttribute('aria-label', `Sound of ${player.name}`); ice = servers; over = player.endsIn === 0; feed.update(player); renew(); if (over && !feed.playing()) message.textContent = 'Match over';
+      sound.setAttribute('aria-label', `Sound of ${player.name}`); ice = servers; over = player.endsIn === 0;
+      const next = `${player.version}:${hub ? 'hub' : waysFor(ice).join(',')}`;
+      if (context !== next) { if (context) forget(); sample = undefined; context = next; }
+      feed.update({ ...player, version: context });
+      if (over && !feed.playing()) message.textContent = 'Match over';
     },
   };
 }
@@ -244,7 +327,7 @@ async function refresh() {
   if (!link) return clear(blocked);
   // OBS hides a page whose scene isn't on, so there the cameras stay connected. A forgotten tab lets go of them after a while.
   away = document.hidden ? away || performance.now() : 0;
-  if (away && !clean && !onAir && !tapes().length && performance.now() - away >= AWAY_MS) { clear(''); timer = 0; return; }
+  if (away && !clean && !onAir && !tapes().length && performance.now() - away >= AWAY_MS) { stopGrid(); timer = 0; return; }
   try {
     const response = await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + link.token },
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) });
@@ -252,14 +335,16 @@ async function refresh() {
     if (response.status === 403) {
       try { sessionStorage.removeItem(KEY); } catch {}
       link = null;
-      return clear(blocked = 'This access has ended. Ask the ISEC admin for a new link.');
+      stopGrid(); return clear(blocked = 'This access has ended. Ask the ISEC admin for a new link.');
     }
     if (!response.ok) throw new Error();
-    const { feeds, ice } = await response.json();
+    const { feeds, ice, directOnly } = await response.json();
     if (current !== generation) return;
+    hub = response.headers.get('X-ISEC-Hub') === '1';
+    if (!Array.isArray(ice) || (directOnly && !isDirectOnly(ice))) { clear('Check the video route in Settings.'); throw new Error(); }
     const shown = !clean || watched ? feeds : fiveOf(link.streams.flatMap(s => feeds.find(f => f.stream === s) ?? []));
     heard = performance.now();
-    show(shown, ice, shown.length ? '' : clean ? 'This access doesn’t cover this camera.' : 'Waiting for the lineup…');
+    show(shown, hub ? [] : ice, shown.length ? '' : clean ? 'This access doesn’t cover this camera.' : 'Waiting for the lineup…');
   } catch {
     if (current !== generation) return;
     const text = 'Can’t reach the server. Retrying…';
@@ -290,13 +375,40 @@ async function follow() {
   setTimeout(follow, pause);
 }
 if (watched) follow();
-document.addEventListener('visibilitychange', refresh);
+// Grid, recorder and clips share one upload per player. A second private grid waits for the first to close.
+// A browser without Web Locks keeps the previous behaviour. Broadcast sources are independent.
+let release, waiting, active = false;
+async function startGrid() {
+  if (active || waiting) return;
+  const run = () => { active = true; refresh(); };
+  if (clean || onAir || !link || !navigator.locks || !crypto.subtle) return run();
+  const request = waiting = new AbortController();
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(link.token));
+    const name = 'isec-grid-' + new Uint8Array(digest).join('-');
+    if (request.signal.aborted) return;
+    setTimeout(() => {
+      if (waiting === request) notice.textContent = 'Grid already open. Close the other tab to watch here.';
+    }, 200);
+    await navigator.locks.request(name, { signal: request.signal }, () => new Promise(resolve => {
+      release = resolve; waiting = null; notice.textContent = 'Loading cameras…'; run();
+    }));
+  } catch { if (!request.signal.aborted) { waiting = null; run(); } }
+}
+function stopGrid() {
+  generation++; clearTimeout(timer); clear(''); active = false;
+  waiting?.abort(); waiting = null; release?.(); release = null;
+}
+document.addEventListener('visibilitychange', () => { if (active) refresh(); else if (!document.hidden) startGrid(); });
+function networkChanged() { for (const t of tiles.values()) t.forget(); }
+navigator.connection?.addEventListener('change', networkChanged);
+addEventListener('online', networkChanged);
 setInterval(() => { const now = performance.now(); for (const t of tiles.values()) t.speaking(now); if (direct) pick(now); }, 100);
 for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { for (const t of tiles.values()) t.unblock(); });
 // End the sessions now, so their places are free at once.
-addEventListener('pagehide', () => { generation++; clearTimeout(timer); clear(''); });
-addEventListener('pageshow', e => { if (e.persisted) refresh(); });
-refresh();
+addEventListener('pagehide', stopGrid);
+addEventListener('pageshow', e => { if (e.persisted) startGrid(); });
+startGrid();
 
 // A second link opened in this tab must replace the previous session.
 addEventListener('hashchange', () => { if (location.hash) location.reload(); });

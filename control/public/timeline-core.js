@@ -37,8 +37,18 @@ ${kinds('audio')}</audio></media></sequence></xmeml>
 `;
 }
 
+/** A failed checkpoint must not prevent a final save or retry. */
+export function timelineQueue(write) {
+  let tail = Promise.resolve(true);
+  return () => {
+    tail = tail.then(() => write()).then(() => true, () => false);
+    return tail;
+  };
+}
+
 /** Puts text into a file there. The old one stays until the new one is complete. */
 export async function writeText(folder, name, body) {
   const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
-  await out.write(new Blob([body])); await out.close();
+  try { await out.write(new Blob([body])); await out.close(); }
+  catch (e) { await out.abort?.().catch(() => {}); throw e; }
 }

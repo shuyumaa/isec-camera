@@ -1,15 +1,16 @@
 // Which way a camera's picture comes: directly from the player, or through the server. No DOM: unit-tested in Node.
 // Networks don't say which is better, so this tries: when the way in use is bad, it goes through the others and keeps the best.
-import { ways } from './player-core.js';
+import { isDirectOnly, ways } from './player-core.js';
 
 export const WINDOW_MS = 4000, BAD = .03;
 const TRIAL = 3, AGAIN_MS = 2 * 60_000, AGAIN_MAX_MS = 32 * 60_000, KEEP_MS = 12 * 3600_000;
 
 /** The ways to choose from, most direct first. Without a STUN server in the list, addresses are to stay hidden, and '' is the relay itself. */
-export const waysFor = ice => ways(ice).iceTransportPolicy === 'all' ? ['', 'relay', 'tcp'] : ['', 'tcp'];
+export const waysFor = ice => isDirectOnly(ice) ? [''] : ['', ...(ways(ice).iceTransportPolicy === 'all' ? ['relay'] : []),
+  ...(ways(ice, 'tcp').iceServers.length ? ['tcp'] : [])];
 
 /** How bad a way is: the share of packets that went missing, plus a little for a long delay. */
-export const cost = ({ received, missing, rtt = 0 }) => missing / Math.max(received, 100) + Math.max(0, rtt - .3) / 5;
+export const cost = ({ received, missing, rtt = 0 }) => missing / Math.max(received + missing, 100) + Math.max(0, rtt - .3) / 5;
 
 /**
  * `look` takes what has come so far, a few times a second (`received` and `missing` packets, `rtt` in seconds, `at` in ms), and gives
@@ -65,7 +66,7 @@ export function createRouter(routes, start = '') {
       return changing ? other : undefined;
     },
     /** The picture had stopped, and any way at all is good. */
-    reset(to) { route = to; from = undefined; skip = 1; trial = null; bad = 0; next = 0; changing = false; },
+    reset(to) { route = routes.includes(to) ? to : routes[0]; from = undefined; skip = 1; trial = null; bad = 0; next = 0; changing = false; },
   };
 }
 
@@ -73,7 +74,7 @@ export function createRouter(routes, start = '') {
 export function createMemory(store, now = Date.now) {
   const key = stream => `way:${stream}`;
   return {
-    get(stream) { try { const { route, at } = JSON.parse(store.getItem(key(stream))); return now() - at < KEEP_MS ? route : ''; } catch { return ''; } },
-    set(stream, route) { try { if (route) store.setItem(key(stream), JSON.stringify({ route, at: now() })); else store.removeItem(key(stream)); } catch { /* Storage is optional. */ } },
+    get(stream, scope = '') { try { const { route, at, context = '' } = JSON.parse(store.getItem(key(stream))); return context === scope && now() - at < KEEP_MS ? route : ''; } catch { return ''; } },
+    set(stream, route, context = '') { try { if (route) store.setItem(key(stream), JSON.stringify({ route, at: now(), context })); else store.removeItem(key(stream)); } catch { /* Storage is optional. */ } },
   };
 }

@@ -39,7 +39,9 @@ export function seatLineup(ctx: Ctx, n: number, match: string, want: Seat[]) {
       const { token, hash } = newToken();
       ctx.db.createSeatPlayer({ seat: s.seat, name, ref: s.ref, team: s.team, tokenHash: hash, tokenEnc: ctx.box.seal(token) });
     }
-    if (ctx.db.station(n)?.match !== match) ctx.db.saveStation({ n, match, status: ctx.isec.match(match)?.status ?? '', endsAt: null, keep: false });
+    const current = ctx.db.station(n);
+    if (current?.match === match) ctx.db.saveStation(current);
+    else ctx.db.saveStation({ n, match, status: ctx.isec.match(match)?.status ?? '', endsAt: null, keep: false });
   });
   for (const p of leaving) dropStream(ctx, p.stream);   // only once the new lineup is saved
   wake(ctx, n);
@@ -58,7 +60,7 @@ export function followMatches(ctx: Ctx, now = Date.now()) {
     if (!m || m.status === s.status) continue;
     // A match that was already finished when it was put on the station was put there on purpose.
     const finished = m.status === 'completed' && s.status !== '';
-    ctx.db.saveStation({ ...s, status: m.status, endsAt: finished && !s.keep ? now + END_MS : m.status === 'completed' ? s.endsAt : null });
+    ctx.db.saveStation({ ...s, status: m.status, endsAt: s.stopped ? s.endsAt : finished && !s.keep ? now + END_MS : m.status === 'completed' ? s.endsAt : null });
     wake(ctx, s.n);
   }
 }
@@ -87,7 +89,7 @@ export function rosterOf(ctx: Ctx, p: Pick<Player, 'ref'>): 'active' | 'benched'
 export function setEnding(ctx: Ctx, n: number, end: boolean, now = Date.now()): boolean {
   const s = ctx.db.station(n);
   if (!s) return false;
-  ctx.db.saveStation({ ...s, endsAt: end ? now : null, keep: !end });
+  ctx.db.saveStation({ ...s, endsAt: end ? now : null, keep: !end, stopped: end });
   if (end) stopEnded(ctx, now); else wake(ctx, n);
   return true;
 }

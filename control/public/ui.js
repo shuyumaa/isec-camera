@@ -67,7 +67,7 @@ let menus = 0;
 export function menu(label, ...items) {
   const box = h('div', { class: 'menu', id: `menu-${++menus}`, popover: 'auto', role: 'menu', 'aria-label': label }, ...items);
   const btn = h('button', { class: 'btn ghost more', type: 'button', 'aria-label': label, title: label, 'aria-haspopup': 'menu', 'aria-expanded': 'false', popovertarget: box.id }, icon('more'));
-  const close = () => box.hidePopover(), list = () => [...box.querySelectorAll('button:not([hidden])')];
+  const close = () => box.hidePopover(), list = () => [...box.querySelectorAll('button:not([hidden]):enabled')];
   for (const b of items) if (b) b.setAttribute('role', 'menuitem');
   box.addEventListener('beforetoggle', e => {
     if (e.newState !== 'open') return;

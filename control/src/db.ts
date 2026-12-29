@@ -6,10 +6,10 @@ import type { Consent } from './consent.js';
 export interface Player { id: string; name: string; stream: string; createdAt: number; revokedAt: number | null; rotatedAt: number; seat: string | null; ref: string | null; team: string | null; /** An admin lets them use a VPN. */ vpnOk: boolean; /** An admin turned their mic or camera off for every viewer. */ muted: boolean; hidden: boolean }
 export interface Viewer { id: string; name: string; stream: string | null; expiresAt: number | null; createdAt: number }
 /** A camera station and the ISEC match on it. `endsAt`: when its cameras stop. `keep`: an admin chose to leave them on. */
-export interface Station { n: number; match: string; status: string; endsAt: number | null; keep: boolean }
+export interface Station { n: number; match: string; status: string; endsAt: number | null; keep: boolean; stopped?: boolean }
 export type CheckState = 'trying' | 'passed' | 'review' | 'refused';
 /** Whether the person at one device is the player. `device` is '' until an admin's go-ahead is first used. */
-export interface Check { id: string; player: string; device: string; match: string; state: CheckState; tries: number; score: number | null; note: string; at: number; /** Mark of the network it was made on; null before this was kept. */ net: string | null }
+export interface Check { id: string; basis: string | null; player: string; device: string; match: string; state: CheckState; tries: number; score: number | null; note: string; at: number; /** Mark of the network it was made on; null before this was kept. */ net: string | null }
 /** `totpSecret` is sealed: see totp.ts. */
 export interface Admin { id: string; username: string; pwHash: string; totpSecret: string }
 
@@ -41,8 +41,8 @@ type Row = Record<string, any>;
 // Normalize the seat separator on older installations without rewriting credentials.
 const playerName = (r: Row): string => r.seat ? r.name.replace(/^(M[1-9]-[AB][1-6]) · /, '$1 ') : r.name;
 const toPlayer = (r: Row): Player => ({ id: r.id, name: playerName(r), stream: r.stream, createdAt: r.created_at, revokedAt: r.revoked_at, rotatedAt: r.rotated_at ?? 0, seat: r.seat ?? null, ref: r.ref ?? null, team: r.team ?? null, vpnOk: !!r.vpn_ok, muted: !!r.muted, hidden: !!r.hidden });
-const toStation = (r: Row): Station => ({ n: r.n, match: r.match_id, status: r.status, endsAt: r.ends_at, keep: !!r.keep });
-const toCheck = (r: Row): Check => ({ id: r.id, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at, net: r.net ?? null });
+const toStation = (r: Row): Station => ({ n: r.n, match: r.match_id, status: r.status, endsAt: r.ends_at, keep: !!r.keep, stopped: !!r.stopped });
+const toCheck = (r: Row): Check => ({ id: r.id, basis: r.basis ?? null, player: r.player_id, device: r.device, match: r.match_id, state: r.state, tries: r.tries, score: r.score, note: r.note, at: r.at, net: r.net ?? null });
 const toViewer = (r: Row): Viewer => ({ id: r.id, name: r.name, stream: r.stream, expiresAt: r.expires_at, createdAt: r.created_at });
 
 export type Db = ReturnType<typeof openDb>;
@@ -60,7 +60,19 @@ export function openDb(path: string) {
   for (const c of ['muted', 'hidden']) if (!cols('players').has(c)) db.exec(`ALTER TABLE players ADD COLUMN ${c} INTEGER`);
   if (!cols('admins').has('totp_step')) db.exec('ALTER TABLE admins ADD COLUMN totp_step INTEGER');
   if (!cols('invites').has('admin_id')) db.exec('ALTER TABLE invites ADD COLUMN admin_id TEXT');
+  if (!cols('checks').has('basis')) db.exec('ALTER TABLE checks ADD COLUMN basis TEXT');
   if (!cols('checks').has('net')) db.exec('ALTER TABLE checks ADD COLUMN net TEXT');
+  if (!cols('stations').has('stopped')) db.exec(`ALTER TABLE stations ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;
+    UPDATE stations SET stopped=1 WHERE ends_at IS NOT NULL AND status!='completed'`);
+  // Revisions outlive cleared stations so an old dialog cannot reclaim a free slot.
+  db.exec(`CREATE TABLE IF NOT EXISTS station_revisions (n INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+    INSERT OR IGNORE INTO station_revisions SELECT n, 1 FROM stations`);
+  for (const event of ['insert', 'update', 'delete']) {
+    const row = event === 'delete' ? 'OLD' : 'NEW';
+    db.exec(`CREATE TRIGGER IF NOT EXISTS revision_${event} AFTER ${event} ON stations BEGIN
+      INSERT INTO station_revisions VALUES (${row}.n, 1) ON CONFLICT(n) DO UPDATE SET revision=revision+1;
+    END`);
+  }
   const q = (sql: string) => db.prepare(sql);
   let inside = false;
   /** All of it is saved, or none. Inside another one it is part of that. `fn` can't wait for anything. */
@@ -200,9 +212,10 @@ export function openDb(path: string) {
     // stations
     station(n: number): Station | undefined { const r = oneStation.get(n) as Row | undefined; return r && toStation(r); },
     stations(): Station[] { return (q('SELECT * FROM stations ORDER BY n').all() as Row[]).map(toStation); },
+    stationRevision(n: number): number { return (q('SELECT revision FROM station_revisions WHERE n=?').get(n) as Row | undefined)?.revision ?? 0; },
     saveStation(s: Station) {
-      q('INSERT INTO stations (n,match_id,status,ends_at,keep) VALUES (?,?,?,?,?) ON CONFLICT(n) DO UPDATE SET match_id=excluded.match_id,status=excluded.status,ends_at=excluded.ends_at,keep=excluded.keep')
-        .run(s.n, s.match, s.status, s.endsAt, s.keep ? 1 : 0);
+      q('INSERT INTO stations (n,match_id,status,ends_at,keep,stopped) VALUES (?,?,?,?,?,?) ON CONFLICT(n) DO UPDATE SET match_id=excluded.match_id,status=excluded.status,ends_at=excluded.ends_at,keep=excluded.keep,stopped=excluded.stopped')
+        .run(s.n, s.match, s.status, s.endsAt, s.keep ? 1 : 0, s.stopped ? 1 : 0);
     },
     deleteStation(n: number) { q('DELETE FROM stations WHERE n=?').run(n); },
     // An admin's own photos of players. A new one starts the checks again.
@@ -220,9 +233,9 @@ export function openDb(path: string) {
     checkById(id: string): Check | undefined { const r = q('SELECT * FROM checks WHERE id=?').get(id) as Row | undefined; return r && toCheck(r); },
     checks(player?: string): Check[] { return (q('SELECT * FROM checks WHERE ? IS NULL OR player_id=? ORDER BY at').all(player ?? null, player ?? null) as Row[]).map(toCheck); },
     saveCheck(c: Omit<Check, 'id'>): Check {
-      q(`INSERT INTO checks (id,player_id,device,match_id,state,tries,score,note,at,net) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(player_id,device) DO UPDATE SET
-        match_id=excluded.match_id,state=excluded.state,tries=excluded.tries,score=excluded.score,note=excluded.note,at=excluded.at,net=excluded.net`)
-        .run(randomUUID(), c.player, c.device, c.match, c.state, c.tries, c.score, c.note, c.at, c.net);
+      q(`INSERT INTO checks (id,player_id,device,match_id,state,tries,score,note,at,net,basis) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(player_id,device) DO UPDATE SET
+        id=excluded.id,basis=excluded.basis,match_id=excluded.match_id,state=excluded.state,tries=excluded.tries,score=excluded.score,note=excluded.note,at=excluded.at,net=excluded.net`)
+        .run(randomUUID(), c.player, c.device, c.match, c.state, c.tries, c.score, c.note, c.at, c.net, c.basis);
       return this.check(c.player, c.device)!;
     },
     bindCheck(id: string, device: string, net: string) { q('UPDATE checks SET device=?,net=? WHERE id=?').run(device, net, id); },

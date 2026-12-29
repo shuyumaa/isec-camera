@@ -1,6 +1,22 @@
 import { expect, it } from 'vitest';
 // @ts-expect-error plain JS
-import { timeline } from '../public/timeline-core.js';
+import { timeline, timelineQueue } from '../public/timeline-core.js';
+
+it('serializes checkpoint and final export, then retries failed XML', async () => {
+  const finished: number[] = [];
+  let attempt = 0, active = 0;
+  const save = timelineQueue(async () => {
+    ++attempt;
+    expect(++active).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    --active;
+    if (attempt === 2) throw new Error('XML unavailable');
+    finished.push(attempt);
+  });
+  expect(await Promise.all([save(), save()])).toEqual([true, false]);
+  expect(await save()).toBe(true);
+  expect(finished).toEqual([1, 3]);
+});
 
 const at = (s: number) => new Date(2026, 11, 26, 19, 5, 9).getTime() + s * 1000;
 const of = (xml: string, tag: string) => [...xml.matchAll(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g'))].map(m => m[1]);

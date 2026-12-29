@@ -30,6 +30,7 @@ const (
 	pliGap     = 500 * time.Millisecond // a full picture is large, so don't ask for one more often
 )
 
+var relayed = regexp.MustCompile(`(?im)\btyp\s+relay\b|^a=remote-candidate`)
 var direct = regexp.MustCompile(`^/api/direct/([a-z0-9]{12})(?:/([\w-]{1,64}))?$`)
 
 type hub struct {
@@ -52,6 +53,7 @@ type feed struct {
 	renewing                  sync.Mutex    // one change of size at a time
 	ready                     chan struct{} // closed once status is known
 	status                    int
+	strict                    bool
 
 	// Under hub.mu:
 	tracks       []*webrtc.TrackLocalStaticRTP
@@ -90,7 +92,13 @@ func newHub(site *url.URL) *hub {
 				r.Out.Header.Del("Referer")
 				r.Out.Header.Del("Cookie") // for watching only: nobody signs in through here
 			},
-			ModifyResponse: func(r *http.Response) error { r.Header.Del("Set-Cookie"); return nil },
+			ModifyResponse: func(r *http.Response) error {
+				r.Header.Del("Set-Cookie")
+				if r.Request.URL.Path == "/api/grid" {
+					r.Header.Set("X-ISEC-Hub", "1") // local ICE is not the player's route
+				}
+				return nil
+			},
 		},
 	}
 }
@@ -111,11 +119,15 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	small := r.URL.Query().Get("small") == "1"
+	query := r.URL.Query()
+	small := query.Get("small") == "1"
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSDP))
 	switch {
 	case err != nil:
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	case r.Method != "DELETE" && (relayed.Match(body) || query.Get("route") == "relay" || query.Get("route") == "tcp"):
+		// The browser and the hub are on this PC, even if the player needs a relay.
+		w.WriteHeader(http.StatusUnprocessableEntity)
 	case r.Method == "POST" && m[2] == "":
 		h.join(w, r, m[1], token, string(body), small)
 	case r.Method == "PATCH" && m[2] != "":
@@ -185,7 +197,9 @@ func (h *hub) join(w http.ResponseWriter, r *http.Request, stream, token, offer 
 	})
 	h.mu.Lock()
 	over := f.over
-	v.pc = pc
+	if !over {
+		v.pc = pc
+	}
 	tracks := f.tracks
 	h.mu.Unlock()
 	if over {
@@ -315,22 +329,19 @@ func (f *feed) open() {
 	close(f.ready)
 }
 
-func (f *feed) connect() int {
-	h := f.hub
-	status, body, _ := f.ask("GET", "/api/grid", false, "")
-	if status != http.StatusOK {
-		return status
-	}
+func upstreamPolicy(body string) (webrtc.Configuration, error) {
 	var grid struct {
-		Ice []struct {
+		DirectOnly bool
+		Ice        []struct {
 			URLs                 any
 			Username, Credential string
 		}
 	}
-	if json.Unmarshal([]byte(body), &grid) != nil {
-		return http.StatusBadGateway
+	if json.Unmarshal([]byte(body), &grid) != nil || grid.Ice == nil {
+		return webrtc.Configuration{}, errors.New("invalid grid")
 	}
-	var servers []webrtc.ICEServer
+	conf := webrtc.Configuration{ICETransportPolicy: webrtc.ICETransportPolicyAll}
+	stun, turn := false, false
 	for _, s := range grid.Ice {
 		x := webrtc.ICEServer{Username: s.Username, Credential: s.Credential}
 		switch u := s.URLs.(type) {
@@ -338,14 +349,60 @@ func (f *feed) connect() int {
 			x.URLs = []string{u}
 		case []any:
 			for _, one := range u {
-				if one, ok := one.(string); ok {
-					x.URLs = append(x.URLs, one)
+				url, ok := one.(string)
+				if !ok {
+					return webrtc.Configuration{}, errors.New("invalid ICE URL")
 				}
+				x.URLs = append(x.URLs, url)
 			}
 		}
-		servers = append(servers, x)
+		if len(x.URLs) == 0 {
+			return webrtc.Configuration{}, errors.New("missing ICE URL")
+		}
+		for _, raw := range x.URLs {
+			scheme, address, _ := strings.Cut(strings.ToLower(raw), ":")
+			if address == "" {
+				return webrtc.Configuration{}, errors.New("missing ICE address")
+			}
+			switch scheme {
+			case "stun", "stuns":
+				stun = true
+			case "turn", "turns":
+				turn = true
+			default:
+				return webrtc.Configuration{}, errors.New("unknown ICE server")
+			}
+		}
+		conf.ICEServers = append(conf.ICEServers, x)
 	}
-	pc, err := h.api.NewPeerConnection(webrtc.Configuration{ICEServers: servers})
+	if grid.DirectOnly && turn {
+		return webrtc.Configuration{}, errors.New("relay forbidden")
+	}
+	if turn && !stun {
+		conf.ICETransportPolicy = webrtc.ICETransportPolicyRelay
+	}
+	return conf, nil
+}
+
+func (f *feed) connect() int {
+	h := f.hub
+	status, body, _ := f.ask("GET", "/api/grid", false, "")
+	if status != http.StatusOK {
+		return status
+	}
+	conf, err := upstreamPolicy(body)
+	if err != nil {
+		return http.StatusBadGateway
+	}
+	f.strict = true
+	for _, server := range conf.ICEServers {
+		for _, raw := range server.URLs {
+			if strings.HasPrefix(strings.ToLower(raw), "turn") {
+				f.strict = false
+			}
+		}
+	}
+	pc, err := h.api.NewPeerConnection(conf)
 	if err != nil {
 		log.Print(err)
 		return http.StatusInternalServerError
@@ -380,6 +437,9 @@ func (f *feed) connect() int {
 	h.mu.Lock()
 	f.at = at
 	h.mu.Unlock()
+	if f.strict && relayed.MatchString(answer) {
+		return http.StatusUnprocessableEntity
+	}
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
 		log.Print(err)
 		return http.StatusBadGateway
@@ -451,8 +511,9 @@ func (f *feed) askPicture() {
 	time.AfterFunc(max(0, pliGap-time.Since(f.asked)), func() {
 		h.mu.Lock()
 		f.asking, f.asked = false, time.Now()
+		ssrc := f.ssrc
 		h.mu.Unlock()
-		f.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(f.ssrc)}})
+		f.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(ssrc)}})
 	})
 }
 
@@ -495,7 +556,7 @@ func (f *feed) renew(small bool) bool {
 		return false
 	}
 	status, answer, _ := f.ask("PATCH", at, small, offer)
-	if status == http.StatusOK && f.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}) == nil {
+	if status == http.StatusOK && (!f.strict || !relayed.MatchString(answer)) && f.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}) == nil {
 		return true
 	}
 	f.pc.SetLocalDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeRollback})

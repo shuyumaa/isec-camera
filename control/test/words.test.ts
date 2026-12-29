@@ -14,6 +14,10 @@ const plain = (s: string) => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim
  * Before adding one to these lists, try a clearer label.
  */
 describe('the words on the pages', () => {
+  it('keeps the camera config separate from ISEC scoring on the same observer PC', () => {
+    const pd = readFileSync(new URL('../public/pd.js', import.meta.url), 'utf8');
+    expect(pd.match(/gamestate_integration_\w+\.cfg/g)).toEqual(['gamestate_integration_isec_camera.cfg']);
+  });
   it('are labels, but for these sentences', () => {
     const found = all.flatMap(([page, html]) => [...String(html).replace(/<footer.*?<\/footer>/s, '').matchAll(/<(p|dd|small)\b[^>]*>(.*?)<\/\1>/gs)].map(m => plain(m[2]!)).filter(x => x && x !== '–').map(text => `${page}: ${text}`));
     expect(found).toEqual([

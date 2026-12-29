@@ -144,7 +144,14 @@ const overTcp = u => /^turns:|transport=tcp$/.test(u);
  * How to connect. `route`: '' takes the most direct way there is, 'relay' goes through the server, and 'tcp' does too, over TCP, for
  * networks that slow UDP down. Without a STUN server in the list, addresses are to stay hidden: use only the relay.
  */
+export const isDirectOnly = ice => !ice.some(s => [s.urls].flat().some(u => /^turns?:/i.test(u)));
+export function checkedSdp(ice, sdp) {
+  if (isDirectOnly(ice) && (/\btyp\s+relay\b/i.test(sdp) || /^a=remote-candidate/im.test(sdp)))
+    throw Object.assign(new Error('Direct path unavailable'), { name: 'DirectPathError' });
+  return sdp;
+}
 export function ways(ice, route = '') {
+  if (isDirectOnly(ice)) return { iceServers: ice, iceTransportPolicy: /** @type {RTCIceTransportPolicy} */ ('all') };
   const list = s => [s.urls].flat(), direct = ice.some(s => list(s).some(u => u.startsWith('stun')));
   const iceServers = route === 'tcp' ? ice.map(s => ({ ...s, urls: list(s).filter(overTcp) })).filter(s => s.urls.length) : ice;
   return { iceServers, iceTransportPolicy: /** @type {RTCIceTransportPolicy} */ (direct && !route ? 'all' : 'relay') };

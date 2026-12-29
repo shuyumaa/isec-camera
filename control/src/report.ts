@@ -3,8 +3,8 @@ import type { Player } from './db.js';
 import { PRACTICE } from './stations.js';
 
 /*
- * How each camera did in a match, so that what went wrong gets fixed before the next one. The server counts how long a camera was on
- * air and how often it went off. The player's page says what it sent and what held it back. No addresses.
+ * How each camera did in a match, so that what went wrong gets fixed before the next one. The server counts how long a camera was
+ * connected and how often it disconnected. The player's page says what it sent and what held it back. No addresses.
  */
 const SAVE_MS = 30_000, STEP_MAX_MS = 5000;
 const OFF_MS = 10_000;          // shorter than this was a reload
@@ -12,7 +12,7 @@ const SLOW_FPS = 20, SHARE = .1, BREAKS = 3, EARLY_MS = 5 * 60_000, LOOK_BACK = 
 type Sent = { width: number; height: number; fps: number; kbps?: number; why?: string; relay?: boolean };
 interface Row { name: string; seat: string; team: string | null; last: number; live: number; offs: number; off: number; repairs: number;
   /** Sums over `n` reports from the player's page, one every five seconds or so. */
-  n: number; fps: number; slow: number; kbps: number; relay: number; why: Record<string, number>; width: number; height: number }
+  n: number; fps: number; slow: number; kbps: number; relay: number; knownPaths?: number; why: Record<string, number>; width: number; height: number }
 type Kept = { match: string; who: string; at: number; row: Row; /** How long it has been off, once it has been on. */ gone: number; dirty: boolean };
 
 export function createReports(ctx: () => Ctx) {
@@ -67,6 +67,8 @@ export function createReports(ctx: () => Ctx) {
       const x = mine(p);
       if (!x || !kbps) return;
       const r = x.row;
+      r.knownPaths ??= r.n;
+      if (relay !== undefined) r.knownPaths++;
       r.n++; r.fps += fps; r.kbps += kbps; if (fps < SLOW_FPS) r.slow++; if (relay) r.relay++; if (why) r.why[why] = (r.why[why] ?? 0) + 1;
       if (width * height > r.width * r.height) { r.width = width; r.height = height; }
       x.dirty = true;
@@ -82,7 +84,7 @@ export function createReports(ctx: () => Ctx) {
         const wrong = trouble(r, ended), avg = (sum: number) => r.n ? Math.round(sum / r.n) : null;
         const again = wrong.length ? ctx().db.reportsOf(who, at, LOOK_BACK).filter(old => trouble(JSON.parse(old.report) as Row).some(t => wrong.includes(t))).length : 0;
         return { name: r.name, seat: r.seat, team: r.team, live: r.live, offs: r.offs, off: r.off, early: ended - r.last, repairs: r.repairs,
-          fps: avg(r.fps), slow: share(r.slow, r.n), kbps: avg(r.kbps), width: r.width, height: r.height, relay: r.n ? share(r.relay, r.n) : null,
+          fps: avg(r.fps), slow: share(r.slow, r.n), kbps: avg(r.kbps), width: r.width, height: r.height, relay: r.n && (r.knownPaths ?? r.n) ? share(r.relay, r.knownPaths ?? r.n) : null,
           why: Object.fromEntries(Object.entries(r.why).map(([w, n]) => [w, share(n, r.n)])), trouble: wrong, again };
       });
     },

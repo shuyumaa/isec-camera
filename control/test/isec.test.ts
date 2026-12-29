@@ -10,7 +10,7 @@ function signed(method: string, url: string, body = '', o: { ts?: number; nonce?
   const sig = createHmac('sha256', o.secret ?? SECRET).update(msg).digest('hex');
   return { method: method as any, url, payload: body || undefined, headers: { 'content-type': 'application/json', 'x-isec-timestamp': ts, 'x-isec-nonce': nonce, 'x-isec-signature': sig } };
 }
-const lineup = (players: { ref: string; name: string; side: 'A' | 'B'; order: number }[]) => JSON.stringify({
+const lineup = (players: { ref: string; name: string; side: 'A' | 'B'; order: number }[], revision = 0) => JSON.stringify({ revision,
   match: 'm-42', teams: { A: { slug: 'alpha', name: 'Alpha High' }, B: { slug: 'beta', name: 'Beta High' } }, players });
 const five = (side: 'A' | 'B', pre: string) => [1, 2, 3, 4, 5].map(order => ({ ref: `${pre}${order}`, name: `${pre.toUpperCase()}${order}`, side, order }));
 
@@ -39,14 +39,22 @@ describe('ISEC provisioning API', () => {
   it('re-sending the same lineup changes nothing; a substitute takes over the seat and its feed URL', async () => {
     const { app, db } = await setup({ isecSecret: SECRET });
     const first = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(five('A', 'a'))))).json().seats;
-    const again = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(five('A', 'a'))))).json().seats;
+    const again = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(five('A', 'a'), 1)))).json().seats;
     expect(again[0].link).toBe(first[0].link);
     const sub = five('A', 'a'); sub[0] = { ref: 'sub', name: 'SUB', side: 'A', order: 1 };
-    const swapped = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(sub)))).json().seats;
+    const swapped = (await app.inject(signed('PUT', '/api/isec/v1/stations/2', lineup(sub, 2)))).json().seats;
     expect(swapped[0].ref).toBe('sub');
     expect(swapped[0].stream).toBe(first[0].stream);                  // PD input stays the same
     expect(swapped[0].link).not.toBe(first[0].link);
     expect(db.playerByTokenHash(hashToken(first[0].link.split('#')[1]))).toBeUndefined(); // old player's link is dead
+  });
+
+  it('rejects duplicate and stale signed assignments', async () => {
+    const { app } = await setup({ isecSecret: SECRET });
+    const put = (n: number) => app.inject(signed('PUT', '/api/isec/v1/stations/' + n, lineup(five('A', 'a'))));
+    expect((await put(1)).json()).toMatchObject({ match: 'm-42', revision: 1 });
+    expect((await put(1)).statusCode).toBe(409);
+    expect((await put(2)).statusCode).toBe(409);
   });
 
   it('refreshes labels without changing the camera credential or feed', async () => {
@@ -54,7 +62,7 @@ describe('ISEC provisioning API', () => {
     const url = '/api/isec/v1/stations/3';
     const body = lineup(five('A', 'a'));
     const first = (await app.inject(signed('PUT', url, body))).json().seats;
-    const update = body.replace('Alpha High', 'New Team').replace('A1', 'River');
+    const update = body.replace('"revision":0', '"revision":1').replace('Alpha High', 'New Team').replace('A1', 'River');
     const next = (await app.inject(signed('PUT', url, update))).json().seats;
     expect(next[0]).toMatchObject({ name: 'River', team: 'New Team', stream: first[0].stream, link: first[0].link });
   });
@@ -62,7 +70,7 @@ describe('ISEC provisioning API', () => {
   it('a lineup without a seat vacates it; GET returns the current lineup', async () => {
     const { app } = await setup({ isecSecret: SECRET });
     await app.inject(signed('PUT', '/api/isec/v1/stations/3', lineup(five('A', 'a'))));
-    await app.inject(signed('PUT', '/api/isec/v1/stations/3', lineup(five('A', 'a').slice(0, 4))));
+    await app.inject(signed('PUT', '/api/isec/v1/stations/3', lineup(five('A', 'a').slice(0, 4), 1)));
     const cur = (await app.inject(signed('GET', '/api/isec/v1/stations/3'))).json().seats;
     expect(cur.map((s: any) => s.seat)).toEqual(['M3-A1', 'M3-A2', 'M3-A3', 'M3-A4']);
   });

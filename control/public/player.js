@@ -42,7 +42,7 @@ let setup = null, endAt = 0;
 let opening = false, revoked = false, live = false;
 let session = null, stream = null, sharer = null, easeTimer = 0, wake = null, statTimer = 0;
 let online = false, views = 0;   // whether the server is reached, and how many viewers are connected
-let pick = {}, measured = null, lastBytes = 0, lastTs = 0, lastReport = 0, msgKey = '';
+let pick = {}, measured = null, upload = null, lastReport = 0, msgKey = '';
 
 const setState = k => { ui.state.dataset.state = { live: 'live', connecting: 'warn', reconnecting: 'warn', unavailable: 'error', revokedBadge: 'error' }[k] ?? 'idle'; ui.state.dataset.t = k; ui.state.textContent = t(k); };
 const say = (k, kind = '') => { msgKey = k; ui.msg.textContent = k ? t(k) : ''; ui.msg.dataset.kind = kind; };
@@ -330,7 +330,7 @@ function stop() {
   if (stream) showPreflight();
 }
 
-/** What the stats describe: the first connected view, and a full one if there is any. */
+/** Resolution and codec describe a full view where possible. Upload includes all active views. */
 const measurable = () => { const up = sharer.senders().filter(s => s.transport?.state === 'connected'); return up.find(s => !asked.get(s)) ?? up[0]; };
 
 const SLOW_CAMERA = 20;   // frames a second. Most cameras give fewer when it's dark, whatever they are asked for.
@@ -341,36 +341,26 @@ async function stats() {
   if (!stream) return;
   if (!from) {
     const { w, h, fps } = target();
-    measured = null;
+    measured = null; upload = null;
     showStats(w, h, fps);
     if (online) report(w, h, fps, 0);
     return;
   }
-  const rep = await from.getStats().catch(() => null);
-  if (!rep || !live || !stream || from !== measurable()) return;
-  let out = null, pair = null, camera, share = 0, relay; const codecs = new Map();
-  rep.forEach(r => {
-    if (r.type === 'outbound-rtp' && r.kind === 'video') out = r;
-    if (r.type === 'media-source') camera = r.framesPerSecond;
-    if (r.type === 'remote-inbound-rtp' && r.kind === 'video') share = r.fractionLost ?? 0;
-    if (r.type === 'codec') codecs.set(r.id, r.mimeType);
-    if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r;
-  });
-  if (!out) return;
-  if (pair) relay = [pair.localCandidateId, pair.remoteCandidateId].some(id => rep.get(id)?.candidateType === 'relay');
-  // A new view starts small for a few seconds while the browser finds out what the network can carry: no news for admins.
-  if (measured !== from) { measured = from; lastTs = 0; lastReport = Date.now(); }
-  const kbps = lastTs && out.timestamp > lastTs && out.bytesSent >= lastBytes ? Math.round(((out.bytesSent - lastBytes) * 8) / (out.timestamp - lastTs)) : null;
-  lastBytes = out.bytesSent; lastTs = out.timestamp;
-  showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codecs.get(out.codecId));
+  const metrics = await import('./transport.js').catch(() => null);
+  if (!metrics || !live || !stream) return;
+  const sample = await metrics.outgoing(sharer, from, upload ??= metrics.trackUpload());
+  if (!sample || !live || !stream || from !== measurable()) return;
+  const { out, camera, codec, kbps, relay, loss, available } = sample;
+  if (measured !== from) { measured = from; lastReport = Date.now(); }
+  showStats(out.frameWidth, out.frameHeight, out.framesPerSecond, kbps, codec);
   if (from.transport?.state === 'connected') {
     dim = camera > 0 && camera < SLOW_CAMERA ? dim + 1 : 0;
-    lossy = share > .03 ? lossy + 1 : 0;
-    const k = sendingAdvice(out.qualityLimitationReason, pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : undefined, limitsFor(from).kbps) || (lossy > 2 ? 'loss' : dim > 2 ? 'dim' : '');
+    lossy = loss > .03 ? lossy + 1 : 0;
+    const k = sendingAdvice(out.qualityLimitationReason, available ? available / 1000 : undefined, limitsFor(from).kbps) || (lossy > 2 ? 'loss' : dim > 2 ? 'dim' : '');
     why = { cpu: 'device', bandwidth: 'upload', slow: 'upload', loss: 'network', dim: 'camera' }[k];
     if (['ending', 'paused', 'awake'].includes(msgKey)) { /* these matter more */ } else if (k) say(k, 'warn'); else if (ui.msg.dataset.kind === 'warn') say('');
   }
-  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why, relay);
+  if (out.frameWidth) report(out.frameWidth, out.frameHeight, out.framesPerSecond ?? 0, kbps, why, relay, loss);
 }
 
 function showStats(w, h, fps, kbps = null, codec = '–') {
@@ -381,10 +371,10 @@ function showStats(w, h, fps, kbps = null, codec = '–') {
   ui.codec.textContent = codec.replace('video/', '');
 }
 
-function report(width, height, fps, kbps, why, relay) {
+function report(width, height, fps, kbps, why, relay, loss = undefined) {
   if (Date.now() - lastReport <= 5000) return;
   lastReport = Date.now();
-  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, relay, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
+  post('/api/player/stats', { token, width, height, fps: Math.round(fps), ...(kbps === null ? {} : { kbps }), why, relay, loss, camera: virtualCamera(stream.getVideoTracks()[0]?.label) || undefined, tools: tools || undefined }).catch(() => {});
 }
 
 ui.go.addEventListener('click', () => (live ? stop() : start()));

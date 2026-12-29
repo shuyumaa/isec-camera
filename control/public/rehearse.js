@@ -1,3 +1,4 @@
+import { selectedPath } from './transport.js';
 import { connection, connectionWarning, iceGathered, limitSender, post, preferCodecs, sending, virtualCamera } from './player-core.js';
 /*
  * A try before the match: the page sends its camera to itself through this server for a few seconds, the longest way a picture may have
@@ -35,11 +36,13 @@ async function measure(ice, track, limits, stopped, ending) {
     for (let i = 0; i < LOOKS; i++) {
       await wait(1000);
       if (off()) return null;
-      (await out.getStats()).forEach(r => {
+      const stats = await out.getStats();
+      const path = selectedPath(stats);
+      if (path.available) available = path.available / 1000;
+      stats.forEach(r => {
         if (r.type === 'outbound-rtp') sent = r.packetsSent;
         if (r.type === 'remote-inbound-rtp') lost = r.packetsLost;
         if (r.type === 'media-source' && i > 1 && r.framesPerSecond >= 0) frames.push(r.framesPerSecond);
-        if (r.type === 'candidate-pair' && r.nominated && r.availableOutgoingBitrate) available = r.availableOutgoingBitrate / 1000;
       });
     }
     return { relay: true, available, loss: sent && lost > 0 ? lost / sent : 0, fps: frames.length ? frames.reduce((a, b) => a + b) / frames.length : undefined };
@@ -55,14 +58,16 @@ export async function rehearse({ show, token, device, video, quality, light, mic
   const stream = video.srcObject, track = stream?.getVideoTracks()[0], stopped = () => ended.aborted;
   if (!track) return show(null);
   ended.addEventListener('abort', () => close());
-  show({ pose: 'check', title: 'Testing your camera and network' });
+  show({ pose: 'check', title: 'Checking relay access' });
   // For the light. The page's own picture is hidden at this step, and a browser moves a picture only while it's drawn.
   const eye = Object.assign(document.createElement('video'), { muted: true, autoplay: true, playsInline: true, srcObject: stream });
   eye.setAttribute('aria-hidden', 'true'); eye.style.cssText = 'position:fixed;inset:0 auto auto 0;width:48px;opacity:0;pointer-events:none'; document.body.append(eye);
   const limits = sending(track.getSettings(), quality), send = async (path, more) => { const r = await post(path, { token, device, ...more }); if (!r.ok) throw new Error(String(r.status)); return r.body; };
   try {
-    const { ice } = await send('/api/player/test/begin');
+    const { ice, directOnly } = await send('/api/player/test/begin');
     if (stopped()) return;
+    if (directOnly) return show({ pose: 'check', title: 'Direct only. Check with your PD.' });
+    show({ pose: 'check', title: 'Testing the relay' });
     const found = await measure(ice, track, limits, stopped, f => { close = f; });
     if (stopped()) return;
     if (!found) return show(null);
@@ -72,7 +77,7 @@ export async function rehearse({ show, token, device, video, quality, light, mic
     // More light helps a slow camera too, so it's said once.
     const say = { relay: () => BLOCKED, upload: () => t('bandwidth'), network: () => t('loss'), camera: () => dim ? '' : t('dim'), light: () => t('su-l-' + dim), mic: () => t(micProblem()) };
     const advice = problems.map(k => say[k]()).filter(Boolean);
-    show(advice.length ? { pose: 'oops', title: advice.length === 1 ? 'One thing to fix' : `${advice.length} things to fix`, advice } : null);
+    show(advice.length ? { pose: 'oops', title: advice.length === 1 ? 'One thing to fix' : `${advice.length} things to fix`, advice } : { pose: 'cheer', title: 'Relay test passed' });
   } catch { if (!stopped()) show({ pose: 'oops', title: 'The test didn’t go through', advice: [t('offline')] }); }
   finally { eye.srcObject = null; eye.remove(); }
 }

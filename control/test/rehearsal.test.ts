@@ -32,6 +32,14 @@ describe('trying the setup before the match', () => {
     expect((await m.begin(newToken().token)).statusCode).toBe(403);
     expect((await m.post('/api/player/test/begin', { token: newToken().token, device: m.device })).statusCode).toBe(404);
   });
+  it('never gives the relay to a direct-only player or counts a relay test in that mode', async () => {
+    const m = await kid(); await m.check(m.link, m.device);
+    await m.send(fine);
+    m.db.setSetting('direct-only', 'on');
+    expect((await m.begin()).json()).toEqual({ directOnly: true, ice: [] });
+    expect((await m.send(fine)).statusCode).toBe(409);
+    expect((await m.board()).test).toBeNull();
+  });
   it('tells the board how it went', async () => {
     const m = await kid(); await m.check(m.link, m.device);
     expect((await m.board()).test).toBeNull();

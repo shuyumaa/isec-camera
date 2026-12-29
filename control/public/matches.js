@@ -5,9 +5,9 @@ let data = null, filter = 'open', previous = '';
 dialogs();
 
 function row(m) {
-  const missing = [...missingIn(m).map(([what, who]) => [what, who.join(', ')]), !m.ready && !m.station && m.status !== 'completed' && ['Needs players on ISEC']].filter(Boolean).map(([what, who]) => h('span', { class: 'badge', 'data-state': 'warn', title: who }, what));
+  const missing = [...missingIn(m).map(([what, who]) => [what, who.join(', ')]), m.changed && ['Lineup changed'], !m.ready && !m.station && m.status !== 'completed' && ['Needs players on ISEC']].filter(Boolean).map(([what, who]) => who ? h('details', {}, h('summary', { class: 'badge', 'data-state': 'warn' }, what), h('small', {}, who)) : h('span', { class: 'badge', 'data-state': 'warn' }, what));
   return h('tr', {},
-    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ').replaceAll(' · ', ', ')), missing.length ? h('div', { class: 'badges' }, ...missing) : null),
+    h('th', { scope: 'row' }, h('strong', {}, versus(m)), h('small', {}, m.players.join(' vs ') + ' active'), h('small', {}, [m.event, m.stage].filter(Boolean).join(', ').replaceAll(' · ', ', ')), missing.length ? h('div', { class: 'badges' }, ...missing) : null),
     h('td', { class: 'start' }, when(m.start)),
     h('td', { class: 'where' }, m.status === 'live' ? h('span', { class: 'badge', 'data-state': 'live' }, 'Live') : null, m.station ? h('span', {}, `Station ${m.station}`) : null, m.status === 'upcoming' ? null : h('strong', {}, m.score.join(' to '))),
     h('td', { class: 'actions' }, step(m)));
@@ -19,19 +19,20 @@ function step(m) {
     case 'report': report.className = 'btn secondary'; return report;
     case 'menu': {
       const update = press(h('button', { disabled: !m.ready }, 'Update players'), async () => { await seat(m, m.station); toast('Players updated'); }), clear = h('button', { class: 'destructive' }, 'Clear station');
-      confirmAction(clear, 'Links stop working. Clear?', async () => { await api('POST', `/api/stations/${m.station}`, { action: 'clear' }); await refresh(); toast('Station cleared'); });
+      confirmAction(clear, 'Links stop working. Clear?', async () => { await api('POST', `/api/stations/${m.station}`, { action: 'clear', revision: m.revision }); await refresh(); toast('Station cleared'); });
       return menu(`More for ${versus(m)}`, ...[report, update, clear].filter(Boolean));
     }
   }
   return null;
 }
-const seat = async (m, n) => { await api('POST', `/api/stations/${n}`, { action: 'seat', match: m.id }); await refresh(); };
+const seat = async (m, n, revision = m.revision) => { await api('POST', `/api/stations/${n}`, { action: 'seat', match: m.id, revision, version: m.version }); await refresh(); };
 /** The stations, and what is on them. One that is in use asks first. */
 function choose(m) {
+  const revisions = data.revisions;
   const on = new Map(data.stations.map(s => [s.n, s.match === 'practice' ? 'Practice' : versus(data.matches.find(x => x.id === s.match) ?? { a: { name: 'A match' }, b: { name: 'another team' } })]));
   put($('seat-title'), versus(m));
   $('seats').replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => {
-    const button = h('button', { class: 'btn secondary', title: on.get(n) }, on.has(n) ? `Station ${n}\nIn use` : `Station ${n}`), put = async () => { await seat(m, n); $('seat').close(); toast(`On station ${n}`); };
+    const button = h('button', { class: 'btn secondary', title: on.get(n) }, on.has(n) ? `Station ${n}\nIn use` : `Station ${n}`), put = async () => { await seat(m, n, revisions[n - 1]); $('seat').close(); toast(`On station ${n}`); };
     if (on.has(n)) confirmAction(button, `Replace station ${n}?`, put); else press(button, put);
     return button;
   }));
@@ -45,7 +46,7 @@ async function showReport(m) {
   $('report-rows').replaceChildren(...players.sort((a, b) => Number(!!b.trouble.length) - Number(!!a.trouble.length)).map(p => {
     const r = reportLine(p), cell = (title, text) => h('td', { 'data-title': title }, text);
     return h('tr', {}, h('th', { scope: 'row' }, h('strong', {}, p.name), h('small', {}, p.team ?? p.seat), r.found.length ? h('div', { class: 'badges' }, ...r.found.map(x => h('span', { class: 'badge', 'data-state': 'warn' }, x))) : null, r.again ? h('small', {}, r.again) : null),
-      cell('On air', r.live), cell('Off air', r.off), cell('Picture', r.picture), cell('Speed', r.speed), cell('Connection', r.path));
+      cell('Connected', r.live), cell('Disconnected', r.off), cell('Picture', r.picture), cell('Speed', r.speed), cell('Connection', r.path));
   }));
   $('report').showModal();
 }
@@ -54,11 +55,11 @@ function render() {
   const { sync } = data, q = $('search').value.trim().toLowerCase();
   const problem = !sync.configured ? 'ISEC isn’t connected. Set ISEC_SECRET in .env on the server.' : sync.error;
   $('stale').hidden = !problem; put($('stale'), problem ?? '');
-  const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.a.name, m.b.name, m.a.tag, m.b.tag, m.event].some(x => x.toLowerCase().includes(q)));
+  const shown = data.matches.filter(m => (filter === 'completed') === (m.status === 'completed') && [m.id, m.a.name, m.b.name, m.a.tag, m.b.tag, m.event, m.stage].some(x => x.toLowerCase().includes(q)));
   const key = JSON.stringify([shown, data.stations]);
-  if (key !== previous && !$('rows').querySelector('[aria-expanded=true]')) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
+  if (key !== previous && !$('rows').querySelector('[aria-expanded=true],details[open]')) { previous = key; $('rows').replaceChildren(...shown.map(row)); }
   $('matches').hidden = !shown.length; $('empty').hidden = !!shown.length;
-  put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No matches finished this week');
+  put($('empty-title'), q ? 'No matches found' : filter === 'open' ? 'No live or upcoming matches' : 'No finished matches');
 }
 for (const b of document.querySelectorAll('[data-filter]')) b.onclick = () => { filter = b.dataset.filter; for (const x of document.querySelectorAll('[data-filter]')) x.setAttribute('aria-pressed', String(x === b)); if (data) render(); };
 $('search').oninput = () => data && render();

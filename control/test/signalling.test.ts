@@ -385,6 +385,16 @@ describe('what viewers and the admin see', () => {
     expect(after.version).not.toBe(before.version);
   });
 
+  it('reports sender aggregates without storing addresses or arbitrary labels', async () => {
+    const m = await mk(), headers = await signIn(m);
+    await m.poll({ start: true });
+    const send = (loss: unknown) => m.post('/api/player/stats', { token: m.t.token, width: 854, height: 480, fps: 30, kbps: 2410, loss, relay: true, address: 'private' });
+    expect((await send(1.2)).statusCode).toBe(400);
+    expect((await send(.023)).statusCode).toBe(204);
+    const live = (await m.app.inject({ url: '/api/status', headers })).json().players[0].live;
+    expect(live).toMatchObject({ route: 'Relayed', upload: 2410, loss: .023 });
+    expect(JSON.stringify(live)).not.toContain('private');
+  });
   it('shows the admin a live camera, its open views and what it sends', async () => {
     const m = await mk(2000), { cookie } = await signIn(m);
     const live = async () => (await m.app.inject({ url: '/api/status', headers: { cookie } })).json().players[0].live;
@@ -411,6 +421,31 @@ describe('hidden addresses', () => {
   const full = sdp(`c=IN IP4 203.0.113.9\r\na=rtcp:50000 IN IP4 203.0.113.9\r\n${host}${srflx}${relay}`).replace('m=video 9', 'm=video 50000').replace('IP4 127.0.0.1', 'IP4 192.168.1.20');
   const PRIVATE = /203\.0\.113\.9|192\.168\.1\.20|50000/;
 
+  it('limits offers, swaps, restarts, and answers to direct paths on both ends', async () => {
+    const m = await mk(2000), headers = { authorization: 'Bearer ' + m.viewer.token, origin: ORIGIN };
+    m.db.setSetting('direct-only', 'on');
+    const policy = { directOnly: true, ice: [{ urls: m.cfg.stun }] };
+    const state = (await m.poll({ start: true, renews: true })).json();
+    expect(state.ice).toEqual(policy.ice);
+    expect(state.directOnly).toBe(true);
+    const grid = (await m.app.inject({ url: '/api/grid', headers })).json();
+    expect(grid.ice).toEqual(policy.ice);
+    expect(grid.directOnly).toBe(true);
+    const direct = sdp(host + srflx);
+    for (const body of [full, sdp(relay.toUpperCase().replace('A=', 'a=')), sdp(host + 'a=remote-candidates:1 192.0.2.1 88\r\n')])
+      expect((await m.offer({ body })).statusCode).toBe(422);
+    const offer = (query: string) => m.app.inject({ method: 'POST', url: '/api/direct/' + m.p.stream + query, headers: { ...headers, 'content-type': 'application/sdp' }, payload: direct });
+    expect((await offer('?route=tcp')).statusCode).toBe(422);
+    const held = m.poll({ renews: true });
+    await sleep(10);
+    const waiting = offer('');
+    const { id } = (await held).json().offers[0];
+    expect((await m.answer({ id, sdp: full })).statusCode).toBe(422);
+    expect((await m.answer({ id, sdp: direct })).statusCode).toBe(204);
+    expect((await waiting).statusCode).toBe(201);
+    expect((await offer('?route=relay&instead=' + id)).statusCode).toBe(422);
+    expect((await m.app.inject({ method: 'PATCH', url: '/api/direct/' + m.p.stream + '/' + id, headers: { ...headers, 'content-type': 'application/sdp' }, payload: full })).statusCode).toBe(422);
+  });
   it('takes every address but the relay’s out of what each side gets', async () => {
     const m = await mk(2000);
     m.db.setSetting('hide-ips', 'on');

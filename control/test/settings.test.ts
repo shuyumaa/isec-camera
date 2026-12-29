@@ -35,6 +35,25 @@ describe('hiding IP addresses', () => {
   });
 });
 
+describe('Direct only', () => {
+  it('cannot be enabled over Hide IP and cannot be bypassed by a stale settings page', async () => {
+    const m = await mk(), url = '/api/settings/addresses';
+    const set = (payload: object) => m.admin('POST', url, payload);
+    const state = async () => (await m.admin('GET', '/api/settings')).json();
+    expect(await state()).toMatchObject({ directOnly: false, hideIps: false });
+    expect((await set({ hide: true })).statusCode).toBe(200);
+    expect((await set({ directOnly: true })).statusCode).toBe(409);
+    expect((await set({ hide: false, directOnly: true })).statusCode).toBe(400);
+    expect(await state()).toMatchObject({ directOnly: false, hideIps: true });
+    await set({ hide: false });
+    expect((await set({ directOnly: true })).statusCode).toBe(200);
+    expect((await set({ hide: true })).statusCode).toBe(409);
+    expect(await state()).toMatchObject({ directOnly: true, hideIps: false });
+    expect((await set({ directOnly: false })).statusCode).toBe(200);
+    expect(await state()).toMatchObject({ directOnly: false, hideIps: false });
+  });
+});
+
 describe('names of removed players', () => {
   const DAY = 24 * 3600_000;
   it('stay unless an admin sets a time, and then go with everything that names them', async () => {

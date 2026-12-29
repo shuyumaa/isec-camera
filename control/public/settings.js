@@ -16,10 +16,16 @@ for (const r of document.querySelectorAll('[name=mode]')) r.onchange = async () 
   try { await api('POST', '/api/settings/face', { mode: r.value }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
 };
-$('hide-ips').onchange = async () => {
-  try { await api('POST', '/api/settings/addresses', { hide: $('hide-ips').checked }); toast('Saved'); } catch (e) { toast(e.message); }
-  refresh();
-};
+let savingRoute = false;
+async function changeRoute(change) {
+  if (!data || savingRoute) return;
+  savingRoute = $('video-route').disabled = $('hide-ips').disabled = true;
+  try { await api('POST', '/api/settings/addresses', change); toast('Saved'); }
+  catch (e) { toast(e.message); }
+  finally { savingRoute = false; render(); refresh(); }
+}
+$('hide-ips').onchange = () => changeRoute({ hide: $('hide-ips').checked });
+$('video-route').onchange = () => changeRoute({ directOnly: $('video-route').value === 'direct' });
 $('forget').onchange = async () => {
   try { await api('POST', '/api/settings/forget', { days: Number($('forget').value) }); toast('Saved'); } catch (e) { toast(e.message); }
   refresh();
@@ -72,7 +78,12 @@ press($('older'), more); more().catch(() => {});
 
 function render() {
   for (const r of document.querySelectorAll('[name=mode]')) if (!$('face').contains(document.activeElement)) r.checked = r.value === data.face;
-  $('hide-ips').checked = data.hideIps; $('vpn').checked = data.vpn;
+  if (!savingRoute) {
+    $('hide-ips').checked = data.hideIps; $('hide-ips').disabled = !!data.directOnly;
+    $('video-route').disabled = data.hideIps;
+    $('video-route').value = data.hideIps ? 'private' : data.directOnly ? 'direct' : 'auto';
+  }
+  $('vpn').checked = data.vpn;
   if (document.activeElement !== $('forget')) $('forget').value = String(data.forget);
   put($('own'), `Your connection: ${data.own.on ? 'VPN on' : 'no VPN'}${data.own.country ? `, ${region(data.own.country)}` : ''}`);
   const key = JSON.stringify([data.admins, data.invites, data.me]);

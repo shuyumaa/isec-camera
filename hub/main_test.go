@@ -349,3 +349,101 @@ func TestTheRestIsTheSite(t *testing.T) {
 		t.Error(r.StatusCode)
 	}
 }
+
+func TestUpstreamPolicy(t *testing.T) {
+	conf, err := upstreamPolicy(`{"directOnly":true,"ice":[{"urls":["stun:example.test"]}]}`)
+	if err != nil || len(conf.ICEServers) != 1 || conf.ICETransportPolicy != webrtc.ICETransportPolicyAll {
+		t.Fatal("direct policy")
+	}
+	for _, body := range []string{
+		`{"directOnly":true,"ice":[{"urls":["stun:example.test","turn:example.test"]}]}`,
+		`{"directOnly":true,"ice":[{"urls":"turns:example.test"}]}`,
+	} {
+		if _, err := upstreamPolicy(body); err == nil {
+			t.Error("accepted relay in direct-only mode")
+		}
+	}
+	conf, err = upstreamPolicy(`{"ice":[{"urls":"turn:example.test"}]}`)
+	if err != nil || conf.ICETransportPolicy != webrtc.ICETransportPolicyRelay {
+		t.Fatal("privacy requires relay")
+	}
+	s := newSite(t)
+	r, err := http.Get(run(t, s).URL + "/api/grid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if r.Header.Get("X-ISEC-Hub") != "1" {
+		t.Error("downstream must not mistake the local hop for a direct path")
+	}
+}
+
+func TestRejectInvalidGridPolicy(t *testing.T) {
+	for _, body := range []string{
+		`{}`, `{"ice":null}`, `{"ice":[{}]}`, `{"ice":[{"urls":[]}]}`,
+		`{"ice":[{"urls":"turn:"}]}`, `{"ice":[{"urls":"http:example.test"}]}`,
+		`{"ice":[{"urls":["stun:example.test",false]}]}`,
+	} {
+		if _, err := upstreamPolicy(body); err == nil {
+			t.Errorf("invalid policy accepted: %s", body)
+		}
+	}
+	auto, err := upstreamPolicy(`{"ice":[{"urls":"stun:example.test"},{"urls":["turn:example.test","turns:example.test"],"username":"test","credential":"temporary"}]}`)
+	if err != nil || auto.ICETransportPolicy != webrtc.ICETransportPolicyAll || len(auto.ICEServers) != 2 || auto.ICEServers[1].Credential != "temporary" {
+		t.Error("auto needs both direct and authenticated relay candidates")
+	}
+}
+
+func TestLocalHopDoesNotUseRelay(t *testing.T) {
+	s := newSite(t)
+	l := run(t, s)
+	for _, req := range []struct{ method, path, body string }{
+		{"POST", "?route=relay", "v=0"},
+		{"PATCH", "/view?route=tcp", "v=0"},
+		{"POST", "", "v=0\r\na=candidate:1 1 udp 1 192.0.2.1 9000 typ relay\r\n"},
+		{"PATCH", "/view", "v=0\r\na=remote-candidates:1 192.0.2.1 9000\r\n"},
+	} {
+		r := send(t, req.method, l.URL+"/api/direct/abcdefghijkl"+req.path, "one", req.body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("%s %s: got %d", req.method, req.path, r.StatusCode)
+		}
+	}
+	if s.seen(func() bool { return s.offers != 0 || s.renews != 0 })() {
+		t.Error("rejected local requests reached the player")
+	}
+}
+
+func TestDirectOnlyReturnsRejectedPlayerView(t *testing.T) {
+	// A stale answering player can still send a relay candidate. Give its slot back immediately.
+	ended := make(chan string, 1)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "GET":
+			fmt.Fprint(w, `{"directOnly":true,"ice":[]}`)
+		case "POST":
+			w.Header().Set("Location", r.URL.Path+"/stale")
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, "v=0\r\na=candidate:1 1 udp 1 192.0.2.1 9000 typ relay\r\n")
+		case "DELETE":
+			ended <- r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer s.Close()
+	u, _ := url.Parse(s.URL)
+	l := httptest.NewServer(newHub(u))
+	defer l.Close()
+	p := watch(t, l.URL, "one", "")
+	if p.status != http.StatusUnprocessableEntity {
+		t.Fatalf("relay from player: got %d", p.status)
+	}
+	select {
+	case path := <-ended:
+		if path != "/api/direct/abcdefghijkl/stale" {
+			t.Error("released wrong view")
+		}
+	default:
+		t.Error("player still sending")
+	}
+}

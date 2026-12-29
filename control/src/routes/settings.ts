@@ -7,7 +7,7 @@ import { hashToken, isToken, newToken } from '../tokens.js';
 import { FORGET } from '../history.js';
 import { qrSvg } from '../qr.js';
 import { joinPage, latencyPage, settingsPage } from '../views/pages.js';
-import { HIDE_IPS, hidesIps } from '../turn.js';
+import { DIRECT_ONLY, directOnly, HIDE_IPS, hidesIps } from '../turn.js';
 import { RECONNECT } from '../vpn.js';
 import { ipKey } from '../ratelimit.js';
 import { openTotp, sealTotp } from '../totp.js';
@@ -39,7 +39,7 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
     const own = ctx.vpn.look(req.ip, req.query.zone);   // so that an admin can see what the server makes of a VPN
     if (own.on) reply.header(RECONNECT, '1');
     return reply.header('Cache-Control', 'no-store').send({
-      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), forget: ctx.history.forget(), vpn: ctx.vpn.blocks(),
+      own, me: me(req).id, admins: ctx.db.listAdmins(), invites: ctx.db.listInvites(), face: ctx.faces.mode(), hideIps: hidesIps(ctx), directOnly: directOnly(ctx), forget: ctx.history.forget(), vpn: ctx.vpn.blocks(),
       server: ctx.ops.status(), live: liveCount(ctx), now: Date.now(),
     });
   });
@@ -53,11 +53,16 @@ export function registerSettings(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.post('/api/settings/addresses', { preHandler: api }, async (req, reply) => {
-    const hide = (req.body as any)?.hide;
-    if (typeof hide !== 'boolean') return reply.code(400).send({ error: 'bad request' });
-    if (hide !== hidesIps(ctx)) {
-      ctx.db.setSetting(HIDE_IPS, hide ? 'on' : 'off');
-      ctx.history.by(req, hide ? 'Hid IP addresses' : 'Stopped hiding IP addresses');
+    const { hide, directOnly: direct } = (req.body ?? {}) as Record<string, unknown>;
+    const privacy = hide !== undefined;
+    const enable = privacy ? hide : direct;
+    if (typeof enable !== 'boolean' || (privacy && direct !== undefined)) return reply.code(400).send({ error: 'bad request' });
+    if (enable && (privacy ? directOnly(ctx) : hidesIps(ctx)))
+      return reply.code(409).send({ error: privacy ? 'Turn off Direct only first.' : 'Hide IP addresses requires the relay.' });
+    if (enable !== (privacy ? hidesIps(ctx) : directOnly(ctx))) {
+      ctx.db.setSetting(privacy ? HIDE_IPS : DIRECT_ONLY, enable ? 'on' : 'off');
+      ctx.history.by(req, privacy ? (enable ? 'Hid IP addresses' : 'Stopped hiding IP addresses') : (enable ? 'Set video to Direct only' : 'Set video to Auto'));
+      ctx.reported.clear();
       ctx.direct.sweep({ station: () => true, view: () => false });   // open views reconnect the new way
     }
     return { ok: true };

@@ -14,6 +14,6 @@ The camera section stays hidden when the secret is absent or the origin is inval
 
 ## Protocol for other clients
 
-The server accepts `GET` and `PUT` at `/api/isec/v1/stations/{1-9}`. A PUT replaces the entire station, so an empty players array clears all seats. The signed client in `src/server/camera.ts` shows the headers and exact payload. Send a Unix timestamp in seconds within five minutes, a fresh random nonce and the hex HMAC-SHA256 signature of the method, path, timestamp, nonce and hex SHA-256 body digest separated by newlines. A GET signs an empty body. Each nonce can be used once.
+The server accepts `GET` and `PUT` at `/api/isec/v1/stations/{1-9}`. GET returns the assigned match and a numeric revision. Send that revision with each PUT. A stale write or duplicate assignment returns 409. Check the station again before retrying. A PUT replaces the entire station, so an empty players array clears all seats. The signed client in `src/server/camera.ts` shows the headers and exact payload. Send a Unix timestamp in seconds within five minutes, a fresh random nonce and the hex HMAC-SHA256 signature of the method, path, timestamp, nonce and hex SHA-256 body digest separated by newlines. A GET signs an empty body. Each nonce can be used once.
 
 Keep responses private and out of caches and logs. Render returned QR images through an image element with an encoded data URL. Treat names as text.

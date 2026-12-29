@@ -6,7 +6,7 @@ import type { Result } from './face-worker.js';
 import { FRAME_BYTES, LIVE, MIN_FACE, PHOTO_BYTES, retake, SAME, SAME_TURNED, STRAIGHT, type Look, type Retake, type Side } from './face-math.js';
 import { netKey } from './ratelimit.js';
 import { stationOf } from './stations.js';
-import { agreed, consentOf, needed, type To } from './consent.js';
+import { CONSENT, agreed, consentOf, needed, type To } from './consent.js';
 
 /*
  * Makes sure the person at a camera is the player we expect, and really there, before that device may go live.
@@ -83,7 +83,7 @@ export type Reply = { state: Status; left?: number; retake?: Retake };
 
 export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const pictures = new Map<string, { at: number; front: Buffer; turned: Buffer; side: Side; camera: string | undefined }>();
-  const sides = new Map<string, { side: Side; id: string; at: number; to: To; camera: string | undefined }>();
+  const sides = new Map<string, { side: Side; id: string; at: number; basis: string; to: To; camera: string | undefined }>();
   const working = new Set<string>();
   const mode = (): Mode => { const v = ctx().db.setting('face'); return v === 'manual' || v === 'off' ? v : 'auto'; };
   const match = (p: Player) => stationOf(ctx(), p)?.match ?? '';
@@ -91,7 +91,14 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
   const applies = (p: Player) => mode() !== 'off' && (p.ref !== null || ctx().db.photoAt(p.id) !== undefined);
   /** A request whose picture is gone, after a restart or two hours, is no use to an admin: the page takes a new one. */
   const settled = (c: Check) => c.state !== 'trying' && (c.state !== 'review' || pictures.has(c.id));
-  const fresh = (c: Check, p: Player, now: number) => c.match === match(p) && now - c.at < VALID_MS;
+  // The same device needs a fresh decision after a change of person, photo or age prompt.
+  const basis = (p: Player) => {
+    const feed = p.ref ? ctx().isec.player(p.ref) : undefined;
+    const own = ctx().db.photoAt(p.id);
+    return ctx().box.mark(JSON.stringify([p.id, p.ref, match(p), needed(feed?.under14), CONSENT,
+      own === undefined ? [feed?.photo, feed?.photoByTeam] : own]));
+  };
+  const fresh = (c: Check, p: Player, now: number) => c.match === match(p) && now - c.at < VALID_MS && c.basis === basis(p);
 
   const marked = (ip: string) => ctx().box.mark(netKey(ip));
   /** A pass made on another network counts for nothing, but still keeps other devices out. No `ip`: a camera that is on air already. */
@@ -117,7 +124,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     if (applies(p)) dropStream(ctx(), p.stream);
   }
   const save = (p: Player, device: string, c: Partial<Check> & Pick<Check, 'state' | 'net'>) =>
-    ctx().db.saveCheck({ tries: 0, score: null, note: '', ...c, player: p.id, device, match: match(p), at: Date.now() });
+    ctx().db.saveCheck({ tries: 0, score: null, note: '', ...c, basis: basis(p), player: p.id, device, match: match(p), at: Date.now() });
   /** One pass per player: whatever other devices had is over. */
   function pass(p: Player, device: string, c: Partial<Check> & Pick<Check, 'net'>) {
     const db = ctx().db;
@@ -168,7 +175,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       ctx().db.saveConsent(consentOf(p, match(p), needed(under14), yes), device);
       const now = Date.now(), key = p.id + device;
       for (const [k, s] of sides) if (now - s.at > SIDE_MS) sides.delete(k);
-      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, to: yes.to, camera };
+      const s = { side: (randomInt(2) ? 'left' : 'right') as Side, id: randomBytes(12).toString('base64url'), at: now, basis: basis(p), to: yes.to, camera };
       sides.set(key, s);
       return { side: s.side, id: s.id };
     },
@@ -177,7 +184,7 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     async submit(p: Player, device: string, ip: string, id: string, body: Buffer, ask = false): Promise<Reply | null> {
       const key = p.id + device, asked = sides.get(key), known = this.status(p, device, ip);
       if (known.state !== 'needed') return known;
-      if (body.length !== 2 * FRAME_BYTES || !asked || asked.id !== id || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
+      if (body.length !== 2 * FRAME_BYTES || !asked || asked.id !== id || asked.basis !== basis(p) || Date.now() - asked.at > SIDE_MS || working.has(p.id)) return null;
       sides.delete(key);
       const front = body.subarray(0, FRAME_BYTES), turned = body.subarray(FRAME_BYTES), shots: Shots = { front, turned, side: asked.side, net: marked(ip), camera: asked.camera };
       if (mode() === 'manual') return review(p, device, 'manual', shots);
@@ -192,15 +199,17 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
       let r: Result;
       try {
         const reference = photo ? await ctx().isec.image('face/' + photo) : ownPhoto(p.id);
+        if (asked.basis !== basis(p)) return null;
         if (reference?.length !== PHOTO_BYTES) return review(p, device, 'nophoto', shots);
         r = await engine.compare(reference, front, turned, asked.side);
       } catch (e) {
+        if (asked.basis !== basis(p)) return null;
         console.error(`face check failed: ${(e as Error).message}`);
         return review(p, device, 'engine', shots);
       } finally { working.delete(p.id); }
       // The link, photo, match or setting may have changed meanwhile.
       const still = ctx().db.playerById(p.id);
-      if (!still || still.rotatedAt !== p.rotatedAt || ctx().db.photoAt(p.id) !== own) return null;
+      if (!still || asked.basis !== basis(still) || still.rotatedAt !== p.rotatedAt || ctx().db.photoAt(p.id) !== own) return null;
       const then = this.status(still, device, ip);
       if (then.state !== 'needed') return then;
 
@@ -234,7 +243,8 @@ export function createFaces(ctx: () => Ctx, engine: Engine = createEngine()) {
     },
     decide(id: string, action: 'approve' | 'refuse' | 'retry'): boolean {
       const db = ctx().db, c = db.checkById(id), p = c && db.playerById(c.player);
-      if (!c || !p) return false;
+      if (!c || !p || !fresh(c, p, Date.now())) return false;
+      if (action !== 'retry' && (c.state !== 'review' || !pictures.has(id))) return false;
       pictures.delete(id);
       if (action === 'retry') { for (const x of db.checks(p.id)) if (x.state !== 'passed') { pictures.delete(x.id); db.deleteCheck(x.id); } return true; }
       if (action === 'approve') { pass(p, c.device, { note: 'admin', net: c.net }); return true; }

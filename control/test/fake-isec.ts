@@ -44,7 +44,7 @@ export async function matchday(answers: (Result | Error)[] = [], busy = false, l
   const m = await setup({ isecSecret: SECRET }, engine, isec.get);
   await m.ctx.isec.sync();
   const { cookie, csrf } = await login(m.app, m.secret);
-  const admin = (method: 'GET' | 'POST', url: string, payload?: object) => m.app.inject({ method, url, headers: { cookie, 'x-csrf': csrf, origin: ORIGIN }, ...(payload ? { payload } : {}) });
+  const admin = (method: 'GET' | 'POST', url: string, payload?: object) => m.app.inject({ method, url, headers: { cookie, 'x-csrf': csrf, origin: ORIGIN }, ...(payload ? { payload: url.startsWith('/api/stations/') ? { version: m.ctx.isec.feed.version, revision: m.db.stationRevision(Number(url.at(-1))), ...payload } : payload } : {}) });
   /** Where the player is: change it to move them to another network. */
   const at = { ip: '203.0.113.7' };
   const post = (url: string, payload: object) => m.app.inject({ method: 'POST', url, remoteAddress: at.ip, headers: { origin: ORIGIN }, payload });

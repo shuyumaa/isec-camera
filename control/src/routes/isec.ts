@@ -30,7 +30,7 @@ function verify(ctx: Ctx, req: FastifyRequest, raw: string): boolean {
   return ctx.db.useNonce(nonce, Date.now() + 2 * SKEW_S * 1000);   // only after the signature checks out
 }
 
-function parseLineup(station: number, raw: string): { match: string; seats: Seat[] } | null {
+function parseLineup(station: number, raw: string): { match: string; seats: Seat[]; revision: number } | null {
   let b: any; try { b = JSON.parse(raw); } catch { return null; }
   if (!b || typeof b !== 'object' || !Array.isArray(b.players) || b.players.length > 12) return null;
   const teamName = (side: 'A' | 'B') => cleanName(b.teams?.[side]?.name) ?? side;
@@ -39,11 +39,12 @@ function parseLineup(station: number, raw: string): { match: string; seats: Seat
     const side = p?.side, order = p?.order, name = cleanName(p?.name);
     if ((side !== 'A' && side !== 'B') || !Number.isInteger(order) || order < 1 || order > 6 || !name || typeof p.ref !== 'string' || !ISEC_ID.test(p.ref)) return null;
     const seat = seatName(station, side, order);
-    if (seen.has(seat)) return null;
+    if (seen.has(seat) || out.some(x => x.ref === p.ref)) return null;
     seen.add(seat);
     out.push({ seat, ref: p.ref, name, team: teamName(side) });
   }
-  return { match: typeof b.match === 'string' && ISEC_ID.test(b.match) ? b.match : '', seats: out };
+  if (typeof b.match !== 'string' || !ISEC_ID.test(b.match) || b.match === 'practice' || !Number.isSafeInteger(b.revision)) return null;
+  return { match: b.match, seats: out, revision: b.revision };
 }
 
 export function isecRoutes(ctx: Ctx) {
@@ -57,7 +58,7 @@ export function isecRoutes(ctx: Ctx) {
       const qr = link ? qrSvg(link) : null;
       return { seat: p.seat, ref: p.ref, name: p.name.replace(/^M\d-[AB]\d /, ''), team: p.team, link, qr, stream: p.stream };
     };
-    const current = (station: number) => ({ station, viewBase: `${ctx.cfg.publicOrigin}/grid/#<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).filter(p => p.ref !== null).map(view) });
+    const current = (station: number) => ({ station, match: ctx.db.station(station)?.match ?? null, revision: ctx.db.stationRevision(station), viewBase: `${ctx.cfg.publicOrigin}/grid/#<viewer-token>/`, seats: ctx.db.seatPlayers(`M${station}-`).filter(p => p.ref !== null).map(view) });
 
     const guard = async (req: FastifyRequest<{ Params: { n: string } }>, raw: string): Promise<number | 404 | 401 | 400> => {
       if (!ctx.cfg.isecSecret) return 404;
@@ -79,7 +80,11 @@ export function isecRoutes(ctx: Ctx) {
       const want = parseLineup(g, raw);
       if (!want) return reply.code(400).send({ error: 'bad lineup' });
 
+      if (want.revision !== ctx.db.stationRevision(g)) return reply.code(409).send({ error: 'Station changed. Check again.' });
+      if (ctx.db.stations().some(s => s.n !== g && s.match === want.match)) return reply.code(409).send({ error: 'Already assigned.' });
+      const old = ctx.db.station(g)?.match ?? 'empty';
       seatLineup(ctx, g, want.match, want.seats);
+      ctx.history.add('ISEC', `Station ${g} changed from ${old} to ${want.match}`);
       return reply.header('Cache-Control', 'no-store').send(current(g));
     });
   };

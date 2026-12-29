@@ -9,7 +9,7 @@ let token = location.hash.slice(1);
 if (token) history.replaceState(null, '', location.pathname);
 try { if (token) sessionStorage.setItem(KEY, token); else token = sessionStorage.getItem(KEY) ?? ''; } catch { /* until a reload */ }
 
-let feeds = [], shown = '';
+let feeds = [], shown = '', exported = '';
 /** The link for the scene that changes by itself. */
 const follows = () => link($('auto').checked ? 'auto' : 'watched');
 const link = streams => liveUrl(location.origin, token, streams);
@@ -21,17 +21,31 @@ async function refresh() {
   if (!/^[\w-]{43}$/.test(token)) return fail('Open the PD link an admin sent you.');
   const r = await fetch('/api/grid', { headers: { Authorization: 'Bearer ' + token }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) }).catch(() => null);
   if (r?.status === 403) return fail('This link has ended. Ask an admin for a new one.');
-  if (r?.ok) {
-    ({ feeds } = await r.json());
+  try {
+    if (!r?.ok) throw new Error();
+    const data = await r.json();
+    if (!Array.isArray(data.feeds) || !data.feeds.every(f => typeof f?.stream === 'string' && typeof f.name === 'string')) throw new Error();
+    feeds = data.feeds;
+    $('save').disabled = $('all').disabled = $('views').inert = false;
     if (feeds.length) {
       const teams = teamsOf(feeds), next = JSON.stringify(feeds.map(f => [f.stream, f.name, f.seat, f.team]));
       if (next !== shown) $('views').replaceChildren(row('All cameras', '', ''), row('Observed player', '', null), ...teams.map(t => row(t.name, '1920 × 216', teamStreams(t))), ...feeds.map(f => row(f.name, f.seat ?? '', f.stream)));
       shown = next;
       $('grid').href = link(); $('grid').hidden = $('ready').hidden = false; $('wait').hidden = true;
     } else fail('No players yet');
-  } else if (!feeds.length) fail('Can’t reach the server. Retrying…');
-  if (feeds.length) await game();
-  setTimeout(refresh, 10_000);
+    if (feeds.length && exported && exported !== shown) {
+      $('wait').textContent = 'Lineup changed. Export OBS again.';
+      $('wait').hidden = false;
+    }
+    if (feeds.length) await game().catch(() => {});
+  } catch {
+    if (!feeds.length) fail('Can’t reach the server. Retrying…');
+    else {
+      $('wait').textContent = 'Lineup out of date';
+      $('wait').hidden = false;
+      $('save').disabled = $('all').disabled = $('views').inert = true;
+    }
+  } finally { setTimeout(refresh, 10_000); }
 }
 
 const ask = (path, init = {}) => fetch('/api/observer' + path, { ...init, headers: { Authorization: 'Bearer ' + token, ...init.headers }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000) });
@@ -56,11 +70,12 @@ $('all').onclick = () => copy(feeds.map(f => `${f.name}\t${link(f.stream)}`).joi
 $('file').onclick = async () => {
   const r = await ask('/file').catch(() => null);
   if (!r?.ok) return toast('That didn’t work. Try again.');
-  save(await r.blob(), 'gamestate_integration_isec.cfg'); toast('File saved');
+  save(await r.blob(), 'gamestate_integration_isec_camera.cfg'); toast('File saved');
 };
 $('save').onclick = () => {
   const scenes = sceneCollection(feeds.map(f => ({ name: f.name, url: link(f.stream) })),
     teamsOf(feeds).map(t => ({ name: t.name, cameras: fiveOf(t.players).map(p => feeds.indexOf(p)) })), follows());
   save(new Blob([JSON.stringify(scenes, null, 1)], { type: 'application/json' }), 'ISEC Camera OBS.json');
+  exported = shown; $('wait').hidden = true;
   toast('Scenes saved');
 };
